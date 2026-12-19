@@ -72,7 +72,7 @@ bool TripStore::open() {
               "CREATE TABLE IF NOT EXISTS clock_anchors("
               "boot_id TEXT PRIMARY KEY, "       // One permanent clock anchor per Pi boot.
               "mono_ms INTEGER NOT NULL, "       // steady_clock milliseconds when synchronization was confirmed.
-              "wall_s INTEGER NOT NULL);"        // Unix wall-clock seconds at that same instant.
+              "wall_s INTEGER NOT NULL);";        // Unix wall-clock seconds at that same instant.
     return exec(schema.c_str());
 }
 
