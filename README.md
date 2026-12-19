@@ -18,7 +18,7 @@ It started as a replacement for an Ottocast adapter that kept failing. It is my 
 | Camera mirror / flip / zoom / safe-zone crop, settings persist | Works |
 | Phone calls through Sync's own phone UI (caller ID on the cluster, steering-wheel answer/hang-up), phone never paired with Sync | Works; stability under long calls still being proven |
 | Battery preconditioning button on the AA screen | Works |
-| Energy page: live power (kW), Wh/mi graph, pack temperatures, battery health, 12 V battery, charger state, preconditioning state, from the truck's modules over OBD-II (USB, or a Bluetooth Classic ELM327 paired from the truck screen). Tabs for Drive, Charging, Trips and Vehicle (overhead truck); event toasts on the AA screen (charge started / complete, plugged in, battery hot, 12 V low) | Works; in daily use |
+| Energy page: live power (kW), mi/kWh graph, pack temperatures, battery health, 12 V battery, charger state, preconditioning state, from the truck's modules over OBD-II (USB, or a Bluetooth Classic ELM327 paired from the truck screen). Tabs for Drive, Charging, Trips and Vehicle (overhead truck); event toasts on the AA screen (charge started / complete, plugged in, battery hot, 12 V low) | Works; in daily use |
 | Trip and charge log, kept on the Pi; optional store-and-forward upload and live position to your own Traccar server (off by default, see `BUILDING.md`) | Works |
 | Network camera (RTSP, e.g. a Wi-Fi dashcam) in place of, or beside, the USB camera: retried while it is down, software-decoded, re-synced after network hiccups | Works |
 | Camera inset beside the Energy / Radio panels; tap it to put the camera on the main picture, tap again (or X) to go back | Works |

@@ -252,13 +252,23 @@ void UiController::fillEnergyLocked(Model& m) const {
     // big tiles
     m.energy_big_a_label = "Power";
     m.energy_big_a = s.pack_kw.fresh(now, 3000) ? (s.pack_kw.v <= -0.5 ? "+" + f1(-s.pack_kw.v) + " kW" : f1(s.pack_kw.v) + " kW") : "\xe2\x80\x94";   // "+" = regen into the pack
-    m.energy_big_b_label = "Wh/mi (30 s)";
-    m.energy_big_b = !cons_.have ? "No data" : std::isnan(cons_.inst) ? "0" : cons_.inst < 0 ? "regen" : f0(cons_.inst);                   // 0 while stopped
-    if (!pane) { m.wh_bars = cons_.bars; m.wh_avg = std::isnan(cons_.avg15) ? 0 : cons_.avg15; }
-    auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "Wh/mi"; r.value = std::isnan(a) ? "" : f0(a); r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
+    m.energy_big_b_label = "mi/kWh (30 s)";
+    m.energy_big_b = !cons_.have ? "No data" : std::isnan(cons_.inst) ? "0" : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst);                   // 0 while stopped
+    if (!pane) {
+        m.efficiency_bars.clear();
+        for (float b : cons_.bars) {
+            if (std::isfinite(b) && std::abs(b) >= 1.0)
+                m.efficiency_bars.push_back((float)std::max(-10.0, std::min(10.0, 1000.0 / b)));
+            else
+                m.efficiency_bars.push_back(0);
+        }
+        m.efficiency_avg = !std::isnan(cons_.avg15) && cons_.avg15 > 0
+            ? 1000.0 / cons_.avg15 : 0;
+    }
+    auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "mi/kWh"; r.value = std::isnan(a) ? "" : a > 0 ? f1(1000.0 / a) : a < 0 ? "regen" : "—"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
     avgRow("Average, last 5 mi", cons_.avg5, 1); avgRow("Average, last 15 mi", cons_.avg15, 2); avgRow("Average, last 30 mi", cons_.avg30, 3);
     if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && s.energy_kwh.fresh(now, 20000)) {                                       // range left at the recent rate
-        Model::EnergyRow r; r.label = "Range at 15 mi average"; r.slot = 4; r.unit = "mi"; r.value = f0(s.energy_kwh.v * 1000.0 / cons_.avg15); m.energy_rows.push_back(r); }
+        Model::EnergyRow r; r.label = "Range at 15 mi average"; r.slot = 4; r.unit = "mi"; r.value = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)); m.energy_rows.push_back(r); }
     // The truck itself (full page only: the compact pane has no room): what the Android Auto sensor channel reports. The Sync 4 sends no lamp, door or brake-pedal
     // data, so only gear, parking brake and the charge port are drawn. Stale values are left out, not shown as dashes: every row here is a bonus over the OBD rows.
     if (!pane) {
@@ -908,7 +918,7 @@ uint64_t UiController::liveSigLocked() const {
     add(m.energy_big_a_label); add(m.energy_big_a); add(m.energy_big_b_label); add(m.energy_big_b); add(m.energy_link);
     for (const auto& r : m.energy_rows) { add(r.label); add(r.value); add(r.unit); add(std::to_string(r.level)); }
     add(std::to_string(m.energy_tab) + "," + std::to_string(m.energy_dot_tab) + "," + std::to_string(m.truck_on) + "," + std::to_string(m.truck_gear) + "," + std::to_string(m.truck_brake) +  + "," + std::to_string(m.truck_port) + "," + std::to_string((int)m.mode) + "," + std::to_string(m.light));
-    k.append((const char*)m.wh_bars.data(), m.wh_bars.size() * sizeof(float)); add(std::to_string(m.wh_avg));
+    k.append((const char*)m.efficiency_bars.data(), m.efficiency_bars.size() * sizeof(float)); add(std::to_string(m.efficiency_avg));
     for (const auto& r : m.trip_rows) { add(r.title); add(r.summary); add(std::to_string(r.kind * 10 + r.level)); }
     add(std::to_string(m.trip_page) + "," + std::to_string(m.trip_pages) + "," + std::to_string(m.trip_detail) + "," + std::to_string(m.trip_track.size()));
     add(std::to_string(m.phone_media) + m.pm_song + m.pm_artist + m.pm_album + std::to_string(m.pm_state) + std::to_string((uintptr_t)m.pm_art.get())); add(std::to_string(m.toast_on) + m.toast_text + std::to_string(m.toast_level) + std::to_string(m.toast_icon));

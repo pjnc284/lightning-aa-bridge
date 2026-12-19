@@ -86,8 +86,8 @@ struct Model {
     int truck_gear = -1;                  // 100 drive, 101 park, 102 reverse, 0 neutral
     int truck_brake = -1;                 // parking brake: 0 off, 1 on
     int truck_port = -1;                  // charge port: 0 empty, 1 plugged, 2 charging
-    std::vector<float> wh_bars;           // Energy tab graph: Wh per mile, one bar per half mile, oldest first (empty = no graph)
-    double wh_avg = 0;                    // the graph's average line (Wh/mi), 0 = none
+    std::vector<float> efficiency_bars;           // Energy tab graph: mi/kWh, one bar per half mile, oldest first (empty = no graph)
+    double efficiency_avg = 0;                    // the graph's average line (mi/kWh), 0 = none
     // Energy page > Trips tab. List mode: trip_rows (this page of the list, newest first, the live trip/charge on top) + paging. Detail mode: trip_detail with the stats
     // in energy_rows and, if the record has a GPS track, trip_track (lat, lon pairs, at most ~300) for the mini-map.
     struct TripRow { std::string title, summary; int kind = 0; int level = 0; };   // kind 0 trip, 1 charge; level 0 normal, 1 live (accent), 2 flagged (warm)

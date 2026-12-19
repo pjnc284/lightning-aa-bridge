@@ -41,29 +41,29 @@ int main(int argc, char** argv) {
         m.energy_big_a_label = "Charging"; m.energy_big_a = "Not plugged in"; m.energy_big_b_label = "Battery"; m.energy_big_b = "84%";
         mn.render(c, m, 1000); dump(std::string(shots) + "/charging-narrow.ppm", c);
     }
-    if (shots) {   // the Wh/mi graph with its legend in the narrow window (no title, one-line legend; look at whmi-narrow.ppm)
+    if (shots) {   // the mi/kWh graph with its legend in the narrow window (no title, one-line legend; look at efficiency-narrow.ppm)
         Menu mn(700, 720); Canvas c(700, 720);
         Model m; m.mode = Mode::Energy; m.energy_shown = true; m.camera_enabled = false; m.energy_tabs = {"Drive", "Charging", "Trips"}; m.energy_tab = 0;
-        m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "Wh/mi (30 s)"; m.energy_big_b = "512";
-        for (int i = 0; i < 30; ++i) m.wh_bars.push_back(i % 9 == 0 ? -120.f : 380.f + (i * 37) % 260); m.wh_avg = 470;
-        mn.render(c, m, 1000); dump(std::string(shots) + "/whmi-narrow.ppm", c);
+        m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "mi/kWh (30 s)"; m.energy_big_b = "2.0";
+        for (int i = 0; i < 30; ++i) m.efficiency_bars.push_back(i % 9 == 0 ? -8.3f : 1000.f / (380.f + (i * 37) % 260)); m.efficiency_avg = 1000.0 / 470.0;
+        mn.render(c, m, 1000); dump(std::string(shots) + "/efficiency-narrow.ppm", c);
     }
-    if (shots) {   // one big spike and a little regen: the zero line is near the bottom, the scale labels must not sit on each other (whmi-spike.ppm)
+    if (shots) {   // one big spike and a little regen: the zero line is near the bottom, the scale labels must not sit on each other (efficiency-spike.ppm)
         Menu mn(700, 720); Canvas c(700, 720);
         Model m; m.mode = Mode::Energy; m.energy_shown = true; m.camera_enabled = false; m.energy_tabs = {"Drive", "Charging", "Trips"}; m.energy_tab = 0;
-        m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "Wh/mi (30 s)"; m.energy_big_b = "512";
-        for (int i = 0; i < 12; ++i) m.wh_bars.push_back(i == 3 ? 1100.f : i == 8 ? -60.f : 420.f); m.wh_avg = 424;
-        mn.render(c, m, 1000); dump(std::string(shots) + "/whmi-spike.ppm", c);
+        m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "mi/kWh (30 s)"; m.energy_big_b = "2.0";
+        for (int i = 0; i < 12; ++i) m.efficiency_bars.push_back(i == 3 ? 1000.f / 1100.f : i == 8 ? -10.f : 1000.f / 420.f); m.efficiency_avg = 1000.0 / 424.0;
+        mn.render(c, m, 1000); dump(std::string(shots) + "/efficiency-spike.ppm", c);
     }
-    {   // ---- Wh/mi graph: renders on the Energy tab at both sizes (look at the screenshots with ENERGY_TABS_SHOTS=dir)
+    {   // ---- mi/kWh graph: renders on the Energy tab at both sizes (look at the screenshots with ENERGY_TABS_SHOTS=dir)
         for (int W : {1280, 1920}) {
             const int H = W * 9 / 16; Menu mn(W, H); Canvas c(W, H);
             Model m; m.mode = Mode::Energy; m.energy_shown = true; m.camera_enabled = false; m.energy_tabs = {"Drive", "Charging", "Trips"}; m.energy_tab = 0;
-            m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "Wh/mi (30 s)"; m.energy_big_b = "512";
-            for (int i = 0; i < 44; ++i) m.wh_bars.push_back(i % 9 == 0 ? -120.f : 380.f + (i * 37) % 260); m.wh_avg = 470;
-            for (const char* l : {"Average, last 5 mi", "Average, last 15 mi", "Battery", "Energy remaining"}) { Model::EnergyRow r; r.label = l; r.value = "470"; r.unit = "Wh/mi"; m.energy_rows.push_back(r); }
+            m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "mi/kWh (30 s)"; m.energy_big_b = "2.0";
+            for (int i = 0; i < 44; ++i) m.efficiency_bars.push_back(i % 9 == 0 ? -8.3f : 1000.f / (380.f + (i * 37) % 260)); m.efficiency_avg = 1000.0 / 470.0;
+            for (const char* l : {"Average, last 5 mi", "Average, last 15 mi", "Battery", "Energy remaining"}) { Model::EnergyRow r; r.label = l; r.value = "2.1"; r.unit = "mi/kWh"; m.energy_rows.push_back(r); }
             mn.render(c, m, 1000);
-            if (shots) dump(std::string(shots) + "/whmi-" + std::to_string(W) + ".ppm", c);
+            if (shots) dump(std::string(shots) + "/efficiency-" + std::to_string(W) + ".ppm", c);
         }
     }
     // ---- Menu: tab strip geometry and intents (no controller)
@@ -100,8 +100,8 @@ int main(int argc, char** argv) {
     ui->start();
     ui->command("mode energy"); wait(300);
     CHECK(ui->mode() == Mode::Energy && ui->energyTab() == 0);
-    { ui->setEnergy(snap(false)); wait(200); const Model e0 = ui->modelSnapshot();     // OBD data but no pack-power history yet: the Wh/mi tile says so (it never uses the truck\'s energy sensor)
-      CHECK(e0.energy_big_b_label.find("Wh/mi") == 0 && e0.energy_big_b == "No data" && e0.wh_bars.empty()); }
+    { ui->setEnergy(snap(false)); wait(200); const Model e0 = ui->modelSnapshot();     // OBD data but no pack-power history yet: the mi/kWh tile says so (it never uses the truck\'s energy sensor)
+      CHECK(e0.energy_big_b_label.find("mi/kWh") == 0 && e0.energy_big_b == "No data" && e0.efficiency_bars.empty()); }
     CHECK(ui->buttonRect(ID_ETAB0).w > 0 && ui->buttonRect(ID_ETAB0 + 1).w > 0 && ui->buttonRect(ID_ETAB0 + 2).w > 0 && ui->buttonRect(ID_ETAB0 + 3).w == 0);   // three tabs even before any OBD data
     {   // the 1 Hz live refresh redraws only when what the page shows has changed (a drawing costs ~65 ms of the UI thread on the Pi)
         for (int i = 0; i < 3; ++i) { ui->setEnergy(snap(false)); wait(700); }

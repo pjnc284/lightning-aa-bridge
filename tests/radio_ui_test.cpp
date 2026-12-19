@@ -298,10 +298,10 @@ int main(int argc, char** argv) {
               rm.viz_pane = true; for (int i = 0; i < 16; ++i) { rm.viz[i] = i < 12 ? 0.15f + 0.8f * std::abs(std::sin(i * 0.7f)) : 0.0f; rm.viz_peak[i] = std::min(1.0f, rm.viz[i] + 0.2f); }
               { Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, rm, 5000); dump(std::string(shots) + "/radio-pane.ppm", c, 1280, 720); }
               { Model w = rm; w.mode = Mode::Pip; w.layout.camera.rect = {600, 30, 660, 190}; Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, w, 5000); dump(std::string(shots) + "/radio-win.ppm", c, 1280, 720); }
-              Model e = rm; e.mode = Mode::Energy; e.energy_shown = true; e.camera_enabled = false; e.energy_tabs = {"Drive", "Charging", "Trips"}; e.energy_tab = 0; e.energy_big_a_label = "Power"; e.energy_big_a = "12.3 kW"; e.energy_big_b_label = "Wh/mi (30 s)"; e.energy_big_b = "412";
+              Model e = rm; e.mode = Mode::Energy; e.energy_shown = true; e.camera_enabled = false; e.energy_tabs = {"Drive", "Charging", "Trips"}; e.energy_tab = 0; e.energy_big_a_label = "Power"; e.energy_big_a = "12.3 kW"; e.energy_big_b_label = "mi/kWh (30 s)"; e.energy_big_b = "2.4";
               Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, e, 5000); dump(std::string(shots) + "/radio-drive.ppm", c, 1280, 720); }
             for (int W : {1280, 700}) { const int H = W == 700 ? 720 : 720; Model e = sm; e.mode = Mode::Energy; e.energy_shown = true; e.camera_enabled = false; e.energy_tabs = {"Drive", "Charging", "Trips"}; e.energy_tab = 0;
-                e.energy_big_a_label = "Power"; e.energy_big_a = "12.3 kW"; e.energy_big_b_label = "Wh/mi (30 s)"; e.energy_big_b = "412";
+                e.energy_big_a_label = "Power"; e.energy_big_a = "12.3 kW"; e.energy_big_b_label = "mi/kWh (30 s)"; e.energy_big_b = "2.4";
                 for (const char* l : {"Battery", "Energy remaining", "Pack temperature", "12 V battery", "Odometer"}) { Model::EnergyRow r; r.label = l; r.value = "54"; r.unit = "%"; e.energy_rows.push_back(r); }
                 Menu mn(W, H); Canvas c(W, H); mn.render(c, e, 5000); dump(std::string(shots) + "/media-drive-" + std::to_string(W) + ".ppm", c, W, H); }
         }

@@ -405,8 +405,8 @@ int main(int argc, char** argv) {
         auto cm = [&](bool door, const char* st) {
             Model b = mk(Mode::Split, true, false); b.camera_enabled = false; b.pane_energy = true; b.pane_radio = true; b.pane_can_energy = true; b.pane_can_radio = true; b.energy_shown = true; b.radio_available = true;
             b.prefs = sp; b.layout = compute(Mode::Split, sp, W, H, 640, 360, true, false, true, true);
-            b.energy_big_a = "42.5 kW"; b.energy_big_a_label = "Power"; b.energy_big_b = "412"; b.energy_big_b_label = "Wh/mi (30 s)";
-            const char* lb[4] = {"Average, last 5 mi", "Average, last 15 mi", "Average, last 30 mi", "Range at 15 mi average"}; const char* un[4] = {"Wh/mi", "Wh/mi", "Wh/mi", "mi"}; const char* vl[4] = {"389", "458", "458", "176"};
+            b.energy_big_a = "42.5 kW"; b.energy_big_a_label = "Power"; b.energy_big_b = "2.4"; b.energy_big_b_label = "mi/kWh (30 s)";
+            const char* lb[4] = {"Average, last 5 mi", "Average, last 15 mi", "Average, last 30 mi", "Range at 15 mi average"}; const char* un[4] = {"mi/kWh", "mi/kWh", "mi/kWh", "mi"}; const char* vl[4] = {"2.6", "2.2", "2.2", "176"};
             for (int k = 0; k < 4; ++k) { Model::EnergyRow r; r.label = lb[k]; r.value = vl[k]; r.unit = un[k]; r.slot = k + 1; b.energy_rows.push_back(r); }
             if (door) { b.door_have = true; b.door_name = "home_garage"; b.door_state = st; b.door_ft = 84; }
             return b; };
@@ -465,8 +465,8 @@ int main(int argc, char** argv) {
         auto wm = [&](bool strip, bool door, const char* st) {
             Model b = mk(Mode::Pip, true, false); b.camera_enabled = false; b.pane_energy = true; b.pane_radio = true; b.pane_can_energy = true; b.pane_can_radio = true; b.energy_shown = true; b.radio_available = true;
             b.layout = compute(Mode::Pip, Prefs(), W, H, 640, strip ? 450 : 360, true, false, true, true); b.door_strip = strip;
-            b.energy_big_a = "42.5 kW"; b.energy_big_a_label = "Power"; b.energy_big_b = "412"; b.energy_big_b_label = "Wh/mi (30 s)";
-            const char* lb[4] = {"Average, last 5 mi", "Average, last 15 mi", "Average, last 30 mi", "Range at 15 mi average"}; const char* un[4] = {"Wh/mi", "Wh/mi", "Wh/mi", "mi"}; const char* vl[4] = {"389", "458", "458", "176"};
+            b.energy_big_a = "42.5 kW"; b.energy_big_a_label = "Power"; b.energy_big_b = "2.4"; b.energy_big_b_label = "mi/kWh (30 s)";
+            const char* lb[4] = {"Average, last 5 mi", "Average, last 15 mi", "Average, last 30 mi", "Range at 15 mi average"}; const char* un[4] = {"mi/kWh", "mi/kWh", "mi/kWh", "mi"}; const char* vl[4] = {"2.6", "2.2", "2.2", "176"};
             for (int k = 0; k < 4; ++k) { Model::EnergyRow r; r.label = lb[k]; r.value = vl[k]; r.unit = un[k]; r.slot = k + 1; b.energy_rows.push_back(r); }
             if (door) { b.door_have = true; b.door_name = "cabin_garage"; b.door_state = st; b.door_ft = 212; }
             return b; };

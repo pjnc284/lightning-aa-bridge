@@ -721,44 +721,78 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         c.fillRoundRect({(int)s0.first - S(9), (int)s0.second - S(9), S(18), S(18)}, S(9), kText);
         c.fillRoundRect({(int)s1.first - S(9), (int)s1.second - S(9), S(18), S(18)}, S(9), kWarm);
     }
-    // Energy tab graph: one bar per half mile (newest on the right) from a zero line, use above it and regen below it, the 15 mile average as a line, a scale on the
-    // left and a legend; empty until the first half mile is driven (and absent without pack power: see trip/Consumption.h)
-    if (!m.wh_bars.empty() && m.energy_tab == 0 && H_ - y > S(400)) {
-        bool anyNeg = false; for (float b : m.wh_bars) if (b < 0) anyNeg = true;
-        std::vector<std::pair<std::string, Color>> legend = {{"15 mi average", kWarm}}; if (anyNeg) legend.push_back({"regen", kAccent});   // right to left
-        const Rect box{mg, y, cw, S(190)};
-        c.fillRoundRect(box, S(18), kPaneBg); c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
-        {   // no title (the page says what it is); a one-line legend, bars are Wh per mile, one per half mile
-            int lx = box.x + box.w - S(20); const int ly = box.y + S(26);
-            for (const auto& l : legend) { const int tw = c.textWidth(l.first, S(18), Font::Regular); c.text(lx - tw, ly, l.first, S(18), kDim, Font::Regular);
-                c.fillRoundRect({lx - tw - S(26), ly - S(7), S(18), S(14)}, S(3), l.second); lx -= tw + S(26) + S(24); }
-        }
-        float top = 200, neg = 0; for (float b : m.wh_bars) { top = std::max(top, b); neg = std::max(neg, -b); }
-        top = std::ceil(top / 100) * 100;                                                                       // the scale steps in 100s so it does not jump every second
-        neg = neg > 0 ? std::ceil(std::max(neg, 100.f) / 100) * 100 : 0;
-        const int gut = S(64);                                                                                   // left gutter for the scale
-        const int gy = S(44); const Rect g{box.x + S(20) + gut, box.y + gy, box.w - S(40) - gut, box.h - gy - S(18)};
-        const double span = top + neg; const int y0 = g.y + (int)(g.h * top / span);                             // the zero line
-        auto lab = [&](const std::string& t, int ly) { c.text(g.x - S(10) - c.textWidth(t, S(18), Font::Regular), ly, t, S(18), kDim, Font::Regular); };
-        const int top_ly = g.y + S(8), bot_ly = g.y + g.h - S(8);
-        if (y0 - top_ly >= S(24)) lab(std::to_string((int)top), top_ly);                                          // a label that would sit on the zero label is left out
-        lab("0", y0); if (neg > 0 && bot_ly - y0 >= S(24)) lab("-" + std::to_string((int)neg), bot_ly);
-        const int n = (int)60, slot = g.w / n, bw = std::max(2, slot - std::max(1, S(2)));
-        const int x0 = g.x + g.w - (int)m.wh_bars.size() * slot;
-        for (size_t i = 0; i < m.wh_bars.size(); ++i) {
-            const float b = m.wh_bars[i]; const int bh = (int)(std::min<float>(std::fabs(b), b < 0 ? (float)neg : top) / span * g.h);
-            if (b < 0) c.fillRoundRect({x0 + (int)i * slot, y0, bw, std::max(1, bh)}, 0, kAccent);              // regen: below the line
-            else c.fillRoundRect({x0 + (int)i * slot, y0 - bh, bw, std::max(1, bh)}, 0, kText);
-        }
-        c.fillRoundRect({g.x, y0, g.w, std::max(1, S(1))}, 0, kDim);
-        if (m.wh_avg > 0) { const int ly = y0 - (int)(std::min<double>(m.wh_avg, top) / span * g.h); c.fillRoundRect({g.x, ly, g.w, std::max(2, S(3))}, 0, kWarm);
-            const std::string t = std::to_string((int)(m.wh_avg + 0.5)); const int tw = c.textWidth(t, S(20), Font::Regular), tx = g.x + g.w - tw;
-            const Rect lb{tx - S(8), ly - S(38), tw + S(16), S(28)};                                            // a box behind the number: it sits over the white bars
-            c.fillRoundRect(lb, S(8), kPaneBg); c.strokeRoundRect(lb, S(8), std::max(1, S(2)), kWarm);
-            c.text(tx, ly - S(24), t, S(20), kWarm, Font::Regular); }
-        y += box.h + S(14);
-    }
-    if (m.truck_on) {                                                    // overhead truck, nose up, in a small box at the upper right; the rows keep the wide column on the left (one font size)
+    // Energy tab graph: mi/kWh, one bar per half mile (newest on the right).
+   if (!m.efficiency_bars.empty() && m.energy_tab == 0 && H_ - y > S(400)) {
+       bool anyNeg = false;
+       for (float b : m.efficiency_bars) if (b < 0) anyNeg = true;
+       std::vector<std::pair<std::string, Color>> legend = {{"15 mi average", kWarm}};
+       if (anyNeg) legend.push_back({"regen", kAccent});
+       const Rect box{mg, y, cw, S(190)};
+       c.fillRoundRect(box, S(18), kPaneBg);
+       c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
+       {
+           int lx = box.x + box.w - S(20);
+           const int ly = box.y + S(26);
+           for (const auto& l : legend) {
+               const int tw = c.textWidth(l.first, S(18), Font::Regular);
+               c.text(lx - tw, ly, l.first, S(18), kDim, Font::Regular);
+               c.fillRoundRect({lx - tw - S(26), ly - S(7), S(18), S(14)}, S(3), l.second);
+               lx -= tw + S(26) + S(24);
+           }
+       }
+
+       float top = 2.0f, neg = 0;
+       for (float b : m.efficiency_bars) {
+           top = std::max(top, b);
+           neg = std::max(neg, -b);
+       }
+       top = std::ceil(top / 0.5f) * 0.5f;
+       neg = neg > 0 ? std::ceil(std::max(neg, 0.5f) / 0.5f) * 0.5f : 0;
+
+       auto fmt = [](float v) {
+           std::string t = std::to_string(v);
+           while (!t.empty() && t.back() == '0') t.pop_back();
+           if (!t.empty() && t.back() == '.') t.pop_back();
+           return t;
+       };
+
+       const int gut = S(64);
+       const int gy = S(44);
+       const Rect g{box.x + S(20) + gut, box.y + gy, box.w - S(40) - gut, box.h - gy - S(18)};
+       const double span = top + neg;
+       const int y0 = g.y + (int)(g.h * top / span);
+       auto lab = [&](const std::string& t, int ly) {
+           c.text(g.x - S(10) - c.textWidth(t, S(18), Font::Regular), ly, t, S(18), kDim, Font::Regular);
+       };
+       const int top_ly = g.y + S(8), bot_ly = g.y + g.h - S(8);
+       if (y0 - top_ly >= S(24)) lab(fmt(top), top_ly);
+       lab("0", y0);
+       if (neg > 0 && bot_ly - y0 >= S(24)) lab("-" + fmt(neg), bot_ly);
+
+       const int n = 60, slot = g.w / n, bw = std::max(2, slot - std::max(1, S(2)));
+       const int x0 = g.x + g.w - (int)m.efficiency_bars.size() * slot;
+       for (size_t i = 0; i < m.efficiency_bars.size(); ++i) {
+           const float b = m.efficiency_bars[i];
+           const int bh = (int)(std::min<float>(std::fabs(b), b < 0 ? neg : top) / span * g.h);
+           if (b < 0)
+               c.fillRoundRect({x0 + (int)i * slot, y0, bw, std::max(1, bh)}, 0, kAccent);
+           else
+               c.fillRoundRect({x0 + (int)i * slot, y0 - bh, bw, std::max(1, bh)}, 0, kText);
+       }
+       c.fillRoundRect({g.x, y0, g.w, std::max(1, S(1))}, 0, kDim);
+       if (m.efficiency_avg > 0) {
+           const int ly = y0 - (int)(std::min<double>(m.efficiency_avg, top) / span * g.h);
+           c.fillRoundRect({g.x, ly, g.w, std::max(2, S(3))}, 0, kWarm);
+           const std::string t = fmt((float)m.efficiency_avg);
+           const int tw = c.textWidth(t, S(20), Font::Regular), tx = g.x + g.w - tw;
+           const Rect lb{tx - S(8), ly - S(38), tw + S(16), S(28)};
+           c.fillRoundRect(lb, S(8), kPaneBg);
+           c.strokeRoundRect(lb, S(8), std::max(1, S(2)), kWarm);
+           c.text(tx, ly - S(24), t, S(20), kWarm, Font::Regular);
+       }
+       y += box.h + S(14);
+   }
+   if (m.truck_on) {                                                    // overhead truck, nose up, in a small box at the upper right; the rows keep the wide column on the left (one font size)
         rows_cw = cw * 68 / 100;
         const Rect box{mg + rows_cw + S(24), y, cw - rows_cw - S(24), std::min(H_ - S(80) - y, S(330))};
         c.fillRoundRect(box, S(18), kPaneBg); c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
