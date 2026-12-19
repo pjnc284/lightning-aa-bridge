@@ -2,8 +2,9 @@
 // Trip and charge-session statistics computed from the live OBD samples (1 Hz) and the truck's sensor channel. Pure logic: no files, no threads, no clock of
 // its own (time is Snapshot::now_ms, the wall clock is handed in and may be "unknown"). TripStore does the files.
 //
-// Nothing is recorded while the wall clock is unknown (wall_s 0 in tick()): the bridge only passes a time once NTP has synced it, so every record has real start and
-// end times and the gap between two records can be measured, whatever happened in between (restarts, power cycles).
+// Recording is independent of wall-clock synchronization. Sessions use monotonic
+// timestamps and are saved even when wall_s is 0. Wall timestamps are optional
+// and can be reconstructed only when a trustworthy clock anchor exists for that boot.
 // Trip: starts after a few seconds of movement while not plugged in, ends after park_s without movement (or the cable going in, or the truck going to sleep).
 // Charge: starts when charging has held for 10 s, ends when unplugged, done or faulted. The two never overlap.
 // Energy is the integral of pack power over NEW samples only (Field::at_ms advances), split into discharge and regen; an OBD dropout is a gap, not a guess.

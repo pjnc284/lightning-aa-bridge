@@ -147,9 +147,8 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     const bool awake = s.vehicle_awake, plugged = s.plugged(), charging = s.charging(), moving = awake && speed > 1.0;
     const bool state_ok = s.chg_state.fresh(now, 30000);
 
-    // ---- start candidates (never without a trusted wall clock: see the header)
-    if (!trip_.active && !charge_.active && wall_s <= 0) { move_ticks_ = 0; chg_cand_ = false; }
-    else if (!trip_.active && !charge_.active) {
+    // ---- start candidates (monotonic time; wall clock is optional)
+    if (!trip_.active && !charge_.active) {
         move_ticks_ = (moving && !plugged) ? move_ticks_ + 1 : 0;
         if (move_ticks_ >= 3) { startTrip(s, wall_s); move_ticks_ = 0; chg_cand_ = false; }
         else if (plugged && charging) {
