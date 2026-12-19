@@ -68,7 +68,11 @@ bool TripStore::open() {
     schema += ", up INTEGER);"                                // NULL: not queued for upload, 0: waiting, 1: sent, 2: rejected by the server
               "CREATE TABLE IF NOT EXISTS track(seq INTEGER NOT NULL, i INTEGER NOT NULL, t_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, heading REAL, PRIMARY KEY(seq, i)) WITHOUT ROWID;"
               "CREATE TABLE IF NOT EXISTS points(seq INTEGER PRIMARY KEY AUTOINCREMENT, boot_id TEXT, mono_ms INTEGER, wall_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, bearing REAL, soc REAL, kwh REAL);"
-              "CREATE TABLE IF NOT EXISTS ckpt(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);";
+              "CREATE TABLE IF NOT EXISTS ckpt(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"
+              "CREATE TABLE IF NOT EXISTS clock_anchors("
+              "boot_id TEXT PRIMARY KEY, "       // One permanent clock anchor per Pi boot.
+              "mono_ms INTEGER NOT NULL, "       // steady_clock milliseconds when synchronization was confirmed.
+              "wall_s INTEGER NOT NULL);"        // Unix wall-clock seconds at that same instant.
     return exec(schema.c_str());
 }
 
@@ -114,7 +118,125 @@ bool TripStore::appendPoint(const std::string& boot_id, const LivePoint& p) {
     exec(("DELETE FROM points WHERE seq <= " + std::to_string(sqlite3_last_insert_rowid(db_) - MAX_LIVE_POINTS)).c_str());
     return true;
 }
+bool TripStore::setClockAnchor(const std::string& boot_id, int64_t mono_ms, int64_t wall_s) {
+    // Never create an anchor without a valid boot ID and synchronized wall clock.
+    if (boot_id.empty() || mono_ms <= 0 || wall_s <= 0) return false;
 
+    std::lock_guard<std::mutex> l(m_);
+    if (!db_ || !exec("BEGIN IMMEDIATE")) return false;
+
+    // Keep the first anchor for this boot. Later synchronization checks must
+    // not move the reference point or change timestamps already reconstructed.
+    {
+        Stmt ins(db_, "INSERT OR IGNORE INTO clock_anchors(boot_id,mono_ms,wall_s) VALUES(?,?,?)");
+        if (!ins) { exec("ROLLBACK"); return false; }
+
+        sqlite3_bind_text(ins, 1, boot_id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(ins, 2, mono_ms);
+        sqlite3_bind_int64(ins, 3, wall_s);
+
+        if (sqlite3_step(ins) != SQLITE_DONE) {
+            exec("ROLLBACK");
+            return false;
+        }
+    }
+
+    // Always read the stored anchor. This also handles a bridge service restart
+    // during the same Pi boot without replacing the original reference point.
+    int64_t anchor_mono = 0;
+    int64_t anchor_wall = 0;
+    {
+        Stmt q(db_, "SELECT mono_ms,wall_s FROM clock_anchors WHERE boot_id=?");
+        if (!q) { exec("ROLLBACK"); return false; }
+
+        sqlite3_bind_text(q, 1, boot_id.c_str(), -1, SQLITE_TRANSIENT);
+
+        if (sqlite3_step(q) != SQLITE_ROW) {
+            exec("ROLLBACK");
+            return false;
+        }
+
+        anchor_mono = sqlite3_column_int64(q, 0);
+        anchor_wall = sqlite3_column_int64(q, 1);
+    }
+
+    // Reconstruct missing trip/charge timestamps for this boot only.
+    // Existing wall timestamps are deliberately left untouched.
+    {
+        Stmt u(db_,
+            "UPDATE records SET "
+            "wall_start=CASE "
+            "WHEN wall_start IS NULL AND start_mono_ms IS NOT NULL "
+            "THEN ? + CASE "
+            "WHEN start_mono_ms >= ? THEN (start_mono_ms-?)/1000 "
+            "ELSE -((?-start_mono_ms+999)/1000) END ELSE wall_start END, "
+            "wall_end=CASE "
+            "WHEN wall_end IS NULL AND end_mono_ms IS NOT NULL "
+            "THEN ? + CASE "
+            "WHEN end_mono_ms >= ? THEN (end_mono_ms-?)/1000 "
+            "ELSE -((?-end_mono_ms+999)/1000) END ELSE wall_end END "
+            "WHERE boot_id=?");
+
+        if (!u) { exec("ROLLBACK"); return false; }
+
+        sqlite3_bind_int64(u, 1, anchor_wall);
+        sqlite3_bind_int64(u, 2, anchor_mono);
+        sqlite3_bind_int64(u, 3, anchor_mono);
+        sqlite3_bind_int64(u, 4, anchor_mono);
+        sqlite3_bind_int64(u, 5, anchor_wall);
+        sqlite3_bind_int64(u, 6, anchor_mono);
+        sqlite3_bind_int64(u, 7, anchor_mono);
+        sqlite3_bind_int64(u, 8, anchor_mono);
+        sqlite3_bind_text(u, 9, boot_id.c_str(), -1, SQLITE_TRANSIENT);
+
+        if (sqlite3_step(u) != SQLITE_DONE) {
+            exec("ROLLBACK");
+            return false;
+        }
+    }
+
+    // Reconstruct GPS timestamps using the same boot-specific clock mapping.
+    {
+        Stmt u(db_,
+            "UPDATE points SET wall_s=? + CASE "
+            "WHEN mono_ms >= ? THEN (mono_ms-?)/1000 "
+            "ELSE -((?-mono_ms+999)/1000) END "
+            "WHERE boot_id=? AND wall_s IS NULL AND mono_ms IS NOT NULL");
+
+        if (!u) { exec("ROLLBACK"); return false; }
+
+        sqlite3_bind_int64(u, 1, anchor_wall);
+        sqlite3_bind_int64(u, 2, anchor_mono);
+        sqlite3_bind_int64(u, 3, anchor_mono);
+        sqlite3_bind_int64(u, 4, anchor_mono);
+        sqlite3_bind_text(u, 5, boot_id.c_str(), -1, SQLITE_TRANSIENT);
+
+        if (sqlite3_step(u) != SQLITE_DONE) {
+            exec("ROLLBACK");
+            return false;
+        }
+    }
+
+    // Commit the anchor and both backfills together. The uploader cannot see
+    // a partially reconstructed database.
+    if (!exec("COMMIT")) {
+        exec("ROLLBACK");
+        return false;
+    }
+
+    // Refresh the in-memory trip list so the UI also sees reconstructed times.
+    for (Record& r : cache_) {
+        if (r.boot_id != boot_id) continue;
+
+        if (r.start_wall_s <= 0 && r.start_mono_ms > 0)
+            r.start_wall_s = anchor_wall + (r.start_mono_ms - anchor_mono) / 1000;
+
+        if (r.end_wall_s <= 0 && r.end_mono_ms > 0)
+            r.end_wall_s = anchor_wall + (r.end_mono_ms - anchor_mono) / 1000;
+    }
+
+    return true;
+}
 bool TripStore::append(Record r) {
     std::lock_guard<std::mutex> l(m_);
     int64_t merged_seq = 0;                                    // the row this record continues: replaced by the merged record below

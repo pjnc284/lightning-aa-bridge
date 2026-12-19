@@ -47,6 +47,7 @@
 #include "Config.h"
 #include "LogRotate.h"
 #include "Trace.h"
+#include <atomic>  // Thread-safe status flags shared with the asynchronous writer.
 
 static volatile bool g_running = true;
 
@@ -248,7 +249,15 @@ int main(int argc, char* argv[]) {
     ThreadCpuReporter cpu_report; cpu_report.start(5);
     std::cout << "[aa-bridge] Running. Ctrl+C to stop." << std::endl;
 
-    int tick = 0, ckpt_tick = 0; trip::Consumption cons; int64_t next_point_ms = 0;
+    int tick = 0, ckpt_tick = 0;
+    trip::Consumption cons;
+    int64_t next_point_ms = 0;
+
+    // Track whether the clock anchor was successfully saved.
+    // The writer thread updates these flags after the database operation finishes.
+    std::atomic<bool> clock_anchor_saved{false};
+    std::atomic<bool> clock_anchor_pending{false};
+
     trip::EventDetector events(trip::EventConfig::from(config));      // charge/plug/temperature/12 V/battery/preconditioning events (toasts)
     // Trip and charge log (needs the OBD poller). The Pi has no clock battery, and the clock it restores at boot is the time it was last switched off: wall time is only
     // given out once NTP has really synced it (systemd-timesyncd's flag file, or the kernel's own "clock is synchronised" state), and the trip log records nothing before that.
@@ -282,15 +291,64 @@ int main(int argc, char* argv[]) {
                 std::cout << "[Event] " << trip::eventName(e.type) << ": " << e.text << std::endl;
                 if (config.toast_enable) uictl->pushToast(e.text, e.severity, e.icon);
             }
+            // Take one wall-clock sample for the anchor, GPS point, and trip logger.
+            const int64_t wall = wallNow();
             {
                 const vehicle::Snapshot vs = veh_latest->get(); const bool have_v = veh_latest->have();
-                const obd::Snapshot ms = vehicle::withVehicle(snap, have_v ? &vs : nullptr); const int64_t n = ms.now_ms; const double nan = std::nan("");
+                const obd::Snapshot ms = vehicle::withVehicle(snap, have_v ? &vs : nullptr);
+                const int64_t n = ms.now_ms;
+
+                const double nan = std::nan("");
+
+                // Save the first synchronized wall/monotonic clock pair for this boot.
+                // Queue this before GPS points and trip records so backfill runs first.
+                if (tstore && wall > 0 && n > 0 &&
+                    !clock_anchor_saved.load() &&
+                    !clock_anchor_pending.exchange(true)) {
+
+                    trip::TripStore* st = tstore.get();
+                    const std::string bid = boot_id;
+
+                    writer.post([st, bid, n, wall,
+                                 &clock_anchor_saved, &clock_anchor_pending] {
+                        // Only mark the anchor saved after SQLite confirms success.
+                        bool ok = false;
+
+                        // Keep an unexpected database exception from killing the writer thread.
+                        try {
+                            ok = st->setClockAnchor(bid, n, wall);
+                        } catch (const std::exception& e) {
+                            std::cerr << "[Trip] clock anchor exception: "
+                                      << e.what() << std::endl;
+                        } catch (...) {
+                            std::cerr << "[Trip] unknown clock anchor exception"
+                                      << std::endl;
+                        }
+
+                        if (ok) {
+                            clock_anchor_saved.store(true);
+                            std::cout << "[Trip] saved synchronized clock anchor for boot "
+                                      << bid.substr(0, 8) << std::endl;
+                        } else {
+                            std::cerr << "[Trip] WARNING: could not save clock anchor; will retry"
+                                      << std::endl;
+                        }
+
+                        // Allow another attempt if the database operation failed.
+                        clock_anchor_pending.store(false);
+                    });
+                }
                 const double spd = ms.speed_mps.fresh(n, 5000) ? ms.speed_mps.v : (have_v && vs.speed_mps.fresh(n, 5000)) ? vs.speed_mps.v : 0;
                 cons.tick(n, spd, ms.pack_kw.fresh(n, 3000) ? ms.pack_kw.v : nan);
                 uictl->setConsumption(cons.view());
                 if (tstore && have_v && n >= next_point_ms && vs.lat.fresh(n, 10000) && vs.lon.fresh(n, 10000)) {      // a position every 5 s for the live sender (stored only if live_url is configured)
                     next_point_ms = n + 5000;
-                    trip::LivePoint lp; lp.mono_ms = n; lp.wall_s = wallNow(); lp.lat = vs.lat.v; lp.lon = vs.lon.v; lp.kph = spd * 3.6;
+                    trip::LivePoint lp;
+                    lp.mono_ms = n;       // Same steady_clock domain used by the trip logger.
+                    lp.wall_s = wall;     // Zero until synchronization is confirmed.
+                    lp.lat = vs.lat.v;
+                    lp.lon = vs.lon.v;
+                    lp.kph = spd * 3.6;
                     if (vs.alt_m.fresh(n, 10000)) lp.alt_m = vs.alt_m.v;
                     if (vs.bearing_deg.fresh(n, 10000)) lp.bearing = vs.bearing_deg.v;
                     if (ms.soc.fresh(n, 10000)) lp.soc = ms.soc.v;
@@ -300,7 +358,7 @@ int main(int argc, char* argv[]) {
             }
             if (tlog) {
                 const vehicle::Snapshot vs = veh_latest->get(); const bool have_v = veh_latest->have();
-                tlog->tick(snap, have_v ? &vs : nullptr, wallNow());
+                tlog->tick(snap, have_v ? &vs : nullptr, wall);  // Use the same wall-clock sample used for the anchor and GPS point.
                 const std::vector<trip::Record> fin = tlog->drain();
                 for (const trip::Record& r : fin) {
                     std::cout << "[Trip] finished " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << " (" << r.end_reason << ") " << (r.kind == trip::Record::TRIP ? std::to_string(r.dist_km) + " km " : std::to_string(r.kwh_pack) + " kWh ") << "flags " << r.flags << std::endl;

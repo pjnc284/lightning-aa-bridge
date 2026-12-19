@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """aa-bridge-upload -- send the queued trip and charge records (trips.db) to the user's server. Separate from the bridge on purpose: the bridge has no network code,
 the Pi is powered off with the truck at any moment, and an upload that fails must never touch Android Auto.
 
@@ -137,12 +137,10 @@ def boot_id():
         return ""
 
 
-def wall_of(row, boot, now_wall, now_mono):
-    """Unix time of a points row, or None. The bridge stores the wall time when the clock was set; else a row of THIS boot is dated from its monotonic time once the clock is set."""
+def wall_of(row):
+    """Return only a wall timestamp confirmed and stored by the bridge."""
     if row["wall_s"]:
         return row["wall_s"]
-    if row["boot_id"] == boot and now_wall > 1735689600:         # 2025-01-01: before that the clock is just the Pi's default
-        return now_wall - (now_mono - row["mono_ms"] / 1000.0)
     return None
 
 
@@ -231,14 +229,18 @@ def live_pass():
     rows = db.execute("SELECT * FROM points ORDER BY seq LIMIT 200").fetchall()
     if not rows:
         return
-    boot, now_w, now_m = boot_id(), wall_clock(), float(os.environ.get("AA_MONO") or time.monotonic())
-    done, dropped, stopped = [], 0, ""
+    boot = boot_id()
+    done, stopped = [], ""
     for r in rows:
-        ts = wall_of(r, boot, now_w, now_m)
+        ts = wall_of(r)
         if ts is None:
+            # Keep undated points locally. A later clock anchor may date points
+            # from this boot; an earlier boot without an anchor stays undated.
             if r["boot_id"] != boot:
-                done.append(r["seq"]); dropped += 1; continue      # an earlier boot, the clock was never set: it can never be dated
-            stopped = "waiting for the clock"; break
+                stopped = "waiting for a clock anchor for an earlier boot"
+            else:
+                stopped = "waiting for the clock"
+            continue
         f = {"id": ident, "lat": "%.7f" % r["lat"], "lon": "%.7f" % r["lon"], "timestamp": str(int(ts))}
         for k, v, fmt in (("speed", None if r["kph"] is None else r["kph"] / 1.852, "%.1f"), ("bearing", r["bearing"], "%.0f"), ("altitude", r["alt_m"], "%.1f"),
                           ("batt", r["soc"], "%.1f"), ("kwh", r["kwh"], "%.2f")):
@@ -254,8 +256,8 @@ def live_pass():
     if done:
         with db:
             db.executemany("DELETE FROM points WHERE seq = ?", [(q,) for q in done])
-    if stopped or dropped:
-        once("live: sent %d, dropped %d undatable%s" % (len(done) - dropped, dropped, ", stopped: " + stopped if stopped else ""))
+    if stopped:
+        once("live: sent %d; %s" % (len(done), stopped))
     else:
         _last[0] = ""
 
@@ -298,8 +300,18 @@ def main():
         hold = max(0, int(c.get("hold_s", HOLD_S)))
     except ValueError:
         hold = HOLD_S
-    rows = db.execute("SELECT * FROM records r WHERE up = 0 AND (EXISTS (SELECT 1 FROM records n WHERE n.seq > r.seq) OR wall_end IS NULL OR wall_end + ? <= ?) ORDER BY seq",
-                      (hold, int(wall_clock()))).fetchall()
+    # Only dated records may be uploaded. Undated records remain queued until
+    # the bridge reconstructs their timestamps using a saved clock anchor.
+    # A newer undated record must not release the upload hold on an older one.
+    rows = db.execute(
+        "SELECT * FROM records r "
+        "WHERE up = 0 AND wall_end IS NOT NULL "
+        "AND (EXISTS (SELECT 1 FROM records n "
+        "             WHERE n.seq > r.seq AND n.wall_end IS NOT NULL) "
+        "     OR wall_end + ? <= ?) "
+        "ORDER BY seq",
+        (hold, int(wall_clock()))
+    ).fetchall()
     if not rows:
         return
 

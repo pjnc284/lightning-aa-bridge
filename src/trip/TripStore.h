@@ -35,6 +35,9 @@ public:
     std::vector<Record> recent(size_t n, bool with_tracks = false) const;   // newest first, trips and charges together
     bool track(const std::string& id, std::vector<Point>& out) const;       // the GPS track of a record: from memory, else from the queue in the database
     bool appendPoint(const std::string& boot_id, const LivePoint& p);      // a position for scripts/aa-bridge-live.py; only while telemetry is on, not paused, include_track is on and live_url is set (the sender deletes rows it delivered)
+    // Save the first trustworthy wall-clock reading for this boot and use it
+    // to reconstruct timestamps for previously recorded trips and GPS points.
+    bool setClockAnchor(const std::string& boot_id, int64_t mono_ms, int64_t wall_s);
     bool writeCheckpoint(const std::string& text);          // an empty text removes the checkpoint
     std::string readCheckpoint() const;                     // "" if none
     const std::string& dir() const { return dir_; }

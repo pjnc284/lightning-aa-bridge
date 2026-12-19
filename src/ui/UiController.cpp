@@ -1,4 +1,4 @@
-#include <chrono>
+﻿#include <chrono>
 #include "UiController.h"
 #include <fcntl.h>
 #include <poll.h>
@@ -265,7 +265,7 @@ void UiController::fillEnergyLocked(Model& m) const {
         m.efficiency_avg = !std::isnan(cons_.avg15) && cons_.avg15 > 0
             ? 1000.0 / cons_.avg15 : 0;
     }
-    auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "mi/kWh"; r.value = std::isnan(a) ? "" : a > 0 ? f1(1000.0 / a) : a < 0 ? "regen" : "—"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
+    auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "mi/kWh"; r.value = std::isnan(a) ? "" : a > 0 ? f1(1000.0 / a) : a < 0 ? "regen" : "-"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
     avgRow("Average, last 5 mi", cons_.avg5, 1); avgRow("Average, last 15 mi", cons_.avg15, 2); avgRow("Average, last 30 mi", cons_.avg30, 3);
     if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && s.energy_kwh.fresh(now, 20000)) {                                       // range left at the recent rate
         Model::EnergyRow r; r.label = "Range at 15 mi average"; r.slot = 4; r.unit = "mi"; r.value = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)); m.energy_rows.push_back(r); }
@@ -1338,6 +1338,12 @@ void UiController::applyIntentLocked(const Intent& it) {
     case Intent::SysReboot:
         std::cout << "[Ui] USER REQUESTED: reboot the Pi (Debug page)" << std::endl;
         (void)::system("sync; (sleep 0.3; systemctl reboot) > /dev/null 2>&1 &");
+        break;
+    case Intent::SysShutdown:
+        std::cout << "[Ui] USER REQUESTED: shut down the Pi (Debug page)" << std::endl;
+        // Delay poweroff briefly so systemd can stop the bridge service cleanly.
+        // The bridge's normal termination path flushes open trips and queued writes.
+        (void)::system("sync; (sleep 1; systemctl poweroff) > /dev/null 2>&1 &");
         break;
     case Intent::SetDbgGear: prefs_.dbg_gear = it.i; save = true; break;
     case Intent::SetDbgDriving: prefs_.dbg_driving = it.i; save = true; break;

@@ -420,7 +420,11 @@ void Menu::buildRows(const Model& m, bool settings) {
         section("RECOVERY");
         {   // Reboot Pi | Restart bridge, right-aligned; first tap arms ("Tap again" for 3 s), second fires
             int right = ix + iw;
-            std::vector<std::pair<int, std::string>> bs = {{ID_DBG_RESTART, armed(ID_DBG_RESTART) ? "Tap again" : "Restart bridge"}, {ID_DBG_REBOOT, armed(ID_DBG_REBOOT) ? "Tap again" : "Reboot Pi"}};
+            std::vector<std::pair<int, std::string>> bs = {
+                {ID_DBG_RESTART, armed(ID_DBG_RESTART) ? "Tap again" : "Restart bridge"},
+                {ID_DBG_REBOOT, armed(ID_DBG_REBOOT) ? "Tap again" : "Reboot Pi"},
+                {ID_DBG_SHUTDOWN, armed(ID_DBG_SHUTDOWN) ? "Tap again" : "Shutdown Pi"}
+            };
             for (auto& b : bs) { const int w = std::max(S(120), tmp.textWidth(b.second, spx) + S(36)); right -= w; add(b.first, {right, y, w, sh}, b.second, spx, armed(b.first), true, ICON_NONE, ST_SEGMENT); right -= S(8); }
             y += sh + S(8);
         }
@@ -1256,7 +1260,7 @@ void Menu::render(Canvas& c, const Model& m, int64_t now) {
             if (!foot_right_.empty()) c.text(ix + iw - c.textWidth(foot_right_, S(15), Font::Regular), fy, foot_right_, S(15), kDim, Font::Regular);
         }
         for (const auto& w : widgets_) {
-            if (w.id == ID_DBG_RESTART || w.id == ID_DBG_REBOOT) {                    // recovery buttons: "careful" tint unless armed (then the accent)
+            if (w.id == ID_DBG_RESTART || w.id == ID_DBG_REBOOT || w.id == ID_DBG_SHUTDOWN) {                    // recovery buttons: "careful" tint unless armed (then the accent)
                 Widget t = w; drawWidget(c, t);
                 if (!w.selected) { c.fillRoundRect(w.r, S(12), P_->warnBg); c.textCentered(w.r, w.label, w.px, P_->warnFg); }
             } else drawWidget(c, w);
@@ -1374,9 +1378,16 @@ Intent Menu::activate(int id, const Model& m) {
     case ID_DBG_NIGHT_T: case ID_DBG_NIGHT_DAY: case ID_DBG_NIGHT_NIGHT: it.kind = Intent::SetDbgNight; it.i = id - ID_DBG_NIGHT_T; break;
     case ID_THEME_AUTO: case ID_THEME_DARK: case ID_THEME_LIGHT: it.kind = Intent::SetTheme; it.i = id - ID_THEME_AUTO; break;
     case ID_DBG_SPLITDRAG_OFF: case ID_DBG_SPLITDRAG_ON: it.kind = Intent::SetSplitDrag; it.i = id - ID_DBG_SPLITDRAG_OFF; break;
-    case ID_DBG_RESTART: case ID_DBG_REBOOT: case ID_PHONES_FORGET:
-        if (armed(id)) { it.kind = id == ID_DBG_RESTART ? Intent::SysRestart : id == ID_PHONES_FORGET ? Intent::ForgetPhones : Intent::SysReboot; arm_id_ = 0; }
-        else { arm_id_ = id; arm_t_ = now_; }                       // first tap: arm (the label becomes "Tap again" for 3 s)
+    case ID_DBG_RESTART: case ID_DBG_REBOOT: case ID_DBG_SHUTDOWN: case ID_PHONES_FORGET:
+        if (armed(id)) {
+            it.kind = id == ID_DBG_RESTART ? Intent::SysRestart :
+                    id == ID_DBG_SHUTDOWN ? Intent::SysShutdown :
+                    id == ID_PHONES_FORGET ? Intent::ForgetPhones : Intent::SysReboot;
+            arm_id_ = 0;
+        } else {
+            arm_id_ = id;
+            arm_t_ = now_;
+        }   // first tap: arm (the label becomes "Tap again" for 3 s)
         break;
     case ID_CAM_FIT: it.kind = Intent::SetCamFill; it.i = m.prefs.cam_fill ? 0 : 1; break;
     case ID_CAM_MIRROR: it.kind = Intent::SetCamMirror; it.i = m.prefs.cam_mirror ? 0 : 1; break;

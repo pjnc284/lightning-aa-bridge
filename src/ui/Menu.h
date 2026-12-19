@@ -37,7 +37,7 @@ enum Id : int {
     ID_DBG_GEAR_T = 100, ID_DBG_GEAR_P, ID_DBG_GEAR_R, ID_DBG_GEAR_D,    // Debug page: gear override
     ID_DBG_DRV_T = 110, ID_DBG_DRV_PARKED, ID_DBG_DRV_MOVING,           // driving status sent to the phone
     ID_DBG_NIGHT_T = 120, ID_DBG_NIGHT_DAY, ID_DBG_NIGHT_NIGHT,         // night mode sent to the phone
-    ID_DBG_RESTART = 130, ID_DBG_REBOOT,
+    ID_DBG_RESTART = 130, ID_DBG_REBOOT, ID_DBG_SHUTDOWN,
     ID_DBG_SPLITDRAG_OFF = 135, ID_DBG_SPLITDRAG_ON,                   // Debug: experiment toggle for the draggable Split divider                                // restart the bridge service / reboot the Pi (two taps within 3 s)
     ID_THEME_AUTO = 140, ID_THEME_DARK, ID_THEME_LIGHT,                 // Settings: Appearance
     ID_OBD_OPEN = 160, ID_OBD_SCAN, ID_OBD_FORGET,                      // Settings: OBD adapter page (Bluetooth pairing)
@@ -161,7 +161,7 @@ struct Model {
 
 struct Intent {
     enum Kind { None, SetMode, SetStart, SetStartSettings, SetStartLast, SetMain, SetCorner, SetSize, SetAutoCam, ResetRoi, SaveRoi, BeginZoneEdit, EndZoneEdit,
-                SetCamFill, SetCamMirror, SetCamFlip, ResetCamView, OpenDebug, SetDbgGear, SetDbgDriving, SetDbgNight, SetPrecond, SysRestart, SysReboot, SetTheme, SetSplitDrag,
+                SetCamFill, SetCamMirror, SetCamFlip, ResetCamView, OpenDebug, SetDbgGear, SetDbgDriving, SetDbgNight, SetPrecond, SysRestart, SysReboot, SysShutdown, SetTheme, SetSplitDrag,
                 ForgetPhones, SetPane, PaneMin, DoorCancel, DoorToggle, DoorSkip, DoorDismiss, SetCamInset, CamMain, OpenRadio, MediaKey, RadioStep, PhoneSwitch, RadioToggle, RadioNearby, RadioPlayRow, RadioPage, SetEnergyTab, SetTripPage, OpenTrip, TripBack, OpenObdPair, CloseObdPair, ObdScan, ObdPick, ObdForget,
                 OpenWifi, CloseWifi, WifiScan, WifiPick, WifiForget, WifiKeyCancel, WifiType, WifiBksp, WifiShift, WifiSym, WifiShow, WifiGo } kind = None;
     int i = 0;                            // mode / corner / size enum value, or bool; WifiType: the character
@@ -247,7 +247,7 @@ private:
     Screen screen_ = Screen::Hidden;
     int pressed_ = ID_NONE;
     int64_t last_activity_ = -1000000, now_ = 0;   // starts asleep
-    int arm_id_ = 0; int64_t arm_t_ = 0;           // Debug page restart/reboot: first tap arms for 3 s, second tap fires
+    int arm_id_ = 0; int64_t arm_t_ = 0;           // Debug page restart/reboot/shutdown: first tap arms for 3 s, second tap fires
     bool armed(int id) const { return arm_id_ == id && now_ - arm_t_ < 3000; }
     bool last_awake_ = false;
     Mode mode_ = Mode::FullCam;                                 // from the last build (tick() needs to know if the pill is persistent)
