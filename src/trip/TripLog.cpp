@@ -147,14 +147,19 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     const bool awake = s.vehicle_awake, plugged = s.plugged(), charging = s.charging(), moving = awake && speed > 1.0;
     const bool state_ok = s.chg_state.fresh(now, 30000);
 
-    // ---- start candidates (monotonic time; wall clock is optional)
+    // ---- start candidates (monotonic time; require a synchronized wall clock)
     if (!trip_.active && !charge_.active) {
-        move_ticks_ = (moving && !plugged) ? move_ticks_ + 1 : 0;
-        if (move_ticks_ >= 3) { startTrip(s, wall_s); move_ticks_ = 0; chg_cand_ = false; }
-        else if (plugged && charging) {
-            if (!chg_cand_) { chg_cand_ = true; chg_cand_since_ = now; cand_soc_ = valOr(s.soc, now, 10000, -1); cand_kwh_ = valOr(s.energy_kwh, now, 60000, -1); cand_tpack_ = valOr(s.t_pack, now, 60000, -999); cand_wall_ = wall_s; }
-            else if (now - chg_cand_since_ >= 10000) { startCharge(s, wall_s); chg_cand_ = false; }
-        } else chg_cand_ = false;
+        if (wall_s <= 0) {
+            move_ticks_ = 0;
+            chg_cand_ = false;
+        } else {
+            move_ticks_ = (moving && !plugged) ? move_ticks_ + 1 : 0;
+            if (move_ticks_ >= 3) { startTrip(s, wall_s); move_ticks_ = 0; chg_cand_ = false; }
+            else if (plugged && charging) {
+                if (!chg_cand_) { chg_cand_ = true; chg_cand_since_ = now; cand_soc_ = valOr(s.soc, now, 10000, -1); cand_kwh_ = valOr(s.energy_kwh, now, 60000, -1); cand_tpack_ = valOr(s.t_pack, now, 60000, -999); cand_wall_ = wall_s; }
+                else if (now - chg_cand_since_ >= 10000) { startCharge(s, wall_s); chg_cand_ = false; }
+            } else chg_cand_ = false;
+        }
     }
 
     // ---- an open trip
