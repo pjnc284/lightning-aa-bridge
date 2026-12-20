@@ -7,6 +7,7 @@
 #include <vector>
 #include "../src/trip/Consumption.h"
 #include "../src/trip/TripLog.h"
+#include "../src/trip/TripCounters.h"
 
 using namespace trip;
 
@@ -913,6 +914,43 @@ int main() {
         CHECK(near(cm.avg_kw, cm.kwh_pack / (cm.charge_s / 3600.0), 1e-9));
         CHECK(near(cm.peak_kw, 30, 0.01));
         CHECK(cm.flags == (cs.done[0].flags | cs.done[1].flags));
+    }
+
+    {   // Trip A / Trip B: sum finished trips until reset by hand; a reset mid-trip counts only the rest; no double counting; text round trip
+        auto mk = [](const char* id, double km, double out, double regen, double s) {
+            Record r; r.kind = Record::TRIP; r.id = id; r.dist_km = km; r.kwh_out = out; r.kwh_regen = regen; r.start_mono_ms = 1000; r.end_mono_ms = 1000 + (int64_t)(s * 1000); return r; };
+        TripCounters c;
+        int n = -1; Record a = c.view(0, nullptr, &n);
+        CHECK(a.id == "@A" && a.end_reason == "counter" && a.dist_km == 0 && n == 0 && a.start_wall_s == 0 && TripCounters::isViewId(a.id) && !TripCounters::isViewId("b1-t5"));
+        CHECK(c.add(mk("t1", 10, 3, 0.5, 600)) && c.add(mk("t2", 20, 5, 1, 1200)));
+        CHECK(!c.add(mk("t2", 20, 5, 1, 1200)));                                       // the same trip again (power-loss replay): ignored
+        Record ch; ch.kind = Record::CHARGE; ch.id = "c1"; ch.kwh_pack = 30; CHECK(!c.add(ch));   // charges are not counted
+        a = c.view(0, nullptr, &n); Record b = c.view(1, nullptr);
+        CHECK(near(a.dist_km, 30, 1e-9) && near(a.kwh_out, 8, 1e-9) && near(a.kwh_regen, 1.5, 1e-9) && near(a.duration_s(), 1800, 1e-6) && n == 2 && near(b.dist_km, 30, 1e-9));
+        CHECK(a.mi_per_kwh() > 0 && near(a.mi_per_kwh(), 30 * 0.621371 / 6.5, 1e-9));
+        // the live trip is added to the view while it is open
+        Record live = mk("t3", 4, 1, 0, 300);
+        a = c.view(0, &live, &n); CHECK(near(a.dist_km, 34, 1e-9) && n == 3);
+        // reset A during t3: A counts only what t3 adds after the reset; B is untouched
+        c.reset(0, 1766000000, &live);
+        a = c.view(0, &live, &n); CHECK(near(a.dist_km, 0, 1e-9) && n == 1 && a.start_wall_s == 1766000000 && c.counter(0).reset_ever);
+        live = mk("t3", 9, 2.5, 0.2, 700);
+        a = c.view(0, &live); CHECK(near(a.dist_km, 5, 1e-9) && near(a.kwh_out, 1.5, 1e-9) && near(a.kwh_regen, 0.2, 1e-9) && near(a.duration_s(), 400, 1e-6));
+        b = c.view(1, &live); CHECK(near(b.dist_km, 39, 1e-9));
+        // round trip through the text form while the baseline is pending (the power-loss case: the bridge restarts, t3 comes back as a recovered record)
+        TripCounters c2; CHECK(c2.parse(c.serialize()));
+        CHECK(c2.serialize() == c.serialize() && c2.counter(0).base_id == "t3");
+        CHECK(c2.add(live));
+        a = c2.view(0, nullptr, &n); CHECK(near(a.dist_km, 5, 1e-9) && n == 1 && c2.counter(0).base_id.empty());
+        b = c2.view(1, nullptr, &n); CHECK(near(b.dist_km, 39, 1e-9) && n == 3);
+        CHECK(!c2.add(mk("t1", 10, 3, 0.5, 600)));                                    // still remembered after the round trip
+        // reset with nothing open; the reset before the clock was set keeps no date
+        c2.reset(1, 0, nullptr); b = c2.view(1, nullptr, &n); CHECK(b.dist_km == 0 && n == 0 && b.start_wall_s == 0 && c2.counter(1).reset_ever);
+        CHECK(c2.add(mk("t4", 2, 0.5, 0, 120))); b = c2.view(1, nullptr, &n); CHECK(near(b.dist_km, 2, 1e-9) && n == 1);
+        TripCounters c3; CHECK(!c3.parse("") && !c3.parse("garbage\n"));
+        // only the last few ids are kept
+        TripCounters c4; for (int i = 0; i < 40; ++i) c4.add(mk(("x" + std::to_string(i)).c_str(), 1, 0.3, 0, 60));
+        CHECK(c4.view(0, nullptr, &n).dist_km > 39.9 && n == 40 && c4.add(mk("x0", 1, 0.3, 0, 60)) && !c4.add(mk("x39", 1, 0.3, 0, 60)));
     }
 
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :

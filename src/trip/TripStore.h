@@ -40,6 +40,8 @@ public:
     bool setClockAnchor(const std::string& boot_id, int64_t mono_ms, int64_t wall_s);
     bool writeCheckpoint(const std::string& text);          // an empty text removes the checkpoint
     std::string readCheckpoint() const;                     // "" if none
+    bool writeCounters(const std::string& text);            // Trip A / Trip B (TripCounters::serialize)
+    std::string readCounters() const;                       // "" if never written
     const std::string& dir() const { return dir_; }
     std::string dbPath() const { return dir_ + "/trips.db"; }
 

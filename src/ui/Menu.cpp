@@ -201,7 +201,13 @@ void Menu::build(const Model& m, int64_t now) {
                     add(ID_TRIP_PREV, {mg + cw - S(240), by, S(110), S(52)}, "<", S(30), false, m.trip_page > 0, ICON_NONE, ST_SEGMENT);
                     add(ID_TRIP_NEXT, {mg + cw - S(120), by, S(110), S(52)}, ">", S(30), false, m.trip_page + 1 < m.trip_pages, ICON_NONE, ST_SEGMENT);
                 }
-            } else add(ID_TRIP_BACK, {mg, by, S(200), S(52)}, "< Back", S(24), false, true, ICON_NONE, ST_SEGMENT);
+            } else {
+                add(ID_TRIP_BACK, {mg, by, S(200), S(52)}, "< Back", S(24), false, true, ICON_NONE, ST_SEGMENT);
+                if (m.trip_counter >= 0) {                                   // Trip A / B: reset, first tap arms ("Tap again" for 3 s), second resets
+                    const bool a = armed(ID_TRIP_RESET); const std::string l = a ? "Tap again to reset" : m.trip_counter == 0 ? "Reset Trip A" : "Reset Trip B";
+                    add(ID_TRIP_RESET, {mg + S(216), by, S(300), S(52)}, l, S(24), a, true, ICON_NONE, ST_SEGMENT);
+                }
+            }
         }
         // ---- right-edge pill / tab ----
         const Rect R = handleRect(W_, H_);
@@ -1179,7 +1185,7 @@ void Menu::render(Canvas& c, const Model& m, int64_t now) {
     if (screen_ == Screen::Hidden || screen_ == Screen::Home) {
         const Layout& L = m.layout;
         for (const auto& w : widgets_) if (w.style == ST_PANE || w.style == ST_CHIP || w.id == ID_SPLIT_HANDLE || w.id == ID_PANE_MIN) drawWidget(c, w);
-        for (const auto& w : widgets_) if (w.id >= ID_TRIP_PREV && w.id <= ID_TRIP_BACK) drawWidget(c, w);                      // Trips tab paging / back
+        for (const auto& w : widgets_) if (w.id >= ID_TRIP_PREV && w.id <= ID_TRIP_RESET) drawWidget(c, w);                     // Trips tab paging / back / reset
         for (const auto& w : widgets_) if ((w.id >= ID_MEDIA_PREV && w.id <= ID_MEDIA_SWITCH) || w.id == ID_DOOR_TOGGLE || w.id == ID_DOOR_SKIP) drawWidget(c, w);                    // Radio pane controls (Prev / Play / Next / Fav)
         for (const auto& w : widgets_) if (w.id >= ID_ETAB0 && w.id < ID_ETAB0 + 5) {            // Energy page tabs (+ a dot on the one that has news)
             drawWidget(c, w);
@@ -1378,6 +1384,10 @@ Intent Menu::activate(int id, const Model& m) {
     case ID_DBG_NIGHT_T: case ID_DBG_NIGHT_DAY: case ID_DBG_NIGHT_NIGHT: it.kind = Intent::SetDbgNight; it.i = id - ID_DBG_NIGHT_T; break;
     case ID_THEME_AUTO: case ID_THEME_DARK: case ID_THEME_LIGHT: it.kind = Intent::SetTheme; it.i = id - ID_THEME_AUTO; break;
     case ID_DBG_SPLITDRAG_OFF: case ID_DBG_SPLITDRAG_ON: it.kind = Intent::SetSplitDrag; it.i = id - ID_DBG_SPLITDRAG_OFF; break;
+    case ID_TRIP_RESET:
+        if (armed(id)) { it.kind = Intent::ResetTripCounter; it.i = m.trip_counter; arm_id_ = 0; }
+        else { arm_id_ = id; arm_t_ = now_; }
+        break;
     case ID_DBG_RESTART: case ID_DBG_REBOOT: case ID_DBG_SHUTDOWN: case ID_PHONES_FORGET:
         if (armed(id)) {
             it.kind = id == ID_DBG_RESTART ? Intent::SysRestart :

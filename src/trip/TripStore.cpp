@@ -69,6 +69,7 @@ bool TripStore::open() {
               "CREATE TABLE IF NOT EXISTS track(seq INTEGER NOT NULL, i INTEGER NOT NULL, t_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, heading REAL, PRIMARY KEY(seq, i)) WITHOUT ROWID;"
               "CREATE TABLE IF NOT EXISTS points(seq INTEGER PRIMARY KEY AUTOINCREMENT, boot_id TEXT, mono_ms INTEGER, wall_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, bearing REAL, soc REAL, kwh REAL);"
               "CREATE TABLE IF NOT EXISTS ckpt(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"
+              "CREATE TABLE IF NOT EXISTS counters(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"   // Trip A / Trip B (TripCounters::serialize)
               "CREATE TABLE IF NOT EXISTS clock_anchors("
               "boot_id TEXT PRIMARY KEY, "       // One permanent clock anchor per Pi boot.
               "mono_ms INTEGER NOT NULL, "       // steady_clock milliseconds when synchronization was confirmed.
@@ -332,6 +333,22 @@ std::string TripStore::readCheckpoint() const {
     std::lock_guard<std::mutex> l(m_);
     if (!db_) return "";
     Stmt st(db_, "SELECT text FROM ckpt WHERE id = 1");
+    return st && sqlite3_step(st) == SQLITE_ROW ? text(st, 0) : "";
+}
+
+bool TripStore::writeCounters(const std::string& text) {
+    std::lock_guard<std::mutex> l(m_);
+    if (!db_) return false;
+    Stmt st(db_, "INSERT OR REPLACE INTO counters(id, text) VALUES(1, ?)");
+    if (!st) return false;
+    sqlite3_bind_text(st, 1, text.c_str(), (int)text.size(), SQLITE_TRANSIENT);
+    return sqlite3_step(st) == SQLITE_DONE;
+}
+
+std::string TripStore::readCounters() const {
+    std::lock_guard<std::mutex> l(m_);
+    if (!db_) return "";
+    Stmt st(db_, "SELECT text FROM counters WHERE id = 1");
     return st && sqlite3_step(st) == SQLITE_ROW ? text(st, 0) : "";
 }
 

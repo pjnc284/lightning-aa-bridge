@@ -135,6 +135,41 @@ int main(int argc, char** argv) {
         ui->setTripView(done); wait(1100); m = ui->modelSnapshot(); CHECK(m.trip_rows.size() == 6 && m.trip_rows[0].level == 0 && m.energy_big_a_label == "Distance  (last trip)" && m.energy_link == "13 records");
         if (shots) for (int W : {1920, 1280}) for (int light = 0; light < 2; ++light) { ui->setTripView(tv); wait(1100); Model sm = ui->modelSnapshot(); sm.light = light; sm.build = "aa-bridge test"; const int H = W * 9 / 16; Menu mn(W, H); Canvas c(W, H); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-list-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c); }
     }
+    {   // Trip A / Trip B: pinned above everything, a detail with their totals, Reset needs two taps and asks main (the callback) to do it
+        int resets[2] = {0, 0}; ui->setTripCounterReset([&resets](int w) { if (w == 0 || w == 1) ++resets[w]; });
+        trip::TripView cv = tv; cv.counters = true;
+        for (int i = 0; i < 2; ++i) {
+            trip::Record& c = cv.counter[i]; c.kind = trip::Record::TRIP; c.id = i == 0 ? "@A" : "@B"; c.end_reason = "counter";
+            c.dist_km = i == 0 ? 160.9344 : 16.09344; c.kwh_out = i == 0 ? 45 : 5; c.kwh_regen = 5; c.start_mono_ms = 0; c.end_mono_ms = i == 0 ? 7200000 : 1800000;
+            c.start_wall_s = i == 0 ? 1764000000 : 0; c.coverage = 1; cv.counter_trips[i] = i == 0 ? 12 : 1;
+        }
+        tap(*ui, ID_ETAB0); tap(*ui, ID_ETAB0 + 2);
+        ui->setTripView(cv); wait(1100);
+        Model m = ui->modelSnapshot();
+        CHECK(m.trip_rows.size() == 6 && m.trip_pages == 3 && m.trip_rows[0].title == "Trip A" && m.trip_rows[1].title == "Trip B" && m.trip_rows[2].title == "Trip  Now");   // 16 items
+        CHECK(m.trip_rows[0].summary.find("100.0 mi") == 0 && m.trip_rows[0].summary.find("2.5 mi/kWh") != std::string::npos && m.trip_rows[0].summary.find("since Nov") != std::string::npos);
+        CHECK(m.trip_rows[1].summary.find("10.0 mi") == 0 && m.trip_rows[1].summary.find("since \xe2\x80\x94") != std::string::npos);
+        CHECK(m.energy_big_a_label == "Distance  (this trip)" && m.energy_big_a == "2.0 mi" && m.energy_link == "14 records");              // the tiles and the count are about the trip log, not the counters
+        CHECK(ui->buttonRect(ID_TRIP_RESET).w == 0);
+        tap(*ui, ID_TRIP_ROW0); m = ui->modelSnapshot();
+        CHECK(m.trip_detail && m.trip_counter == 0 && m.energy_big_a == "100.0 mi" && m.energy_big_b == "2.5 mi/kWh" && m.trip_track.empty() && m.trip_map_note.empty());
+        CHECK(row(m, "Trips") && row(m, "Trips")->value == "12" && row(m, "Driving time") && row(m, "Driving time")->value == "2 h 0 min" && row(m, "Avg speed") && row(m, "Avg speed")->value == "50");
+        CHECK(row(m, "Used / regen") && row(m, "Used / regen")->value == "45.00 / 5.00" && row(m, "Net energy") && row(m, "Net energy")->value == "40.00" && row(m, "Since reset") && row(m, "Since reset")->value.find("2025") != std::string::npos);
+        const Rect rr = ui->buttonRect(ID_TRIP_RESET), bk = ui->buttonRect(ID_TRIP_BACK);
+        CHECK(rr.w > 0 && rr.x >= bk.x + bk.w && rr.x + rr.w <= 1280 - handleRect(1280, 720).w);
+        if (shots) for (int light = 0; light < 2; ++light) { Model sm = m; sm.light = light; sm.build = "aa-bridge test"; Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-a-1280" + (light ? "-light" : "-dark") + ".ppm", c); }
+        if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(700, 720); Canvas c(700, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-a-narrow.ppm", c); }
+        tap(*ui, ID_TRIP_RESET); CHECK(resets[0] == 0 && ui->modelSnapshot().trip_detail);                                                  // the first tap only arms
+        tap(*ui, ID_TRIP_RESET); m = ui->modelSnapshot();
+        CHECK(resets[0] == 1 && resets[1] == 0 && m.trip_detail && m.energy_big_a == "0.0 mi" && row(m, "Trips") && row(m, "Trips")->value == "0");   // zero at once
+        tap(*ui, ID_TRIP_RESET); wait(3200); tap(*ui, ID_TRIP_RESET); CHECK(resets[0] == 1);                                               // the arming runs out after 3 s
+        tap(*ui, ID_TRIP_BACK); tap(*ui, ID_TRIP_ROW0 + 1); m = ui->modelSnapshot();
+        CHECK(m.trip_detail && m.trip_counter == 1 && row(m, "Since reset") && row(m, "Since reset")->value == "\xe2\x80\x94");
+        tap(*ui, ID_TRIP_RESET); tap(*ui, ID_TRIP_RESET); CHECK(resets[1] == 1 && resets[0] == 1);
+        tap(*ui, ID_TRIP_BACK); tap(*ui, ID_TRIP_ROW0 + 2); m = ui->modelSnapshot();                                                          // an ordinary trip's detail has no Reset
+        CHECK(m.trip_detail && m.trip_counter == -1 && ui->buttonRect(ID_TRIP_RESET).w == 0);
+        tap(*ui, ID_TRIP_BACK);
+    }
     ui->stop();
     std::printf(fails ? "TRIPS UI TEST FAILED (%d)\n" : "TRIPS UI TEST PASSED (ALL PASSED)\n", fails);
     return fails ? 1 : 0;

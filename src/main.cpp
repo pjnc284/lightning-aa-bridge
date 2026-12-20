@@ -21,6 +21,7 @@
 #include "vehicle/Merge.h"
 #include "trip/TripLog.h"
 #include "trip/TripStore.h"
+#include "trip/TripCounters.h"
 #include "trip/TripView.h"
 #include "trip/AsyncWriter.h"
 #include <ctime>
@@ -267,6 +268,8 @@ int main(int argc, char* argv[]) {
         const bool synced = ::access("/run/systemd/timesync/synchronized", F_OK) == 0 || (::adjtimex(&tx) != TIME_ERROR && !(tx.status & STA_UNSYNC));
         return synced ? (int64_t)t : 0; };
     std::unique_ptr<trip::TripStore> tstore; std::unique_ptr<trip::TripLog> tlog; std::string boot_id;
+    trip::TripCounters counters;                                        // Trip A / Trip B: reset by hand on the Trips tab, kept in trips.db
+    std::atomic<unsigned> counter_reset{0};                             // reset requests from the UI thread (bit 0 = A, bit 1 = B), done on the next 1 Hz tick
     trip::AsyncWriter writer;                                           // file writes happen here, never on the main loop. Declared AFTER the store: locals are destroyed in reverse order, so the writer finishes its queue while the store still exists
     if (config.obd_enable) {
         tstore = std::make_unique<trip::TripStore>(config.trip_log_dir, config.telemetry_conf);   // queues records for upload only when the user created telemetry.conf
@@ -275,10 +278,14 @@ int main(int argc, char* argv[]) {
         trip::TripLog::Cfg tc; tc.pack_sign = config.ev_pack_sign;
         { std::ifstream bf("/proc/sys/kernel/random/boot_id"); std::string b; std::getline(bf, b); b.erase(std::remove(b.begin(), b.end(), '-'), b.end()); tc.boot_id = b.empty() ? "unknownboot" : b; }
         tlog = std::make_unique<trip::TripLog>(tc); boot_id = tc.boot_id;
+        counters.parse(tstore->readCounters());
         if (tlog->restore(tstore->readCheckpoint())) {                  // a trip or charge was open when the power went: keep what we know of it
-            for (const trip::Record& r : tlog->drain()) { std::cout << "[Trip] recovered after a power loss: " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << std::endl; tstore->append(r); }
+            bool counted = false;
+            for (const trip::Record& r : tlog->drain()) { std::cout << "[Trip] recovered after a power loss: " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << std::endl; tstore->append(r); counted |= counters.add(r); }
+            if (counted) tstore->writeCounters(counters.serialize());   // before the checkpoint goes: never counted twice, never lost
         }
         tstore->writeCheckpoint("");
+        uictl->setTripCounterReset([&counter_reset](int which) { if (which == 0 || which == 1) counter_reset.fetch_or(1u << which); });
         uictl->setTrackLookup([&tstore](const std::string& id, std::vector<trip::Point>& out) { return tstore && tstore->track(id, out); });
         std::cout << "[Trip] trip and charge log in " << config.trip_log_dir << std::endl;
     }
@@ -360,14 +367,26 @@ int main(int argc, char* argv[]) {
                 const vehicle::Snapshot vs = veh_latest->get(); const bool have_v = veh_latest->have();
                 tlog->tick(snap, have_v ? &vs : nullptr, wall);  // Use the same wall-clock sample used for the anchor and GPS point.
                 const std::vector<trip::Record> fin = tlog->drain();
+                bool counters_changed = false;
                 for (const trip::Record& r : fin) {
                     std::cout << "[Trip] finished " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << " (" << r.end_reason << ") " << (r.kind == trip::Record::TRIP ? std::to_string(r.dist_km) + " km " : std::to_string(r.kwh_pack) + " kWh ") << "flags " << r.flags << std::endl;
                     trip::TripStore* st = tstore.get(); writer.post([st, r] { st->append(r); });
+                    counters_changed |= counters.add(r);
                 }
+                const trip::Record open_trip = tlog->tripOpen() ? tlog->currentTrip() : trip::Record();
+                if (const unsigned req = counter_reset.exchange(0)) {
+                    for (int i = 0; i < trip::TripCounters::kN; ++i) if (req & (1u << i)) {
+                        counters.reset(i, wall, tlog->tripOpen() ? &open_trip : nullptr); counters_changed = true;
+                        std::cout << "[Trip] " << trip::TripCounters::name(i) << " reset" << (tlog->tripOpen() ? " (during trip " + open_trip.id + ")" : std::string()) << std::endl;
+                    }
+                }
+                if (counters_changed) { trip::TripStore* st = tstore.get(); const std::string ct = counters.serialize(); writer.post([st, ct] { st->writeCounters(ct); }); }   // queued before the checkpoint below
                 if (!fin.empty() || ++ckpt_tick >= 30) { ckpt_tick = 0; trip::TripStore* st = tstore.get(); const std::string ck = tlog->checkpoint(); writer.post([st, ck] { st->writeCheckpoint(ck); }); }   // every 30 s and after each record
                 trip::TripView tv; tv.have = true; tv.trip_open = tlog->tripOpen(); tv.charge_open = tlog->chargeOpen();
                 if (tv.trip_open) tv.cur_trip = tlog->currentTrip();
                 if (tv.charge_open) tv.cur_charge = tlog->currentCharge();
+                tv.counters = true;
+                for (int i = 0; i < trip::TripCounters::kN; ++i) tv.counter[i] = counters.view(i, tv.trip_open ? &open_trip : nullptr, &tv.counter_trips[i]);
                 tv.recent = tstore->recent(40);
                 uictl->setTripView(tv);
             }
@@ -375,8 +394,11 @@ int main(int argc, char* argv[]) {
     }
     if (tlog) {                                                          // clean shutdown: finish what is open and write it before the writer drains
         tlog->flush(wallNow());
-        for (const trip::Record& r : tlog->drain()) { trip::TripStore* st = tstore.get(); writer.post([st, r] { st->append(r); }); }
-        trip::TripStore* st = tstore.get(); writer.post([st] { st->writeCheckpoint(""); });
+        bool counted = false;
+        for (const trip::Record& r : tlog->drain()) { trip::TripStore* st = tstore.get(); writer.post([st, r] { st->append(r); }); counted |= counters.add(r); }
+        trip::TripStore* st = tstore.get();
+        if (counted) { const std::string ct = counters.serialize(); writer.post([st, ct] { st->writeCounters(ct); }); }
+        writer.post([st] { st->writeCheckpoint(""); });
     }
 
     std::cout << "[aa-bridge] Shutting down..." << std::endl;

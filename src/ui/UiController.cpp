@@ -459,10 +459,16 @@ static std::string flagsText(unsigned f) {
     if (f & trip::F_TRACK_CUT) add("GPS track cut"); if (f & trip::F_LOW_COVERAGE) add("gaps in the data"); if (f & trip::F_POWER_LOSS) add("power was lost");
     return o;
 }
+static bool isCounter(const trip::Record& r) { return r.end_reason == "counter"; }   // Trip A / Trip B (TripCounters::view)
+static std::string sinceText(const trip::Record& r) {                     // when a counter was reset
+    if (r.start_wall_s > 1735689600) { time_t t = (time_t)r.start_wall_s; struct tm tmv; localtime_r(&t, &tmv); char b[40]; strftime(b, sizeof b, "%b %-d, %Y", &tmv); return b; }
+    return "\xe2\x80\x94";
+}
 static std::string durText(double s) { const int m = (int)(s / 60 + 0.5); return m >= 60 ? std::to_string(m / 60) + " h " + std::to_string(m % 60) + " min" : std::to_string(m) + " min"; }
 
 std::vector<trip::Record> UiController::tripItemsLocked() const {
     std::vector<trip::Record> v;
+    if (trip_view_.counters) for (int i = 0; i < 2; ++i) v.push_back(trip_view_.counter[i]);   // Trip A, Trip B: pinned at the top
     if (trip_view_.trip_open) { trip::Record r = trip_view_.cur_trip; r.end_reason = "in progress"; v.push_back(r); }
     if (trip_view_.charge_open) { trip::Record r = trip_view_.cur_charge; r.end_reason = "in progress"; v.push_back(r); }
     for (const auto& r : trip_view_.recent) v.push_back(r);
@@ -473,15 +479,29 @@ void UiController::fillTripsLocked(Model& m) const {
     const auto items = tripItemsLocked();
     const char* dash = "\xe2\x80\x94";
     // tiles: the live (or latest) trip's distance and efficiency
-    const trip::Record* t = nullptr; for (const auto& r : items) if (r.kind == trip::Record::TRIP) { t = &r; break; }
+    const trip::Record* t = nullptr; for (const auto& r : items) if (r.kind == trip::Record::TRIP && !isCounter(r)) { t = &r; break; }
     // the two tiles say the same in the list and in a trip's detail: Distance (mi) and Efficiency (mi/kWh); only what trip they are about differs
     m.energy_big_a_label = std::string("Distance") + (t ? (t->end_reason == "in progress" ? "  (this trip)" : "  (last trip)") : ""); m.energy_big_a = t ? fmtd("%.1f", t->dist_km * 0.621371) + " mi" : dash;
     m.energy_big_b_label = "Efficiency"; m.energy_big_b = (t && t->mi_per_kwh() > 0) ? fmtd("%.1f", t->mi_per_kwh()) + " mi/kWh" : std::string(dash);
-    m.energy_link = !trip_view_.have ? "Trip log: starting" : std::to_string(items.size()) + " records";
+    const size_t ncounters = trip_view_.counters ? 2 : 0;
+    m.energy_link = !trip_view_.have ? "Trip log: starting" : std::to_string(items.size() - ncounters) + " records";
     auto row = [&](const char* label, const std::string& val, const char* unit = "", int level = 0) {
         Model::EnergyRow r; r.label = label; r.unit = unit; r.value = val; r.level = level; m.energy_rows.push_back(r); };
     if (trip_sel_) {                                                             // ---- detail
         const trip::Record* sel = nullptr; for (const auto& r : items) if (r.id == trip_sel_id_) { sel = &r; break; }
+        if (sel && isCounter(*sel)) {                                            // ---- Trip A / Trip B
+            const trip::Record& r = *sel; const int ci = r.id == "@B" ? 1 : 0;
+            m.trip_detail = true; m.trip_counter = ci;
+            m.energy_big_a_label = std::string(ci == 0 ? "Trip A" : "Trip B") + "  distance"; m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi";
+            m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? fmtd("%.1f", r.mi_per_kwh()) + " mi/kWh" : std::string(dash);
+            row("Since reset", sinceText(r));
+            row("Trips", std::to_string(trip_view_.counter_trips[ci]));
+            row("Driving time", durText(r.duration_s()));
+            row("Avg speed", r.duration_s() > 0 ? fmtd("%.0f", r.dist_km * 0.621371 / (r.duration_s() / 3600.0)) : std::string(dash), "mph");
+            row("Used / regen", fmtd("%.2f", r.kwh_out) + " / " + fmtd("%.2f", r.kwh_regen), "kWh");
+            row("Net energy", fmtd("%.2f", r.net_kwh()), "kWh");
+            return;
+        }
         if (sel) {
             const trip::Record& r = *sel; m.trip_detail = true;
             const bool live = r.end_reason == "in progress";
@@ -524,6 +544,11 @@ void UiController::fillTripsLocked(Model& m) const {
     m.trip_pages = pages; m.trip_page = page;
     for (size_t i = (size_t)page * per; i < items.size() && i < (size_t)(page + 1) * per; ++i) {
         const trip::Record& r = items[i]; Model::TripRow tr; tr.kind = r.kind == trip::Record::CHARGE ? 1 : 0; const bool live = r.end_reason == "in progress";
+        if (isCounter(r)) {
+            tr.title = r.id == "@B" ? "Trip B" : "Trip A";
+            tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     since " + sinceText(r);
+            m.trip_rows.push_back(std::move(tr)); continue;
+        }
         tr.title = std::string(r.kind == trip::Record::TRIP ? "Trip  " : "Charge  ") + tripWhen(r);
         if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
         else tr.summary = "+" + fmtd("%.1f", r.kwh_pack) + " kWh     peak " + fmtd("%.0f", r.peak_kw) + " kW     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
@@ -1361,6 +1386,15 @@ void UiController::applyIntentLocked(const Intent& it) {
     case Intent::SetTripPage: trip_page_ = std::max(0, it.i); break;
     case Intent::OpenTrip: { const auto items = tripItemsLocked(); const size_t k = (size_t)trip_page_ * 6 + (size_t)std::max(0, it.i); if (k < items.size()) { trip_sel_ = true; trip_sel_id_ = items[k].id; } break; }
     case Intent::TripBack: trip_sel_ = false; break;
+    case Intent::ResetTripCounter:
+        if (it.i == 0 || it.i == 1) {
+            std::cout << "[Ui] USER REQUESTED: reset " << (it.i == 0 ? "Trip A" : "Trip B") << std::endl;
+            if (trip_reset_) trip_reset_(it.i);
+            if (trip_view_.counters) {                                               // zero on screen at once; main's next 1 Hz tick brings the real numbers and the reset date
+                trip::Record& c = trip_view_.counter[it.i]; c.dist_km = c.kwh_out = c.kwh_regen = 0; c.end_mono_ms = c.start_mono_ms; trip_view_.counter_trips[it.i] = 0;
+            }
+        }
+        break;
     case Intent::SetEnergyTab: energy_tab_ = std::clamp(it.i, 0, 2); trip_sel_ = false; trip_page_ = 0; if (plug_candidate_ || plugged_state_) auto_switched_ = true; break;   // the user chose while plugged in: never switch behind their back (a tap while unplugged spends nothing)
     case Intent::SetPane: if (it.i >= 0 && it.i <= 3) { prefs_.pane_content = it.i; pane_pref_ = it.i; save = true; std::cout << "[Ui] second pane: " << (it.i == 0 ? "camera" : it.i == 1 ? "Energy" : it.i == 2 ? "Radio" : "Energy + Radio") << std::endl; } break;
     case Intent::OpenRadio: radio_page_ = 0; break;

@@ -101,6 +101,8 @@ int main(int argc, char** argv) {
     {   // ---- the checkpoint
         const std::string d = base + "/d"; { TripStore s(d, conf, 40); CHECK(s.init() && s.readCheckpoint().empty()); CHECK(s.writeCheckpoint("a=1\nb=2\n") && s.readCheckpoint() == "a=1\nb=2\n"); CHECK(s.writeCheckpoint("c=3\n") && s.readCheckpoint() == "c=3\n"); }
         TripStore s(d, conf, 40); CHECK(s.init() && s.readCheckpoint() == "c=3\n"); CHECK(s.writeCheckpoint("") && s.readCheckpoint().empty());
+        CHECK(s.readCounters().empty() && s.writeCounters("a.trips=1\n") && s.writeCounters("a.trips=2\nb.trips=5\n") && s.readCounters() == "a.trips=2\nb.trips=5\n");   // Trip A / B
+        CHECK(s.writeCheckpoint("") && s.readCounters() == "a.trips=2\nb.trips=5\n");                                                                                     // clearing the checkpoint keeps them
     }
     {   // ---- a corrupt file is set aside, a fresh one started; an unusable directory is reported
         const std::string d = base + "/e"; mkdir(d.c_str(), 0755); put(d + "/trips.db", std::string(5000, 'x'));
