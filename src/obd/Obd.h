@@ -40,8 +40,8 @@ struct Snapshot {
     Field pack_v;        // V        480D
     Field pack_a;        // A        48F9 (fallback 480A if 48F9 never answers); positive = discharge (verify on first drive)
     Field pack_kw;       // kW       derived: pack_v * pack_a / 1000 (same sign as pack_a)
-    Field soc;           // %        4801 (0.002 % resolution)
-    Field soc_disp;      // %        4845
+    Field soc;           // %        4845 the DISPLAYED state of charge (0.5 % steps): what the dash and Android Auto show, and what the whole bridge uses
+    Field soc_hvb;       // %        4801 the battery's ACTUAL state of charge (0.002 % steps): the pack's own scale, not the usable window the dash shows (Energy page row only)
     Field energy_kwh;    // kWh      4848 energy remaining
     Field soh;           // %        490C
     Field cap_ah;        // Ah       485C

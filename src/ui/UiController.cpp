@@ -285,6 +285,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     }
     // rows
     row("Battery", s.soc, 5000, f1(s.soc.v), "%");
+    row("Battery (actual)", s.soc_hvb, 20000, f1(s.soc_hvb.v), "%", 3);   // the pack's own SOC (4801): not the dash's scale
     row("Energy remaining", s.energy_kwh, 20000, f1(s.energy_kwh.v), "kWh");
     row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
     row("Preconditioning", s.chg_state, 20000, pre ? std::string("ON") : "off", "", pre ? 1 : 0);

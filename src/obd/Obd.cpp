@@ -76,8 +76,8 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
             case 0x480D: if (payload.size() < 2) return false; set(s.pack_v, u16(0) / 100.0); return true;
             case 0x48F9: if (payload.size() < 2) return false; set(s.pack_a, (int16_t)u16(0) / 10.0); return true;
             case 0x480A: if (payload.size() < 2) return false; set(s.pack_a, (int16_t)u16(0) / 50.0); return true;
-            case 0x4801: if (payload.size() < 2) return false; set(s.soc, u16(0) / 500.0); return true;
-            case 0x4845: if (payload.size() < 1) return false; set(s.soc_disp, payload[0] / 2.0); return true;
+            case 0x4801: if (payload.size() < 2) return false; set(s.soc_hvb, u16(0) / 500.0); return true;
+            case 0x4845: if (payload.size() < 1) return false; set(s.soc, payload[0] / 2.0); return true;
             case 0x4848: if (payload.size() < 2) return false; set(s.energy_kwh, u16(0) / 500.0); return true;
             case 0x490C: if (payload.size() < 1) return false; set(s.soh, payload[0] / 2.0); return true;
             case 0x485C: if (payload.size() < 2) return false; set(s.cap_ah, u16(0) / 10.0); return true;
@@ -151,7 +151,7 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
 // ---- request table ---------------------------------------------------------------------------------------------
 struct ReqDef { uint16_t module; uint16_t did; double interval_s; };
 static const ReqDef kTable[] = {
-    {0x7E4, 0x480D, 1},    {0x7E4, 0x48F9, 1},    {0x7E4, 0x4801, 1},    {0x7E4, 0x4845, 5},    {0x7E4, 0x4848, 5},
+    {0x7E4, 0x480D, 1},    {0x7E4, 0x48F9, 1},    {0x7E4, 0x4801, 5},    {0x7E4, 0x4845, 1},    {0x7E4, 0x4848, 5},
     {0x7E4, 0x490C, 3600}, {0x7E4, 0x485C, 3600}, {0x7E4, 0x485D, 3600}, {0x7E4, 0x4840, 10},   {0x7E4, 0x4841, 10},
     {0x7E4, 0x483E, 60},   {0x7E4, 0x4800, 10},   {0x7E4, 0x4808, 10},   {0x7E4, 0x4846, 10},   {0x7E4, 0x484F, 5},
     {0x7E4, 0x484D, 5},

@@ -25,8 +25,8 @@ static void decodeTests() {
     CHK(decode(0x7E4, 0x480D, {0x0F, 0xA0}, s, t) && std::abs(s.pack_v.v - 40.00) < 1e-6, "480D pack_v 0x0FA0(4000)/100 -> 40.00 V");
     CHK(decode(0x7E4, 0x48F9, {0xFF, 0x9C}, s, t) && std::abs(s.pack_a.v - (-10.0)) < 1e-6, "48F9 pack_a 0xFF9C (-100/10) -> -10.0 A");
     CHK(decode(0x7E4, 0x480A, {0xFF, 0x9C}, s, t) && std::abs(s.pack_a.v - (-2.0)) < 1e-6, "480A fallback pack_a 0xFF9C (-100/50) -> -2.0 A");
-    CHK(decode(0x7E4, 0x4801, {0x4E, 0x20}, s, t) && std::abs(s.soc.v - 40.0) < 1e-6, "4801 soc 0x4E20(20000)/500 -> 40.0 %");
-    CHK(decode(0x7E4, 0x4845, {0x64}, s, t) && std::abs(s.soc_disp.v - 50.0) < 1e-6, "4845 soc_disp 0x64(100)/2 -> 50.0 %");
+    CHK(decode(0x7E4, 0x4801, {0x4E, 0x20}, s, t) && std::abs(s.soc_hvb.v - 40.0) < 1e-6, "4801 soc_hvb (actual) 0x4E20(20000)/500 -> 40.0 %");
+    CHK(decode(0x7E4, 0x4845, {0x64}, s, t) && std::abs(s.soc.v - 50.0) < 1e-6 && std::abs(s.soc_hvb.v - 40.0) < 1e-6, "4845 soc (displayed) 0x64(100)/2 -> 50.0 %, the actual one untouched");
     CHK(decode(0x7E4, 0x4848, {0x27, 0x10}, s, t) && std::abs(s.energy_kwh.v - 20.0) < 1e-6, "4848 energy_kwh 0x2710(10000)/500 -> 20.0 kWh");
     CHK(decode(0x7E4, 0x490C, {0xC7}, s, t) && std::abs(s.soh.v - 99.5) < 1e-6, "490C soh 0xC7(199)/2 -> 99.5 %");
     CHK(decode(0x7E4, 0x485C, {0x03, 0xE8}, s, t) && std::abs(s.cap_ah.v - 100.0) < 1e-6, "485C cap_ah 0x03E8(1000)/10 -> 100.0 Ah");
