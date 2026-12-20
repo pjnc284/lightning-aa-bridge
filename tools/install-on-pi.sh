@@ -96,6 +96,17 @@ inst "$HERE/systemd/journald.conf.d/persist.conf" /etc/systemd/journald.conf.d/p
 inst "$HERE/systemd/bluetooth/aa-bridge-nosap.conf" /etc/systemd/system/bluetooth.service.d/aa-bridge-nosap.conf 644
 # telemetry upload: a Python script (stdlib only), a timer and a NetworkManager hook. The config is installed ONLY as an example: nothing is recorded or sent until the user creates telemetry.conf.
 rm -f "$ROOT/usr/local/bin/aa-bridge-upload.sh"; inst "$HERE/scripts/aa-bridge-upload.py" /usr/local/bin/aa-bridge-upload 755
+# A UTF-8 BOM before the shebang causes Linux to reject the script with Exec format error.
+python3 - "$ROOT/usr/local/bin/aa-bridge-upload" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+data = p.read_bytes()
+if data.startswith(b"\xef\xbb\xbf"):
+    p.write_bytes(data[3:])
+    print("Removed UTF-8 BOM from installed uploader.")
+PY
 inst "$HERE/systemd/aa-bridge-upload.service" /etc/systemd/system/aa-bridge-upload.service 644
 inst "$HERE/systemd/aa-bridge-upload.timer" /etc/systemd/system/aa-bridge-upload.timer 644
 inst "$HERE/systemd/aa-bridge-live.service" /etc/systemd/system/aa-bridge-live.service 644

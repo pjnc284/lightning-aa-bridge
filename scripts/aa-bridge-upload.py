@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """aa-bridge-upload -- send the queued trip and charge records (trips.db) to the user's server. Separate from the bridge on purpose: the bridge has no network code,
 the Pi is powered off with the truck at any moment, and an upload that fails must never touch Android Auto.
 
