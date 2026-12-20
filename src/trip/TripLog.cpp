@@ -56,7 +56,7 @@ void TripLog::startTrip(const obd::Snapshot& s, int64_t wall_s) {
     r.odo_start_km = r.odo_end_km = valOr(s.odo_km, now, 60000, -1);
     r.t_ext_start_c = r.t_ext_end_c = valOr(s.t_ext, now, 300000, -999);
     r.t_pack_start_c = r.t_pack_end_c = r.t_pack_max_c = valOr(s.t_pack, now, 60000, -999);
-    o.last_tick_ms = now; o.last_move_ms = now; o.last_point_ms = now - 1000LL * cfg_.track_interval_s;
+    o.last_tick_ms = now; o.last_point_ms = now - 1000LL * cfg_.track_interval_s;
     o.dist_m = 3.0 * (s.speed_mps.fresh(now, 5000) ? s.speed_mps.v : 0.0);
     trip_ = o; asleep_since_ = plug_since_ = 0;
 }
@@ -142,9 +142,15 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     const int64_t dt = last_now_ ? now - last_now_ : 0;
     last_now_ = now;
     double speed = 0;
-    if (s.speed_mps.fresh(now, 5000)) speed = s.speed_mps.v;
-    else if (v && v->speed_mps.fresh(now, 5000)) speed = v->speed_mps.v;
+
+    if (s.speed_mps.fresh(now, 5000)) {
+        speed = s.speed_mps.v;
+    } else if (v && v->speed_mps.fresh(now, 5000)) {
+        speed = v->speed_mps.v;
+    }
+
     const bool awake = s.vehicle_awake, plugged = s.plugged(), charging = s.charging(), moving = awake && speed > 1.0;
+
     const bool state_ok = s.chg_state.fresh(now, 30000);
 
     // ---- start candidates (monotonic time; require a synchronized wall clock)
@@ -168,7 +174,6 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         feed(o, s, false);
         if (dt > 0 && dt <= cfg_.max_gap_ms) o.dist_m += speed * ((double)dt / 1000.0);
         o.r.max_kph = std::max(o.r.max_kph, speed * 3.6);
-        if (moving) o.last_move_ms = now;
         o.r.end_mono_ms = now; if (wall_s > 0) o.r.end_wall_s = wall_s;
         if (v && v->lat.fresh(now, 10000) && v->lon.fresh(now, 10000) && now - o.last_point_ms >= 1000LL * cfg_.track_interval_s) {
             if (o.r.track.size() < cfg_.max_track_points) {
@@ -177,11 +182,20 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
                 o.r.track.push_back(p); o.last_point_ms = now;
             } else o.r.flags |= F_TRACK_CUT;
         }
+        // Track continuous plug-in and sleep conditions.
+        // Ordinary stops, including extended stops in Park, do not end a trip.
         asleep_since_ = awake ? 0 : (asleep_since_ ? asleep_since_ : now);
         plug_since_ = plugged ? (plug_since_ ? plug_since_ : now) : 0;
-        if (now - o.last_move_ms >= 1000LL * cfg_.park_s) finish(o, &s, wall_s, "parked", o.last_move_ms);
-        else if (asleep_since_ && now - asleep_since_ >= 60000) finish(o, nullptr, wall_s, "asleep", asleep_since_);
-        else if (plug_since_ && now - plug_since_ >= 5000) finish(o, &s, wall_s, "plugged", now);
+
+        // Plugging in ends the trip after 5 seconds of confirmation.
+        if (plug_since_ && now - plug_since_ >= 5000) {
+            finish(o, &s, wall_s, "plugged", now);
+        }
+        // Sleeping ends the trip after 60 seconds of confirmation.
+        // Use the beginning of the sleep period as the trip end time.
+        else if (asleep_since_ && now - asleep_since_ >= 60000) {
+            finish(o, nullptr, wall_s, "asleep", asleep_since_);
+        }
         return;
     }
 

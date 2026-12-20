@@ -5,7 +5,7 @@
 // Recording is independent of wall-clock synchronization. Sessions use monotonic
 // timestamps and are saved even when wall_s is 0. Wall timestamps are optional
 // and can be reconstructed only when a trustworthy clock anchor exists for that boot.
-// Trip: starts after a few seconds of movement while not plugged in, ends after park_s without movement (or the cable going in, or the truck going to sleep).
+// Trip: starts after a few seconds of movement while not plugged in, ends when plugged in or after the truck goes to sleep.
 // Charge: starts when charging has held for 10 s, ends when unplugged, done or faulted. The two never overlap.
 // Energy is the integral of pack power over NEW samples only (Field::at_ms advances), split into discharge and regen; an OBD dropout is a gap, not a guess.
 // Distance is the integral of speed (the odometer is whole km and is only a cross-check). The pack-power sign is the unverified one: ev_pack_sign flips it and a
@@ -40,7 +40,7 @@ struct Record {
     double t_ext_start_c = -999, t_ext_end_c = -999, t_pack_start_c = -999, t_pack_end_c = -999, t_pack_max_c = -999;
     double coverage = 0;                          // fraction of the time with fresh pack power
     unsigned flags = 0;
-    std::string end_reason;                       // trip: parked | plugged | asleep | power-loss; charge: complete | unplugged | fault | power-loss
+    std::string end_reason;                       // trip: plugged | asleep | power-loss; charge: complete | unplugged | fault | power-loss
     std::vector<Point> track;                     // trips: about one point per track_interval_s
     double duration_s() const { return (end_mono_ms - start_mono_ms) / 1000.0; }
     double net_kwh() const { return kwh_out - kwh_regen; }
@@ -50,7 +50,6 @@ struct Record {
 class TripLog {
 public:
     struct Cfg {
-        int park_s = 120;               // a trip ends after this long without movement
         int min_trip_m = 200;           // shorter trips are discarded
         double pack_sign = 1.0;         // +1: pack_a positive = discharge (assumed)
         int track_interval_s = 2;
@@ -76,7 +75,7 @@ public:
 private:
     struct Open {
         bool active = false; Record r;
-        int64_t last_pack_at = 0, last_tick_ms = 0, covered_ms = 0, last_move_ms = 0, last_point_ms = 0, chg_ms = 0, pre_ms = 0;
+        int64_t last_pack_at = 0, last_tick_ms = 0, covered_ms = 0, last_point_ms = 0, chg_ms = 0, pre_ms = 0;
         double last_kw = 0, dist_m = 0, net_kwh_in = 0, evse_v_sum = 0; int64_t evse_v_n = 0;
     };
     Cfg cfg_;
