@@ -10,7 +10,10 @@ inline obd::Snapshot withVehicle(const obd::Snapshot& s, const Snapshot* v) {
     const int64_t now = s.now_ms; const int age = 60000;
     auto fill = [&](obd::Field& f, const Val<double>& x, double scale) { if (!f.fresh(now, age) && x.fresh(now, age)) { f.v = x.v * scale; f.at_ms = now; f.ok = true; } };
     fill(o.soc, v->batt_pct, 1.0); fill(o.energy_kwh, v->batt_wh, 0.001); fill(o.t_ext, v->ext_temp_c, 1.0);
-    if (!o.vehicle_awake && (v->speed_mps.fresh(now, 5000) || v->batt_wh.fresh(now, age))) o.vehicle_awake = true;     // sensor data is flowing: the truck is up
+    if (!o.vehicle_awake && !(o.port_present && o.adapter_ok) &&
+        (v->speed_mps.fresh(now, 5000) || v->batt_wh.fresh(now, age))) {
+        o.vehicle_awake = true;
+    }
     return o;
 }
 }  // namespace vehicle

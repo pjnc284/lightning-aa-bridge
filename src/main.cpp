@@ -272,7 +272,7 @@ int main(int argc, char* argv[]) {
         tstore = std::make_unique<trip::TripStore>(config.trip_log_dir, config.telemetry_conf);   // queues records for upload only when the user created telemetry.conf
         tstore->setMergeGap(config.trip_merge_gap_s);
         if (!tstore->init()) std::cout << "[Trip] log directory " << config.trip_log_dir << " is not usable: trips are shown but not saved" << std::endl;
-        trip::TripLog::Cfg tc; tc.park_s = config.trip_park_s; tc.pack_sign = config.ev_pack_sign;
+        trip::TripLog::Cfg tc; tc.pack_sign = config.ev_pack_sign;
         { std::ifstream bf("/proc/sys/kernel/random/boot_id"); std::string b; std::getline(bf, b); b.erase(std::remove(b.begin(), b.end(), '-'), b.end()); tc.boot_id = b.empty() ? "unknownboot" : b; }
         tlog = std::make_unique<trip::TripLog>(tc); boot_id = tc.boot_id;
         if (tlog->restore(tstore->readCheckpoint())) {                  // a trip or charge was open when the power went: keep what we know of it

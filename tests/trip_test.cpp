@@ -188,7 +188,8 @@ int main() {
         CHECK(s.log.tripOpen() && s.done.empty());
 
         // Sleep ends the trip after 60 continuous seconds.
-        s.go(sleeping(), 61);
+        In asleep = sleeping();
+        s.go(asleep, 61);
         CHECK(!s.log.tripOpen() && s.done.size() == 1);
 
         const Record& r = s.done[0];
@@ -210,7 +211,8 @@ int main() {
             s2.go(In(), 3);
             s2.go(d, 1);
             s2.go(d, 600);
-            s2.go(sleeping(), 61);
+            In asleep2 = sleeping();
+            s2.go(asleep2, 61);
 
             CHECK(s2.done.size() == 1 &&
                   s2.done[0].id != r.id &&
@@ -239,7 +241,8 @@ int main() {
             obd::Snapshot o;
             o.now_ms = t;
             o.vehicle_awake = awake;
-
+            o.port_present = true;
+            o.adapter_ok = true;
             v.now_ms = t;
             v.speed_mps.set(mps, t);
             v.batt_wh.set(wh, t);
@@ -342,10 +345,13 @@ int main() {
     }
 
     {
-        // ---- Short moves are not trips
+        // ---- Short moves are not saved, even after a confirmed sleep
         Sim s;
         s.go(driving(20, 5.0), 10);
         s.go(In(), 130);
+        CHECK(s.done.empty() && s.log.tripOpen());
+
+        s.go(sleeping(), 61);
         CHECK(s.done.empty() && !s.log.tripOpen());
     }
 
@@ -570,7 +576,11 @@ int main() {
         stop.kw = 0;
         s.go(stop, 130);
         CHECK(s.log.tripOpen());
-        s.go(sleeping(), 61);
+
+        In asleep = sleeping();
+        asleep.odo = stop.odo;
+        s.go(asleep, 61);
+
         CHECK(s.done.size() == 1 &&
               (s.done[0].flags & F_DIST_MISMATCH));
 
@@ -588,7 +598,10 @@ int main() {
         stop2.kw = 0;
         ok.go(stop2, 130);
         CHECK(ok.log.tripOpen());
-        ok.go(sleeping(), 61);
+
+        In asleep2 = sleeping();
+        asleep2.odo = stop2.odo;
+        ok.go(asleep2, 61);
 
         CHECK(ok.done.size() == 1 &&
               !(ok.done[0].flags & F_DIST_MISMATCH));
