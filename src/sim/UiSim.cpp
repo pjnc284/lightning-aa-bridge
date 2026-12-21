@@ -81,6 +81,7 @@ struct Truck {
     double soc = 72, soc_target = 90;        // displayed SOC (%), charge target
     double cap_kwh = 131;                    // usable pack energy at 100 % displayed (extended range)
     double ac_kw = 11.5, dc_kw = 150;        // charger power offered
+    double deliver = 100, ask_kw = 0;        // % of what the pack asks for that the charger actually gives (below 90: "charger-limited"); what the pack asks for (kW)
     double out_f = 60, pack_c = 24, lv_v = 13.9;
     bool night = false, phone = true, precond = false;
     double lat = 37.4220, lon = -122.0841, hdg = 90, odo_km = 12000;
@@ -97,8 +98,8 @@ std::string stateJson(const Truck& t, int win_w, int win_h) {
     char b[1024];
     std::snprintf(b, sizeof b,
         "{\"scene\":%s,\"gear\":%d,\"target_mph\":%.1f,\"mph\":%.1f,\"kw\":%.1f,\"soc\":%.1f,\"soc_target\":%.0f,\"ac_kw\":%.1f,\"dc_kw\":%.0f,"
-        "\"out_f\":%.0f,\"pack_c\":%.1f,\"lv_v\":%.2f,\"night\":%s,\"phone\":%s,\"precond\":%s,\"trip\":%s,\"win_w\":%d,\"win_h\":%d}",
-        jstr(sceneName(t.scene)).c_str(), t.gear, t.target_mph, t.mph, t.kw, t.soc, t.soc_target, t.ac_kw, t.dc_kw, t.out_f, t.pack_c, t.lv_v,
+        "\"deliver\":%.0f,\"out_f\":%.0f,\"pack_c\":%.1f,\"lv_v\":%.2f,\"night\":%s,\"phone\":%s,\"precond\":%s,\"trip\":%s,\"win_w\":%d,\"win_h\":%d}",
+        jstr(sceneName(t.scene)).c_str(), t.gear, t.target_mph, t.mph, t.kw, t.soc, t.soc_target, t.ac_kw, t.dc_kw, t.deliver, t.out_f, t.pack_c, t.lv_v,
         t.night ? "true" : "false", t.phone ? "true" : "false", t.precond ? "true" : "false", jstr(t.trip_state).c_str(), win_w, win_h);
     return b;
 }
@@ -118,6 +119,7 @@ void step(Truck& t) {
         const bool full = t.soc >= t.soc_target;
         double p = t.scene == Scene::ChargeAc ? t.ac_kw : t.dc_kw * (t.soc < 50 ? 1.0 : t.soc < 80 ? 0.6 : 0.25);   // DC tapers
         if (t.chg_s < 4 || full) p = 0;                                                              // the handshake, then done
+        t.ask_kw = p; p *= t.deliver / 100.0;                                                        // the pack asks for p; a weak charger gives less
         t.kw = -p; t.soc = std::min(100.0, t.soc + p / 3600.0 / t.cap_kwh * 100.0);
     } else {
         t.chg_s = 0;
@@ -158,7 +160,8 @@ void fillObd(const Truck& t, obd::Snapshot& s, int64_t now) {
     if (plugged) {
         set(s.chg_power_limit_kw, t.scene == Scene::ChargeDc ? 155 : 19.2);
         if (t.scene == Scene::ChargeAc) { set(s.evse_v, 241); set(s.evse_a, -t.kw * 1000 / 241); set(s.evse_hz, 60); set(s.pilot_duty, 80); set(s.chg_out_v, pv); set(s.chg_out_a, -t.kw * 1000 / pv); }
-        set(s.chg_a_req, -t.kw * 1000 / pv); set(s.chg_v_req, pv + 10);
+        set(s.chg_a_req, t.ask_kw * 1000 / pv); set(s.chg_v_req, pv + 10);
+        set(s.dc_status, t.scene == Scene::ChargeDc ? 1 : 0);
     }
     set(s.motor_coil_c, t.pack_c + t.mph * 0.3); set(s.inverter_c, t.pack_c + t.mph * 0.2);
     set(s.lv_v, t.lv_v); set(s.lv_a, t.scene == Scene::Asleep ? -0.3 : 25); set(s.lv_soc, 88); set(s.dcdc_out_a, 45);
@@ -366,6 +369,7 @@ int main(int argc, char** argv) {
                 else if (k == "soc_target") t.soc_target = std::clamp(d, 50.0, 100.0);
                 else if (k == "ac_kw") t.ac_kw = std::clamp(d, 1.0, 19.2);
                 else if (k == "dc_kw") t.dc_kw = std::clamp(d, 10.0, 155.0);
+                else if (k == "deliver") t.deliver = std::clamp(d, 10.0, 100.0);
                 else if (k == "out_f") t.out_f = std::clamp(d, -20.0, 120.0);
                 else if (k == "pack_c") t.pack_c = std::clamp(d, -20.0, 60.0);
                 else if (k == "lv_v") t.lv_v = std::clamp(d, 10.0, 15.0);

@@ -654,16 +654,31 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     // two big tiles (a Trips detail uses shorter ones: its statistics need the room)
     const bool det = m.trip_detail, compact = det || m.energy_tab == 2;       // the Trips tab (list and detail alike) has the same shorter tiles: the same numbers look the same in both
     const int th = compact ? S(kTripTileH) : S(150), tw = (cw - S(16)) / 2;
-    auto tile = [&](int x, const std::string& big, const std::string& label, bool accent) {
+    auto tile = [&](int x, const std::string& big, const std::string& label, const std::string& sub, bool accent) {
         c.fillRoundRect({x, y, tw, th}, S(18), kPaneBg);
         c.strokeRoundRect({x, y, tw, th}, S(18), std::max(1, S(2)), kPillBorder);
-        c.text(x + S(20), y + S(26), label, S(22), kDim, Font::Regular);
-        int px = compact ? S(60) : S(84); while (px > S(18) && c.textWidth(big, px) > tw - S(40)) px -= S(2);   // "+12.3 kW" during regen ran off the tile at one fixed fallback size (ui62a)
-        c.text(x + S(20), y + th - (compact ? S(40) : S(58)), big, px, accent ? kAccent : kText);
+        c.text(x + S(20), y + S(26), clipText(c, label, S(22), tw - S(40), Font::Regular), S(22), kDim, Font::Regular);
+        const bool hs = !sub.empty();                                                                             // a smaller line under the number ("75.9 kWh remaining"): the number moves up and gets a little smaller
+        int px = compact ? (hs ? S(46) : S(60)) : (hs ? S(70) : S(84)); while (px > S(18) && c.textWidth(big, px) > tw - S(40)) px -= S(2);   // "+12.3 kW" during regen ran off the tile at one fixed fallback size (ui62a)
+        c.text(x + S(20), hs ? y + (compact ? S(62) : S(78)) : y + th - (compact ? S(40) : S(58)), big, px, accent ? kAccent : kText);
+        if (hs) { const int spx = compact ? S(17) : S(20); c.text(x + S(20), y + th - (compact ? S(17) : S(24)), clipText(c, sub, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular); }
     };
-    tile(mg, m.energy_big_a, m.energy_big_a_label, false);
-    tile(mg + tw + S(16), m.energy_big_b, m.energy_big_b_label, m.energy_big_b == "regen");
+    tile(mg, m.energy_big_a, m.energy_big_a_label, m.energy_sub_a, false);
+    tile(mg + tw + S(16), m.energy_big_b, m.energy_big_b_label, m.energy_sub_b, m.energy_big_b == "regen");
     y += th + (compact ? S(kTripTileGap) : S(18));
+    const bool banner = m.energy_tab == 1 && m.charge_status > 0 && !m.trip_detail;      // Charging tab: is the charger giving what the pack asks for
+    if (banner) {
+        const bool warn = m.charge_status == 2; const Color fg = warn ? kWarm : kAccent; const Rect b{mg, y, cw, S(64)};
+        Color bgc = kPaneBg; auto mix = [](uint8_t a, uint8_t f) { return (uint8_t)(a + (f - a) * 0.14); }; bgc.r = mix(bgc.r, fg.r); bgc.g = mix(bgc.g, fg.g); bgc.b = mix(bgc.b, fg.b); bgc.a = 255;   // a light tint of the colour (mixed here: the canvas does not blend)
+        c.fillRoundRect(b, S(14), bgc); c.strokeRoundRect(b, S(14), std::max(2, S(2)), fg);
+        const int d = S(38), cx = b.x + S(14); c.fillRoundRect({cx, b.y + (b.h - d) / 2, d, d}, d / 2, fg);
+        c.textCentered({cx, b.y + (b.h - d) / 2, d, d}, warn ? "!" : m.charge_status_ok ? "\xe2\x9c\x93" : "i", S(24), kPaneBg);   // a tick only when the charger gives what is asked
+        const int tx = cx + d + S(14), tw2 = b.x + b.w - S(14) - tx;
+        int tpx = S(24); while (tpx > S(16) && c.textWidth(m.charge_status_title, tpx) > tw2) tpx -= S(1);
+        c.text(tx, b.y + S(22), m.charge_status_title, tpx, fg);
+        c.text(tx, b.y + S(47), clipText(c, m.charge_status_sub, S(17), tw2, Font::Regular), S(17), kText, Font::Regular);
+        y += b.h + S(12);
+    }
     if ((m.phone_media || m.radio_phase != 0) && m.energy_tab == 0 && !m.trip_detail) {   // Drive tab: what plays (the phone or a station), with its transport (the buttons come from build())
         const Rect b = mediaStripRect();
         drawRadioPane(c, m, b, S(18), 0);                                                                    // the slim pane's layout, here in the Drive tab's strip
@@ -732,22 +747,36 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         c.fillRoundRect({(int)s1.first - S(9), (int)s1.second - S(9), S(18), S(18)}, S(9), kWarm);
     }
     // Energy tab graph: mi/kWh, one bar per half mile (newest on the right).
+    bool graph = false;
    if (!m.efficiency_bars.empty() && m.energy_tab == 0 && H_ - y > S(400)) {
        bool anyNeg = false;
        for (float b : m.efficiency_bars) if (b < 0) anyNeg = true;
-       std::vector<std::pair<std::string, Color>> legend = {{"15 mi average", kWarm}};
+       std::vector<std::pair<std::string, Color>> legend = {{"15 mi avg", kWarm}};
        if (anyNeg) legend.push_back({"regen", kAccent});
-       const Rect box{mg, y, cw, S(190)};
+       const Rect box{mg, y, cw, S(156)};                                   // short enough that the six critical rows still fit below it
        c.fillRoundRect(box, S(18), kPaneBg);
        c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
-       {
+       graph = true;
+       {   // header: power now and the last 30 s on the left (what the two tiles used to say), then the gear, then the legend on the right
+           const int ly = box.y + S(26); int hx = box.x + S(20);
+           for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) {
+               const std::string v = r.level < 0 ? std::string("\xe2\x80\x94") : r.value; const char* u = r.slot == Model::SLOT_POWER ? " kW now" : " mi/kWh, last 30 s";
+               const Color vc = r.level < 0 ? kOff : r.level == 1 ? kAccent : kText;
+               c.text(hx, ly, v, S(22), vc); hx += c.textWidth(v, S(22));
+               c.text(hx, ly, u, S(18), kDim, Font::Regular); hx += c.textWidth(u, S(18), Font::Regular) + S(26);
+           }
            int lx = box.x + box.w - S(20);
-           const int ly = box.y + S(26);
+           if (!m.energy_gear.empty()) {                                           // the gear (and the parking brake) in a small chip: what the truck drawing showed
+               const std::string gt = m.energy_brake ? m.energy_gear + "  BRAKE" : m.energy_gear; const int gw = c.textWidth(gt, S(20)) + S(24);
+               const Rect gr{lx - gw, ly - S(15), gw, S(30)}; c.fillRoundRect(gr, S(8), m.energy_brake ? kWarm : kPillBorder); c.textCentered(gr, gt, S(20), m.energy_brake ? kPaneBg : kText);
+               lx -= gw + S(18);
+           }
            for (const auto& l : legend) {
-               const int tw = c.textWidth(l.first, S(18), Font::Regular);
-               c.text(lx - tw, ly, l.first, S(18), kDim, Font::Regular);
-               c.fillRoundRect({lx - tw - S(26), ly - S(7), S(18), S(14)}, S(3), l.second);
-               lx -= tw + S(26) + S(24);
+               const int tw = c.textWidth(l.first, S(16), Font::Regular);
+               if (lx - tw - S(26) < hx) break;                                      // no room left of the gear: the bars say it anyway
+               c.text(lx - tw, ly, l.first, S(16), kDim, Font::Regular);
+               c.fillRoundRect({lx - tw - S(24), ly - S(6), S(16), S(12)}, S(3), l.second);
+               lx -= tw + S(24) + S(18);
            }
        }
 
@@ -759,12 +788,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
        top = std::ceil(top / 0.5f) * 0.5f;
        neg = neg > 0 ? std::ceil(std::max(neg, 0.5f) / 0.5f) * 0.5f : 0;
 
-       auto fmt = [](float v) {
-           std::string t = std::to_string(v);
-           while (!t.empty() && t.back() == '0') t.pop_back();
-           if (!t.empty() && t.back() == '.') t.pop_back();
-           return t;
-       };
+       auto fmt = [](float v) { char b[16]; snprintf(b, sizeof b, "%.1f", v); std::string t = b; if (t.size() > 2 && t.compare(t.size() - 2, 2, ".0") == 0) t.resize(t.size() - 2); return t; };   // one decimal ("1.8", not "1.793791"); whole numbers bare
 
        const int gut = S(64);
        const int gy = S(44);
@@ -802,7 +826,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
        }
        y += box.h + S(14);
    }
-   if (m.truck_on) {                                                    // overhead truck, nose up, in a small box at the upper right; the rows keep the wide column on the left (one font size)
+   if (m.truck_on && !graph) {                                          // overhead truck (only without the graph, whose header shows the gear), nose up, in a small box at the upper right; the rows keep the wide column on the left (one font size)
         rows_cw = cw * 68 / 100;
         const Rect box{mg + rows_cw + S(24), y, cw - rows_cw - S(24), std::min(H_ - S(80) - y, S(330))};
         c.fillRoundRect(box, S(18), kPaneBg); c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
@@ -828,10 +852,12 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         if (m.truck_brake == 1) c.textCentered({box.x, box.y + S(6), box.w, S(36)}, "PARKING BRAKE", S(22), kWarm);
     }
     // rows: label left, value+unit right, in two columns when the width allows
-    const int rh = det ? S(34) : S(50), cols = rows_cw >= S(820) ? 2 : 1, colw = (rows_cw - (cols - 1) * S(24)) / cols;
-    const int lpx = det ? S(21) : S(24), vpx0 = det ? S(25) : S(28), rgap = det ? S(3) : S(6);
+    const bool tight = det || graph || banner;                                     // a trip's detail, and the Drive tab under its graph: shorter rows, so the important ones all fit
+    const int rh = tight ? S(36) : S(50), cols = rows_cw >= S(820) ? 2 : 1, colw = (rows_cw - (cols - 1) * S(24)) / cols;
+    const int lpx = tight ? S(21) : S(24), vpx0 = tight ? S(25) : S(28), rgap = tight ? S(3) : S(6);
     int col = 0, rowy = y;
     for (const auto& r : m.energy_rows) {
+        if (r.grid_only || ((r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) && graph) || (r.slot == Model::SLOT_CHG_STATUS && banner)) continue;   // said elsewhere on this page
         if (rowy + rh > H_ - (m.trip_detail ? S(130) : S(56))) break;    // what does not fit is simply not shown (a detail keeps room for its Back button)
         const int x = mg + col * (colw + S(24));
         c.fillRoundRect({x, rowy + rh - std::max(1, S(1)), colw, std::max(1, S(1))}, 0, kPillBorder);
@@ -954,6 +980,38 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
         for (const auto& row : m.energy_rows)
             cs.push_back({row.label, row.level < 0 ? std::string("\xe2\x80\x94") : row.value, row.level < 0 ? std::string() : row.unit,
                           row.level < 0 ? kOff : row.level == 1 ? kAccent : row.level == 2 ? kWarm : row.level == 3 ? kDim : kText});
+        // The Drive grid (rows carry slots): battery and both ranges first, then power, the 30 s figure and the 15 mi average, then the pack's health when a third line fits.
+        auto rowOf = [&](int slot) -> const Model::EnergyRow* { for (const auto& row : m.energy_rows) if (row.slot == slot) return &row; return nullptr; };
+        if (rowOf(Model::SLOT_POWER) && rowOf(Model::SLOT_RANGE15) && rowOf(Model::SLOT_RANGE_TRIP)) {
+            const int pad = S(10), gy = S(6), nr = four ? 1 : r.h >= S(175) ? 3 : r.h >= S(120) ? 2 : 1, ncol = four ? 4 : 3;
+            const int ch = (r.h - 2 * pad - (nr - 1) * gy) / nr, cw = (r.w - 2 * pad) / ncol; const bool narrow = cw < S(170);
+            auto cell = [&](int slot, const char* label, const char* shortl) {
+                const Model::EnergyRow* row = rowOf(slot); if (!row) return Cell{label, "\xe2\x80\x94", "", kOff};
+                std::string u = row->level < 0 ? std::string() : row->unit; const size_t sp = u.find("   "); if (sp != std::string::npos) u.resize(sp);   // the full page's extra ("mi   2.1 mi/kWh"): the unit only
+                return Cell{narrow ? shortl : label, row->level < 0 ? std::string("\xe2\x80\x94") : row->value, u, row->level < 0 ? kOff : row->level == 1 ? kAccent : row->level == 2 ? kWarm : kText}; };
+            const Model::EnergyRow* kwh = rowOf(Model::SLOT_KWH);
+            const Cell bat{"Battery", m.energy_big_a, kwh && kwh->level >= 0 ? kwh->value + " kWh" : std::string(), kText};
+            std::vector<Cell> g;
+            if (four) g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_POWER, "Power", "Power"), cell(Model::SLOT_AVG15, "Average, 15 mi", "Avg 15 mi")};
+            else {
+                g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_RANGE_TRIP, "Range, trip avg", "Range trip")};
+                if (nr >= 2) { g.push_back(cell(Model::SLOT_POWER, "Power", "Power")); g.push_back(cell(Model::SLOT_INST, "mi/kWh, 30 s", "30 s")); g.push_back(cell(Model::SLOT_AVG15, "Average, 15 mi", "Avg 15 mi")); }
+                if (nr >= 3) { g.push_back(cell(Model::SLOT_PACK_V, "Pack", "Pack")); g.push_back(cell(Model::SLOT_CELL_DELTA, "Cells \xce\x94", "Cells \xce\x94")); g.push_back(cell(Model::SLOT_SPREAD, "Module spread", "Spread")); }
+            }
+            const int lpx = std::min(std::clamp(ch * 30 / 100, S(12), S(18)), narrow ? S(14) : S(18)), maxv = std::clamp(ch * 50 / 100, S(18), S(34));
+            for (int i = 0; i < (int)g.size(); ++i) {
+                const int x = r.x + pad + (i % ncol) * cw, y = r.y + pad + (i / ncol) * (ch + gy);
+                c.text(x + S(4), y + ch * 28 / 100, clipText(c, g[i].label, lpx, cw - S(10), Font::Regular), lpx, kDim, Font::Regular);
+                const int upx = std::max(S(12), lpx); std::string u = g[i].unit;
+                int px = maxv; auto uw = [&] { return u.empty() ? 0 : c.textWidth(u, upx, Font::Regular) + S(4); };
+                while (px > maxv * 3 / 4 && c.textWidth(g[i].value, px) + uw() > cw - S(12)) px -= S(2);   // a little smaller to keep the unit beside it...
+                if (c.textWidth(g[i].value, px) + uw() > cw - S(12)) { u.clear(); px = maxv; }               // ...else the number alone, at full size
+                while (px > S(14) && c.textWidth(g[i].value, px) > cw - S(12)) px -= S(2);
+                c.text(x + S(4), y + ch * 72 / 100, g[i].value, px, g[i].col);
+                if (!u.empty()) c.text(x + S(4) + c.textWidth(g[i].value, px) + S(4), y + ch * 78 / 100, u, upx, kDim, Font::Regular);
+            }
+            return;
+        }
         const int pad = S(10), gy = S(6), nr = r.h >= S(120) ? 2 : 1, ch = (r.h - 2 * pad - (nr - 1) * gy) / nr;
         auto bySlot = [&](int slot) { for (const auto& row : m.energy_rows) if (row.slot == slot) return std::find_if(cs.begin(), cs.end(), [&](const Cell& x) { return x.label == row.label; }); return cs.end(); };
         const bool haveSlots = bySlot(1) != cs.end() && bySlot(2) != cs.end() && bySlot(3) != cs.end() && bySlot(4) != cs.end();
@@ -997,6 +1055,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
     const int rh = S(36), rpx = S(20), vpx = S(22);
     int y = r.y + pad + tileh + pad;
     for (const auto& row : m.energy_rows) {
+        if (row.slot == Model::SLOT_RANGE15 || row.slot == Model::SLOT_CELL_DELTA) continue;   // the Range tile says the first; the Cells row the second
         if (y + rh > r.y + r.h - pad) break;                                // what does not fit is simply not shown
         c.fillRoundRect({r.x + pad, y + rh - std::max(1, S(1)), iw, std::max(1, S(1))}, 0, kPillBorder);
         c.text(r.x + pad, y + rh / 2, row.label, rpx, kDim, Font::Regular);

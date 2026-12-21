@@ -258,6 +258,11 @@ private:
     uint64_t live_sig_ = 0; unsigned overlay_renders_ = 0;                  // the adapter's status line, same on every Energy tab   // last vehicle-data snapshot (Energy page)
     void fillEnergyLocked(Model& m) const;
     void fillTripsLocked(Model& m) const;                      // the Trips tab: list pages, or the detail of one record
+    double tripAvgLocked(bool* live) const;                    // mi/kWh of the trip under way (or else the newest finished one, *live = false); 0 = none yet
+    // Is the charger giving what the pack asks for? DC: the pack's own current; AC: the onboard charger's output. have = charging with a request to compare against.
+    struct ChargeCheck { bool have = false, dc = false; double got_a = 0, ask_a = 0, got_kw = 0, ask_kw = 0, ratio = 0; };
+    ChargeCheck chargeCheckLocked(const obd::Snapshot& s) const;
+    void chargeWatchTickLocked(int64_t now);                   // short of the request for 60 s: one toast per plug-in
     std::vector<trip::Record> tripItemsLocked() const;         // live trip, live charge, then the finished records (newest first)
     trip::Consumption::View cons_;
     trip::TripView trip_view_; int trip_page_ = 0; bool trip_sel_ = false; std::string trip_sel_id_;
@@ -294,6 +299,7 @@ private:
     std::deque<ToastItem> toast_q_; std::string toast_text_; int toast_level_ = 0, toast_icon_ = 0; int64_t toast_until_ms_ = 0, toast_end_ms_ = 0;                     // plug-in debounce and the Charging auto-switch; true when the page needs a redraw
     int energy_tab_ = 0;                                       // selected tab of the full Energy page (0 Drive, 1 Charging, 2 Trips)
     bool plugged_state_ = false, plug_candidate_ = false, auto_switched_ = false; int64_t plug_change_ms_ = 0;
+    int64_t chg_short_since_ms_ = 0; bool chg_toast_done_ = false;   // the charger has been short of the request since (0 = it is not); the toast for this plug-in was shown
     void evalSensorsLocked();                              // effective reverse (Debug override) + the values sent to the phone
     bool phone_session_ = false;                           // a phone session is up (video may not have started yet)
     bool phone_ = false, camera_ = false, reverse_ = false, moving_ = false, zone_edit_ = false;

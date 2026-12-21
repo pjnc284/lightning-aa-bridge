@@ -191,6 +191,31 @@ std::string UiController::obdLinkLocked(const obd::Snapshot& s) const {
     return !obd_have_ ? "OBD: starting" : !s.port_present ? "OBD adapter: not found" : !s.adapter_ok ? "OBD adapter: " + s.port + " (no answer)"
         : !s.vehicle_awake ? "OBD: vehicle not answering" : std::string(b) + (s.errors ? ", " + std::to_string(s.errors) + " errors" : "");
 }
+static std::string tripWhen(const trip::Record& r) {
+    if (r.end_reason == "in progress") return "Now";
+    if (r.start_wall_s > 1735689600) {                                       // the clock is only believable after 2025-01-01 (the Pi has no RTC)
+        time_t t = (time_t)r.start_wall_s; struct tm tmv; localtime_r(&t, &tmv); char b[40]; strftime(b, sizeof b, "%b %-d  %H:%M", &tmv); return std::string(b) + (r.wall_est ? " ~" : "");
+    }
+    return r.seq > 0 ? "#" + std::to_string((long long)r.seq) : std::string("this drive");
+}
+static std::string fmtd(const char* f, double x) { char b[48]; snprintf(b, sizeof b, f, x); return b; }
+static std::string effText(const trip::Record& r) { const double e = r.mi_per_kwh(); return e > 0 ? fmtd("%.1f", e) + " mi/kWh" : std::string("\xe2\x80\x94 mi/kWh"); }
+static std::string flagsText(unsigned f) {
+    std::string o; auto add = [&](const char* s) { o += (o.empty() ? "" : ", ") + std::string(s); };
+    if (f & trip::F_SIGN_SUSPECT) add("energy sign unverified"); if (f & trip::F_DIST_MISMATCH) add("distance differs from the odometer");
+    if (f & trip::F_TRACK_CUT) add("GPS track cut"); if (f & trip::F_LOW_COVERAGE) add("gaps in the data"); if (f & trip::F_POWER_LOSS) add("power was lost");
+    return o;
+}
+static bool isCounter(const trip::Record& r) { return r.end_reason == "counter"; }   // Trip A / Trip B (TripCounters::view)
+static std::string sinceText(const trip::Record& r) {                     // when a counter was reset
+    if (r.start_wall_s > 1735689600) { time_t t = (time_t)r.start_wall_s; struct tm tmv; localtime_r(&t, &tmv); char b[40]; strftime(b, sizeof b, "%b %-d, %Y", &tmv); return b; }
+    return "\xe2\x80\x94";
+}
+static std::string durText(double s) { const int m = (int)(s / 60 + 0.5); return m >= 60 ? std::to_string(m / 60) + " h " + std::to_string(m % 60) + " min" : std::to_string(m) + " min"; }
+static std::string durTextShort(double s) { const int m = (int)(s / 60 + 0.5); return m >= 60 ? std::to_string(m / 60) + " h " + std::to_string(m % 60) + " min" : std::to_string(m) + " min"; }
+// "AC " / "DC " for a charge record: AC charges have the station's voltage; a DC one has none but far more power than any AC charger gives
+static std::string chargeKind(const trip::Record& r) { return r.evse_v_avg > 0 ? "AC " : r.peak_kw > 20 ? "DC " : ""; }
+
 // Rows in priority order: what a smaller window would keep is at the top.
 void UiController::fillEnergyLocked(Model& m) const {
     const obd::Snapshot s = vehicle::withVehicle(obd_, veh_have_ ? &veh_ : nullptr); const int64_t now = s.now_ms;     // OBD values, gaps filled from the truck's own sensor data
@@ -211,8 +236,18 @@ void UiController::fillEnergyLocked(Model& m) const {
     if (tab == 1 && !s.plugged()) {                                        // Charging tab, nothing plugged in
         const bool plug_known = s.chg_state.fresh(now, 130000) || s.prox_status.fresh(now, 130000);   // without OBD data nobody knows: do not claim "not plugged in"
         m.energy_big_a_label = "Charging"; m.energy_big_a = plug_known ? "Not plugged in" : "No data";
+        if (s.soc_target.fresh(now, 120000)) m.energy_sub_a = "target " + f0(s.soc_target.v) + "%";
         m.energy_big_b_label = "Battery"; m.energy_big_b = s.soc.fresh(now, 5000) ? f0(s.soc.v) + "%" : "\xe2\x80\x94";
-        row("Energy remaining", s.energy_kwh, 20000, f1(s.energy_kwh.v), "kWh");
+        const bool kwh_ok = s.energy_kwh.fresh(now, 20000);
+        if (kwh_ok) m.energy_sub_b = f1(s.energy_kwh.v) + " kWh remaining";
+        bool live = false; const double mpk = tripAvgLocked(&live);
+        if (mpk > 0 && kwh_ok) { Model::EnergyRow r; r.label = live ? "Range at this trip's average" : "Range at last trip's average"; r.value = f0(s.energy_kwh.v * mpk); r.unit = "mi   " + f1(mpk) + " mi/kWh"; m.energy_rows.push_back(r); }
+        if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && kwh_ok) { Model::EnergyRow r; r.label = "Range at 15 mi average"; r.value = f0(s.energy_kwh.v * 1000.0 / cons_.avg15); r.unit = "mi   " + f1(1000.0 / cons_.avg15) + " mi/kWh"; m.energy_rows.push_back(r); }
+        for (const auto& c : trip_view_.recent) if (c.kind == trip::Record::CHARGE) {           // the newest finished charge
+            Model::EnergyRow r; r.label = "Last charge"; r.value = tripWhen(c); m.energy_rows.push_back(r);
+            Model::EnergyRow r2; r2.label = "   added"; r2.value = "+" + f1(c.kwh_pack); r2.unit = "kWh   " + chargeKind(c) + f0(c.soc_start) + " \xe2\x86\x92 " + f0(c.soc_end) + "%"; m.energy_rows.push_back(r2);
+            break;
+        }
         row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F");
         row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v), "V", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
         row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
@@ -221,26 +256,72 @@ void UiController::fillEnergyLocked(Model& m) const {
     }
     if (tab == 1) {                                                        // plugged in: the charging screen (mi/kWh is meaningless parked)
         const bool chg = s.charging();
-        m.energy_big_a_label = chg ? "Charging" : "Charger";
+        const bool dc = s.dc_status.fresh(now, 30000) && s.dc_status.v != 0;
+        const char* dash = "\xe2\x80\x94";
         // While plugged in the OBD queue is long (about 25 charger DIDs on top of the 1 s ones, one request at a time over Bluetooth), so a "1 s" value can be several seconds old: hold the
         // last reading for 20 s instead of flipping to a dash between polls (charge power and state of charge change slowly).
-        m.energy_big_a = s.pack_kw.fresh(now, 20000) ? f1(std::max(0.0, -s.pack_kw.v)) + " kW" : "\xe2\x80\x94";
-        m.energy_big_b_label = s.soc_target.fresh(now, 60000) ? "Battery / target" : "Battery";
-        m.energy_big_b = !s.soc.fresh(now, 20000) ? "\xe2\x80\x94" : f0(s.soc.v) + "%" + (s.soc_target.fresh(now, 60000) ? " to " + f0(s.soc_target.v) + "%" : "");
-        const bool dc = s.dc_status.fresh(now, 30000) && s.dc_status.v != 0;
+        const bool kw_ok = s.pack_kw.fresh(now, 20000); const double kw = kw_ok ? std::max(0.0, -s.pack_kw.v) : 0;
+        m.energy_big_a_label = !chg ? "Charger" : dc ? "Charging (DC)" : "Charging (AC)";
+        m.energy_big_a = kw_ok ? f1(kw) + " kW" : dash;
+        if (trip_view_.charge_open && trip_view_.cur_charge.kwh_pack > 0.05)
+            m.energy_sub_a = "+" + f1(trip_view_.cur_charge.kwh_pack) + " kWh in " + durTextShort(trip_view_.cur_charge.charge_s);
+        // time to the target: the energy still to go at today's power (no taper model, so it is "about"; DC slows down near the top)
+        const bool soc_ok = s.soc.fresh(now, 20000), tgt_ok = s.soc_target.fresh(now, 60000);
+        if (chg && soc_ok && tgt_ok && s.soc_target.v > s.soc.v + 0.4) {
+            m.energy_big_b_label = f0(s.soc.v) + "% \xe2\x86\x92 " + f0(s.soc_target.v) + "%";
+            const double cap = s.energy_kwh.fresh(now, 60000) && s.soc.v > 5 ? s.energy_kwh.v / (s.soc.v / 100.0) : 0;
+            if (cap > 0 && kw > 1.0) {
+                const double h = cap * (s.soc_target.v - s.soc.v) / 100.0 / kw; const int mins = (int)std::lround(h * 60);
+                m.energy_big_b = mins >= 60 ? std::to_string(mins / 60) + " h " + std::to_string(mins % 60) + " min" : std::to_string(std::max(1, mins)) + " min";
+                const time_t t = time(nullptr) + (time_t)(h * 3600);
+                if (time(nullptr) > 1735689600) { struct tm tmv; localtime_r(&t, &tmv); char b[16]; strftime(b, sizeof b, "%H:%M", &tmv); m.energy_sub_b = std::string("done about ") + b; }   // only with a believable clock
+            } else m.energy_big_b = dash;
+        } else {
+            m.energy_big_b_label = tgt_ok ? "Battery / target" : "Battery";
+            m.energy_big_b = !soc_ok ? dash : f0(s.soc.v) + "%" + (tgt_ok ? " to " + f0(s.soc_target.v) + "%" : "");
+            if (s.energy_kwh.fresh(now, 20000)) m.energy_sub_b = f1(s.energy_kwh.v) + " kWh in the pack";
+        }
+        // delivered vs requested: the banner on the full page, a row in the pane
+        const ChargeCheck cc = chargeCheckLocked(s);
+        if (cc.have) {
+            const bool shortNow = cc.ratio < 0.9, shortLong = shortNow && chg_short_since_ms_ && nowMs() - chg_short_since_ms_ >= 30000;
+            const int pct = (int)std::lround(std::min(cc.ratio, 1.0) * 100);
+            m.charge_status = shortLong ? 2 : 1;
+            m.charge_status_ok = !shortNow;
+            if (shortLong) {
+                m.charge_status_title = "Charger-limited: " + f0(cc.got_kw) + " of " + f0(cc.ask_kw) + " kW";
+                m.charge_status_sub = f0(cc.got_a) + " A of " + f0(cc.ask_a) + " A asked for" + (s.chg_power_limit_kw.fresh(now, 30000) ? "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW" : "");
+            } else {
+                m.charge_status_title = std::string(cc.dc ? "Charger" : "Onboard charger") + " delivering " + std::to_string(pct) + "% of request";
+                m.charge_status_sub = (cc.ask_a >= 100 ? f0(cc.got_a) : f1(cc.got_a)) + " A of " + (cc.ask_a >= 100 ? f0(cc.ask_a) : f1(cc.ask_a)) + " A asked for";
+                const double offer = s.evse_offer_a();
+                if (!cc.dc && offer > 0) m.charge_status_sub += "  \xc2\xb7  station offers " + f0(offer) + " A";
+                else if (s.chg_power_limit_kw.fresh(now, 30000)) m.charge_status_sub += "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW";
+            }
+            Model::EnergyRow r; r.label = "Charger"; r.slot = Model::SLOT_CHG_STATUS; r.value = std::to_string(pct) + "%"; r.unit = "of request"; r.level = shortLong ? 2 : 0; m.energy_rows.push_back(r);
+        }
         row("Charge state", s.chg_state, 30000, obd::chargingStateName((int)s.chg_state.v), "", chg ? 1 : 0);
-        if (dc) row("DC fast charge", s.dc_status, 30000, "status " + f0(s.dc_status.v), "", 1);
-        const double offer = s.evse_offer_a();
-        row("Charger offers", s.pilot_duty, 30000, offer > 0 ? f0(offer) + " A" : "n/a", "");
-        row("Drawing", s.evse_a, 30000, f0(s.evse_a.v) + " A @ " + f0(s.evse_v.v) + " V", "");
-        row("Into the pack", s.chg_out_a, 30000, f1(s.chg_out_a.v) + " A @ " + f0(s.pack_v.v) + " V", "");
-        row("Pack allows", s.chg_power_limit_kw, 30000, f1(s.chg_power_limit_kw.v), "kW");
-        row("Charger max", s.chg_out_kw_max, 120000, f1(s.chg_out_kw_max.v), "kW");
+        if (dc) {                                                          // DC: the onboard charger is idle, so what goes in is the pack's own current
+            const bool pa = s.pack_a.fresh(now, 20000) && s.pack_v.fresh(now, 20000);
+            row("Into the pack", s.pack_a, 20000, f0(std::max(0.0, -s.pack_a.v)) + " A @ " + f0(s.pack_v.v) + " V", pa ? (f0(kw) + " kW").c_str() : "");
+        } else {
+            const double offer = s.evse_offer_a();
+            row("Charger offers", s.pilot_duty, 30000, offer > 0 ? f0(offer) + " A" : "n/a", "");
+            row("Drawing", s.evse_a, 30000, f0(s.evse_a.v) + " A @ " + f0(s.evse_v.v) + " V", "");
+            row("Into the pack", s.chg_out_a, 30000, f1(s.chg_out_a.v) + " A @ " + f0(s.pack_v.v) + " V", "");
+        }
         row("Pack asks for", s.chg_a_req, 30000, f0(s.chg_a_req.v) + " A / " + f0(s.chg_v_req.v) + " V", "");
-        row("Coupler temp", dc ? s.coupler_dc1_c : s.coupler_ac_c, 60000, f0(degF(dc ? s.coupler_dc1_c.v : s.coupler_ac_c.v)), "\xc2\xb0" "F");
-        row("Energy remaining", s.energy_kwh, 20000, f1(s.energy_kwh.v), "kWh");
-        row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
+        row("Pack allows", s.chg_power_limit_kw, 30000, f1(s.chg_power_limit_kw.v), "kW");
+        { bool live = false; double mpk = tripAvgLocked(&live); if (mpk <= 0 && !std::isnan(cons_.avg15) && cons_.avg15 > 50) mpk = 1000.0 / cons_.avg15;
+          if (chg && kw > 0.5 && mpk > 0) { Model::EnergyRow r; r.label = "Range added"; r.value = "+" + f0(kw * mpk); r.unit = "mi per hour"; m.energy_rows.push_back(r); } }
         row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
+        { const bool cells = s.mod_v_min.fresh(now, 40000) && s.mod_v_avg.fresh(now, 40000);
+          row("Cells min / avg", s.mod_v_min, 40000, f2(s.mod_v_min.v) + " / " + f2(s.mod_v_avg.v), cells ? ("V   \xce\x94 " + f0((s.mod_v_avg.v - s.mod_v_min.v) * 1000.0) + " mV").c_str() : "V"); }
+        row("Module SOC spread", s.soc_spread, 240000, f2(s.soc_spread.v), "%");
+        if (dc) row("DC fast charge", s.dc_status, 30000, "status " + f0(s.dc_status.v), "", 1);
+        else row("Charger max", s.chg_out_kw_max, 120000, f1(s.chg_out_kw_max.v), "kW");
+        row("Coupler temp", dc ? s.coupler_dc1_c : s.coupler_ac_c, 60000, f0(degF(dc ? s.coupler_dc1_c.v : s.coupler_ac_c.v)), "\xc2\xb0" "F");
+        row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
         row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
         row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
         row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v) + " V  " + (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v) + " A", "", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
@@ -249,11 +330,17 @@ void UiController::fillEnergyLocked(Model& m) const {
         m.energy_link = obdLinkLocked(s);
         return;
     }
-    // big tiles
-    m.energy_big_a_label = "Power";
-    m.energy_big_a = s.pack_kw.fresh(now, 3000) ? (s.pack_kw.v <= -0.5 ? "+" + f1(-s.pack_kw.v) + " kW" : f1(s.pack_kw.v) + " kW") : "\xe2\x80\x94";   // "+" = regen into the pack
-    m.energy_big_b_label = "mi/kWh (30 s)";
-    m.energy_big_b = !cons_.have ? "No data" : std::isnan(cons_.inst) ? "0" : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst);                   // 0 while stopped
+    // big tiles: the battery and the range at the recent rate. Power and the 30 s figure go in the graph's header (full page) or the grid (slim pane).
+    const std::string dash = "\xe2\x80\x94";
+    const bool kwh_ok = s.energy_kwh.fresh(now, 20000);
+    m.energy_big_a_label = "Battery"; m.energy_big_a = s.soc.fresh(now, 5000) ? f1(s.soc.v) + "%" : dash;
+    m.energy_sub_a = kwh_ok ? f1(s.energy_kwh.v) + " kWh remaining" : "";
+    bool trip_live = false; const double trip_mpk = tripAvgLocked(&trip_live);
+    const bool have15 = !std::isnan(cons_.avg15) && cons_.avg15 > 50;
+    m.energy_big_b_label = "Range";
+    if (have15 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) + " mi"; m.energy_sub_b = "at " + f1(1000.0 / cons_.avg15) + " mi/kWh, last 15 mi"; }
+    else if (trip_mpk > 0 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * trip_mpk) + " mi"; m.energy_sub_b = "at " + f1(trip_mpk) + " mi/kWh, " + (trip_live ? "this trip" : "last trip"); }
+    else { m.energy_big_b = dash; m.energy_sub_b = kwh_ok ? "needs a few miles of driving" : ""; }
     if (!pane) {
         m.efficiency_bars.clear();
         for (float b : cons_.bars) {
@@ -264,11 +351,27 @@ void UiController::fillEnergyLocked(Model& m) const {
         }
         m.efficiency_avg = !std::isnan(cons_.avg15) && cons_.avg15 > 0
             ? 1000.0 / cons_.avg15 : 0;
+        if (veh_have_ && veh_.gear.fresh(nowMs(), 60000)) { const int g = veh_.gear.v; m.energy_gear = g == 101 ? "P" : g == 102 ? "R" : g == 100 ? "D" : "N"; }
+        m.energy_brake = veh_have_ && veh_.parking_brake.fresh(nowMs(), 60000) && veh_.parking_brake.v;
     }
+    auto slotRow = [&](const char* label, int slot, bool fresh, std::string val, const char* unit, int level = 0, bool grid_only = false) {
+        Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = unit; r.level = fresh ? level : -1; r.value = std::move(val); r.grid_only = grid_only; m.energy_rows.push_back(r); };
+    // the readouts the old tiles had: the full page puts them in the graph's header (and shows them as rows only when there is no graph)
+    slotRow("Power", Model::SLOT_POWER, s.pack_kw.fresh(now, 3000), s.pack_kw.v <= -0.5 ? "+" + f1(-s.pack_kw.v) : f1(s.pack_kw.v), "kW", s.pack_kw.v <= -0.5 ? 1 : 0);   // "+" = regen into the pack
+    slotRow("mi/kWh, last 30 s", Model::SLOT_INST, cons_.have, std::isnan(cons_.inst) ? "0" : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst), "", cons_.inst < 0 ? 1 : 0);   // 0 while stopped
+    // the critical rows, most important first
+    slotRow("Range at 15 mi average", Model::SLOT_RANGE15, have15 && kwh_ok, have15 && kwh_ok ? f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) : "", "mi", 0, true);   // the Range tile says it on the full page
+    slotRow(trip_live ? "Range at this trip's average" : "Range at last trip's average", Model::SLOT_RANGE_TRIP, trip_mpk > 0 && kwh_ok, f0(s.energy_kwh.v * trip_mpk), trip_mpk > 0 ? ("mi   " + f1(trip_mpk) + " mi/kWh").c_str() : "mi");
+    slotRow("Energy remaining", Model::SLOT_KWH, kwh_ok, f1(s.energy_kwh.v), "kWh", 0, true);
+    if (!pane && veh_have_ && veh_.range_m.fresh(nowMs(), 60000) && veh_.range_m.v > 0) slotRow("Truck's estimate", 0, true, f0(veh_.range_m.v / 1609.344), "mi");
+    slotRow("Pack voltage", Model::SLOT_PACK_V, s.pack_v.fresh(now, 5000), f0(s.pack_v.v), "V");
+    const bool cells = s.mod_v_min.fresh(now, 40000) && s.mod_v_avg.fresh(now, 40000);
+    const double dmv = (s.mod_v_avg.v - s.mod_v_min.v) * 1000.0;
+    slotRow("Cells min / avg", Model::SLOT_CELLS, cells, f2(s.mod_v_min.v) + " / " + f2(s.mod_v_avg.v), cells ? ("V   \xce\x94 " + f0(dmv) + " mV").c_str() : "V");
+    slotRow("Cells \xce\x94", Model::SLOT_CELL_DELTA, cells, f0(dmv), "mV", 0, true);
+    slotRow("Module SOC spread", Model::SLOT_SPREAD, s.soc_spread.fresh(now, 240000), f2(s.soc_spread.v), "%");
     auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "mi/kWh"; r.value = std::isnan(a) ? "" : a > 0 ? f1(1000.0 / a) : a < 0 ? "regen" : "-"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
-    avgRow("Average, last 5 mi", cons_.avg5, 1); avgRow("Average, last 15 mi", cons_.avg15, 2); avgRow("Average, last 30 mi", cons_.avg30, 3);
-    if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && s.energy_kwh.fresh(now, 20000)) {                                       // range left at the recent rate
-        Model::EnergyRow r; r.label = "Range at 15 mi average"; r.slot = 4; r.unit = "mi"; r.value = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)); m.energy_rows.push_back(r); }
+    avgRow("Average, last 5 mi", cons_.avg5, Model::SLOT_AVG5); avgRow("Average, last 15 mi", cons_.avg15, Model::SLOT_AVG15); avgRow("Average, last 30 mi", cons_.avg30, Model::SLOT_AVG30);
     // The truck itself (full page only: the compact pane has no room): what the Android Auto sensor channel reports. The Sync 4 sends no lamp, door or brake-pedal
     // data, so only gear, parking brake and the charge port are drawn. Stale values are left out, not shown as dashes: every row here is a bonus over the OBD rows.
     if (!pane) {
@@ -284,9 +387,7 @@ void UiController::fillEnergyLocked(Model& m) const {
         vrow("Low battery warning", vh && v.low_fuel.fresh(vnow, 60000) && v.low_fuel.v, "YES", "", 2);
     }
     // rows
-    row("Battery", s.soc, 5000, f1(s.soc.v), "%");
     row("Battery (actual)", s.soc_hvb, 20000, f1(s.soc_hvb.v), "%", 3);   // the pack's own SOC (4801): not the dash's scale
-    row("Energy remaining", s.energy_kwh, 20000, f1(s.energy_kwh.v), "kWh");
     row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
     row("Preconditioning", s.chg_state, 20000, pre ? std::string("ON") : "off", "", pre ? 1 : 0);
     row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
@@ -297,12 +398,9 @@ void UiController::fillEnergyLocked(Model& m) const {
     row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
     row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
     row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", s.heater_kw.v > 0.05 ? 1 : 0);
-    row("Pack voltage", s.pack_v, 5000, f0(s.pack_v.v), "V");
     row("Pack current", s.pack_a, 5000, f0(s.pack_a.v), "A");
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
     row("Lifetime throughput", s.throughput_ah, 7200000, f0(s.throughput_ah.v), "Ah");
-    row("Module spread", s.soc_spread, 240000, f2(s.soc_spread.v), "%");
-    row("Module V min / avg", s.mod_v_min, 40000, f2(s.mod_v_min.v) + " / " + f2(s.mod_v_avg.v), "V");
     row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), "\xc2\xb0" "F");
     row("12 V age", s.lv_age_h, 7200000, f0(s.lv_age_h.v / 24.0), "days");
     row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
@@ -317,6 +415,37 @@ void UiController::fillEnergyLocked(Model& m) const {
         vrow("GPS satellites", v.sats_in_use.fresh(vnow, fast), std::to_string(v.sats_in_use.v) + " used / " + std::to_string(v.sats_in_view.v) + " in view");
     }
     m.energy_link = obdLinkLocked(s) + (!pane && !veh_have_ ? "   |   Truck: no sensor data yet" : "");
+}
+double UiController::tripAvgLocked(bool* live) const {
+    *live = false;
+    const trip::Record& c = trip_view_.cur_trip;
+    if (trip_view_.trip_open && c.dist_km >= 1.6 && c.mi_per_kwh() > 0) { *live = true; return c.mi_per_kwh(); }   // a mile or more: before that the figure swings wildly
+    for (const auto& r : trip_view_.recent) if (r.kind == trip::Record::TRIP && r.dist_km >= 1.6 && r.mi_per_kwh() > 0) return r.mi_per_kwh();
+    return 0;
+}
+UiController::ChargeCheck UiController::chargeCheckLocked(const obd::Snapshot& s) const {
+    ChargeCheck c; const int64_t now = s.now_ms;
+    if (!s.charging() || !s.chg_a_req.fresh(now, 30000) || s.chg_a_req.v < 3) return c;          // nothing asked for (handshake, done, or no data): nothing to compare
+    c.dc = s.dc_status.fresh(now, 30000) && s.dc_status.v != 0;
+    if (c.dc) { if (!s.pack_a.fresh(now, 20000)) return c; c.got_a = std::max(0.0, -s.pack_a.v); }
+    else { if (!s.chg_out_a.fresh(now, 30000)) return c; c.got_a = std::max(0.0, s.chg_out_a.v); }
+    c.ask_a = s.chg_a_req.v; c.ratio = c.got_a / c.ask_a;
+    const double v = s.pack_v.fresh(now, 20000) ? s.pack_v.v : s.chg_v_req.fresh(now, 30000) ? s.chg_v_req.v : 0;
+    c.got_kw = c.got_a * v / 1000.0; c.ask_kw = c.ask_a * v / 1000.0;
+    c.have = v > 0;
+    return c;
+}
+void UiController::chargeWatchTickLocked(int64_t now) {
+    if (!obd_have_ || !obd_.plugged()) { chg_short_since_ms_ = 0; chg_toast_done_ = false; return; }   // unplugged: the next plug-in may warn again
+    const ChargeCheck cc = chargeCheckLocked(obd_);
+    if (!cc.have || cc.ratio >= 0.9) { chg_short_since_ms_ = 0; return; }
+    if (!chg_short_since_ms_) chg_short_since_ms_ = now;
+    if (!chg_toast_done_ && now - chg_short_since_ms_ >= 60000) {
+        chg_toast_done_ = true;
+        char b[96]; snprintf(b, sizeof b, "Charger-limited: %.0f of %.0f kW", cc.got_kw, cc.ask_kw);
+        std::cout << "[Ui] " << b << " (" << (int)cc.got_a << " A of " << (int)cc.ask_a << " A for 60 s)" << std::endl;
+        toast_q_.push_back({b, 1, 3, cfg_.toast_ms});
+    }
 }
 void UiController::pushToast(const std::string& text, int level, int icon) {
     std::lock_guard<std::mutex> l(m_);
@@ -445,27 +574,6 @@ bool UiController::toastTickLocked(int64_t now) {
 }
 
 // ---- Trips tab ------------------------------------------------------------------------------------------------------------------------------
-static std::string tripWhen(const trip::Record& r) {
-    if (r.end_reason == "in progress") return "Now";
-    if (r.start_wall_s > 1735689600) {                                       // the clock is only believable after 2025-01-01 (the Pi has no RTC)
-        time_t t = (time_t)r.start_wall_s; struct tm tmv; localtime_r(&t, &tmv); char b[40]; strftime(b, sizeof b, "%b %-d  %H:%M", &tmv); return std::string(b) + (r.wall_est ? " ~" : "");
-    }
-    return r.seq > 0 ? "#" + std::to_string((long long)r.seq) : std::string("this drive");
-}
-static std::string fmtd(const char* f, double x) { char b[48]; snprintf(b, sizeof b, f, x); return b; }
-static std::string effText(const trip::Record& r) { const double e = r.mi_per_kwh(); return e > 0 ? fmtd("%.1f", e) + " mi/kWh" : std::string("\xe2\x80\x94 mi/kWh"); }
-static std::string flagsText(unsigned f) {
-    std::string o; auto add = [&](const char* s) { o += (o.empty() ? "" : ", ") + std::string(s); };
-    if (f & trip::F_SIGN_SUSPECT) add("energy sign unverified"); if (f & trip::F_DIST_MISMATCH) add("distance differs from the odometer");
-    if (f & trip::F_TRACK_CUT) add("GPS track cut"); if (f & trip::F_LOW_COVERAGE) add("gaps in the data"); if (f & trip::F_POWER_LOSS) add("power was lost");
-    return o;
-}
-static bool isCounter(const trip::Record& r) { return r.end_reason == "counter"; }   // Trip A / Trip B (TripCounters::view)
-static std::string sinceText(const trip::Record& r) {                     // when a counter was reset
-    if (r.start_wall_s > 1735689600) { time_t t = (time_t)r.start_wall_s; struct tm tmv; localtime_r(&t, &tmv); char b[40]; strftime(b, sizeof b, "%b %-d, %Y", &tmv); return b; }
-    return "\xe2\x80\x94";
-}
-static std::string durText(double s) { const int m = (int)(s / 60 + 0.5); return m >= 60 ? std::to_string(m / 60) + " h " + std::to_string(m % 60) + " min" : std::to_string(m) + " min"; }
 
 std::vector<trip::Record> UiController::tripItemsLocked() const {
     std::vector<trip::Record> v;
@@ -495,7 +603,8 @@ void UiController::fillTripsLocked(Model& m) const {
             m.trip_detail = true; m.trip_counter = ci;
             m.energy_big_a_label = std::string(ci == 0 ? "Trip A" : "Trip B") + "  distance"; m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi";
             m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? fmtd("%.1f", r.mi_per_kwh()) + " mi/kWh" : std::string(dash);
-            row("Since reset", sinceText(r));
+            if (r.start_wall_s > 1735689600) row("Since reset", sinceText(r)); else row("Reset", "never");
+            if (r.mi_per_kwh() > 0) m.energy_sub_b = fmtd("%.0f", 1000.0 / r.mi_per_kwh()) + " Wh/mi";
             row("Trips", std::to_string(trip_view_.counter_trips[ci]));
             row("Driving time", durText(r.duration_s()));
             row("Avg speed", r.duration_s() > 0 ? fmtd("%.0f", r.dist_km * 0.621371 / (r.duration_s() / 3600.0)) : std::string(dash), "mph");
@@ -511,6 +620,7 @@ void UiController::fillTripsLocked(Model& m) const {
             { const std::string f = flagsText(r.flags); if (!f.empty()) row("Notes", f, "", 2); }      // right under the date: the last rows are the ones that go when the screen is short
             if (r.kind == trip::Record::TRIP) {
                 m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi"; m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? fmtd("%.1f", r.mi_per_kwh()) + " mi/kWh" : std::string(dash);
+                if (r.mi_per_kwh() > 0) m.energy_sub_b = fmtd("%.0f", 1000.0 / r.mi_per_kwh()) + " Wh/mi";
                 row("Driving time", durText(r.duration_s()));                               // the sum of the drives: a merged trip does not count the time parked in between
                 row("Avg / top speed", (r.duration_s() > 0 ? fmtd("%.0f", r.dist_km * 0.621371 / (r.duration_s() / 3600.0)) : std::string("-")) + " / " + fmtd("%.0f", r.max_kph * 0.621371), "mph");
                 row("Used / regen", fmtd("%.2f", r.kwh_out) + " / " + fmtd("%.2f", r.kwh_regen), "kWh");
@@ -547,12 +657,12 @@ void UiController::fillTripsLocked(Model& m) const {
         const trip::Record& r = items[i]; Model::TripRow tr; tr.kind = r.kind == trip::Record::CHARGE ? 1 : 0; const bool live = r.end_reason == "in progress";
         if (isCounter(r)) {
             tr.title = r.id == "@B" ? "Trip B" : "Trip A";
-            tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     since " + sinceText(r);
+            tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + (r.start_wall_s > 1735689600 ? "since " + sinceText(r) : std::string("never reset"));
             m.trip_rows.push_back(std::move(tr)); continue;
         }
         tr.title = std::string(r.kind == trip::Record::TRIP ? "Trip  " : "Charge  ") + tripWhen(r);
         if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
-        else tr.summary = "+" + fmtd("%.1f", r.kwh_pack) + " kWh     peak " + fmtd("%.0f", r.peak_kw) + " kW     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
+        else tr.summary = "+" + fmtd("%.1f", r.kwh_pack) + " kWh     " + chargeKind(r) + "peak " + fmtd("%.0f", r.peak_kw) + " kW     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
         tr.level = live ? 1 : (r.flags & (trip::F_SIGN_SUSPECT | trip::F_DIST_MISMATCH)) ? 2 : 0;
         m.trip_rows.push_back(std::move(tr));
     }
@@ -942,6 +1052,7 @@ void UiController::renderCalibLocked() {
 uint64_t UiController::liveSigLocked() const {
     const Model m = modelLocked(); std::string k; auto add = [&](const std::string& v) { k += v; k += '\x1f'; };
     add(m.energy_big_a_label); add(m.energy_big_a); add(m.energy_big_b_label); add(m.energy_big_b); add(m.energy_link);
+    add(m.energy_sub_a); add(m.energy_sub_b); add(m.energy_gear + (m.energy_brake ? "B" : "")); add(std::to_string(m.charge_status * 2 + m.charge_status_ok) + m.charge_status_title + m.charge_status_sub);
     for (const auto& r : m.energy_rows) { add(r.label); add(r.value); add(r.unit); add(std::to_string(r.level)); }
     add(std::to_string(m.energy_tab) + "," + std::to_string(m.energy_dot_tab) + "," + std::to_string(m.truck_on) + "," + std::to_string(m.truck_gear) + "," + std::to_string(m.truck_brake) +  + "," + std::to_string(m.truck_port) + "," + std::to_string((int)m.mode) + "," + std::to_string(m.light));
     k.append((const char*)m.efficiency_bars.data(), m.efficiency_bars.size() * sizeof(float)); add(std::to_string(m.efficiency_avg));
@@ -1678,6 +1789,7 @@ void UiController::loop() {
         }
         if (phones_dirty_) { phones_dirty_ = false; if (menu_.screen() == Screen::Settings) changed = true; }
         if (energyTabTickLocked(now)) changed = true;
+        chargeWatchTickLocked(now);
         if (toastTickLocked(now)) changed = true;
         if (doorTickLocked(now)) changed = true;
         doorFixTickLocked(now);

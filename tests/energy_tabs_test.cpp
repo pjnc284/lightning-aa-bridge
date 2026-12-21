@@ -100,8 +100,9 @@ int main(int argc, char** argv) {
     ui->start();
     ui->command("mode energy"); wait(300);
     CHECK(ui->mode() == Mode::Energy && ui->energyTab() == 0);
-    { ui->setEnergy(snap(false)); wait(200); const Model e0 = ui->modelSnapshot();     // OBD data but no pack-power history yet: the mi/kWh tile says so (it never uses the truck\'s energy sensor)
-      CHECK(e0.energy_big_b_label.find("mi/kWh") == 0 && e0.energy_big_b == "No data" && e0.efficiency_bars.empty()); }
+    { ui->setEnergy(snap(false)); wait(200); const Model e0 = ui->modelSnapshot();     // OBD data but no pack-power history yet: the tiles are the battery and the range (a dash until there is a rate to work from); the 30 s figure is stale
+      CHECK(e0.energy_big_a_label == "Battery" && e0.energy_big_b_label == "Range" && e0.energy_big_b == "\xe2\x80\x94" && e0.efficiency_bars.empty());
+      CHECK(row(e0, "mi/kWh, last 30 s") && row(e0, "mi/kWh, last 30 s")->level == -1 && row(e0, "Power") && row(e0, "Cells min / avg")); }
     CHECK(ui->buttonRect(ID_ETAB0).w > 0 && ui->buttonRect(ID_ETAB0 + 1).w > 0 && ui->buttonRect(ID_ETAB0 + 2).w > 0 && ui->buttonRect(ID_ETAB0 + 3).w == 0);   // three tabs even before any OBD data
     {   // the 1 Hz live refresh redraws only when what the page shows has changed (a drawing costs ~65 ms of the UI thread on the Pi)
         for (int i = 0; i < 3; ++i) { ui->setEnergy(snap(false)); wait(700); }
@@ -120,7 +121,7 @@ int main(int argc, char** argv) {
         ui->setVehicleSnapshot(v);
         tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);
         Model m = ui->modelSnapshot();
-        CHECK(m.energy_tab == 0 && m.energy_tabs.size() == 3 && m.energy_tabs[0] == "Drive" && m.energy_big_a_label == "Power");
+        CHECK(m.energy_tab == 0 && m.energy_tabs.size() == 3 && m.energy_tabs[0] == "Drive" && m.energy_big_a_label == "Battery" && m.energy_gear == "P" && m.energy_brake);
         CHECK(m.truck_on && m.truck_gear == 101 && m.truck_brake == 1);                       // gear and parking brake are on the drawing, not repeated as rows
         CHECK(!row(m, "Gear") && !row(m, "Parking brake") && !row(m, "Driving status") && !row(m, "Low battery warning"));
         const auto* sp = row(m, "Speed"); CHECK(sp && sp->value == "30" && sp->unit == "mph");
@@ -141,7 +142,17 @@ int main(int argc, char** argv) {
         { obd::Snapshot u = snap(false); u.chg_state = obd::Field(); u.prox_status = obd::Field(); ui->setEnergy(u); wait(200); Model mu = ui->modelSnapshot();      // no charge data at all (no adapter): do not claim "not plugged in"
           CHECK(mu.energy_big_a == "No data" && mu.energy_big_b == "54%" && mu.energy_link.find("OBD: ") == 0 && mu.energy_link.find("replies/s") != std::string::npos && mu.energy_link.find("plugged") == std::string::npos); ui->setEnergy(snap(false)); wait(200); }
         ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
-        CHECK(m.energy_big_a_label == "Charging" && row(m, "Charge state") && row(m, "Pack allows") && m.energy_dot_tab == 1);
+        CHECK(m.energy_big_a_label.find("Charg") == 0 && row(m, "Charge state") && row(m, "Pack allows") && m.energy_dot_tab == 1);
+        CHECK(m.energy_big_a_label == "Charging (AC)" && m.energy_big_b_label.find("54% \xe2\x86\x92 80%") == 0 && m.energy_big_b.find("min") != std::string::npos);   // the time to the target
+        CHECK(m.charge_status == 0 && !row(m, "Charger"));                                       // the pack's request is unknown: nothing to compare
+        {   // delivered vs requested. AC: the onboard charger's output against the pack's request
+            obd::Snapshot q = snap(true); q.chg_a_req = q.chg_out_a; q.chg_a_req.v = 59.0; ui->setEnergy(q); wait(200); Model a = ui->modelSnapshot();
+            CHECK(a.charge_status == 1 && a.charge_status_title.find("98% of request") != std::string::npos && row(a, "Charger") && row(a, "Charger")->value == "98%");
+            // DC: the pack's own current; short of the request, but not for 30 s yet: still blue, the row says how much
+            q.dc_status = q.chg_a_req; q.dc_status.v = 1; q.pack_a.v = -150; q.pack_kw.v = -59.3; q.chg_a_req.v = 375; ui->setEnergy(q); wait(200); a = ui->modelSnapshot();
+            CHECK(a.energy_big_a_label == "Charging (DC)" && a.charge_status == 1 && row(a, "Charger")->value == "40%" && row(a, "Into the pack") && row(a, "Into the pack")->value == "150 A @ 395 V");
+            ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
+        }
         if (shots) {   // screenshots of the three tabs (plugged in) at 1920x1080 and 1280x720
             for (int W : {1920, 1280}) for (int t = 0; t < 3; ++t) for (int light = 0; light < 2; ++light) {
                 ui->setEnergy(snap(true)); tap(*ui, ID_ETAB0 + t); Model sm = ui->modelSnapshot(); const int H = W * 9 / 16;

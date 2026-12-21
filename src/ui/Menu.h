@@ -78,8 +78,19 @@ struct Model {
     bool precond_shown = false;           // the pill carries the battery-preconditioning toggle (staged feature, config precondition_button)
     int precond = 0;                      // 0 off, 1 on (requested; never saved: always off after a restart)
     bool energy_shown = false;            // the strip carries the Energy (vehicle data) page button (config obd_enable)
-    struct EnergyRow { std::string label, value, unit; int level = 0; int slot = 0; };   // slot: 1/2/3 = average of the last 5/15/30 mi, 4 = range at the 15 mi average (the slim bar lays these out in fixed places)   // level: 0 normal, 1 accent (regen / active), 2 warning, -1 stale (dash)
-    std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (kW, mi/kWh)
+    // slot: what the row is, for the layouts that place rows in fixed spots (the slim pane's grid, the Drive graph's header): see the SLOT_ constants
+    // grid_only: only the slim pane's grid shows it (the full page and the tall pane say it elsewhere, in a tile's line)
+    // level: 0 normal, 1 accent (regen / active), 2 warning, 3 dim (raw value), -1 stale (dash)
+    struct EnergyRow { std::string label, value, unit; int level = 0; int slot = 0; bool grid_only = false; };
+    enum : int { SLOT_AVG5 = 1, SLOT_AVG15 = 2, SLOT_AVG30 = 3, SLOT_RANGE15 = 4, SLOT_POWER = 5, SLOT_INST = 6, SLOT_RANGE_TRIP = 7, SLOT_PACK_V = 8, SLOT_CELLS = 9,
+                 SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13 };
+    std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (Drive: battery, range)
+    std::string energy_sub_a, energy_sub_b;   // a smaller line under each large readout ("75.9 kWh remaining"); empty = none
+    std::string energy_gear;              // Drive graph header: the gear letter (P R N D), empty = unknown
+    bool energy_brake = false;            // ... and the parking brake is on
+    int charge_status = 0;                // Charging tab banner: 0 none, 1 blue, 2 short of what the pack asks for 30 s (amber)
+    bool charge_status_ok = false;        // ... and it gives at least 90 % of the request (a tick; a short spell under 30 s is blue without one)
+    std::string charge_status_title, charge_status_sub;
     std::vector<EnergyRow> energy_rows;   // the rest, in priority order (full page shows all)
     std::string energy_link;              // adapter / link status line
     bool truck_on = false;                // Drive page: the overhead drawing; states are -1 unknown, else as noted

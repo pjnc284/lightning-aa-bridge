@@ -148,7 +148,7 @@ int main(int argc, char** argv) {
         Model m = ui->modelSnapshot();
         CHECK(m.trip_rows.size() == 6 && m.trip_pages == 3 && m.trip_rows[0].title == "Trip A" && m.trip_rows[1].title == "Trip B" && m.trip_rows[2].title == "Trip  Now");   // 16 items
         CHECK(m.trip_rows[0].summary.find("100.0 mi") == 0 && m.trip_rows[0].summary.find("2.5 mi/kWh") != std::string::npos && m.trip_rows[0].summary.find("since Nov") != std::string::npos);
-        CHECK(m.trip_rows[1].summary.find("10.0 mi") == 0 && m.trip_rows[1].summary.find("since \xe2\x80\x94") != std::string::npos);
+        CHECK(m.trip_rows[1].summary.find("10.0 mi") == 0 && m.trip_rows[1].summary.find("never reset") != std::string::npos);
         CHECK(m.energy_big_a_label == "Distance  (this trip)" && m.energy_big_a == "2.0 mi" && m.energy_link == "14 records");              // the tiles and the count are about the trip log, not the counters
         CHECK(ui->buttonRect(ID_TRIP_RESET).w == 0);
         tap(*ui, ID_TRIP_ROW0); m = ui->modelSnapshot();
@@ -164,7 +164,7 @@ int main(int argc, char** argv) {
         CHECK(resets[0] == 1 && resets[1] == 0 && m.trip_detail && m.energy_big_a == "0.0 mi" && row(m, "Trips") && row(m, "Trips")->value == "0");   // zero at once
         tap(*ui, ID_TRIP_RESET); wait(3200); tap(*ui, ID_TRIP_RESET); CHECK(resets[0] == 1);                                               // the arming runs out after 3 s
         tap(*ui, ID_TRIP_BACK); tap(*ui, ID_TRIP_ROW0 + 1); m = ui->modelSnapshot();
-        CHECK(m.trip_detail && m.trip_counter == 1 && row(m, "Since reset") && row(m, "Since reset")->value == "\xe2\x80\x94");
+        CHECK(m.trip_detail && m.trip_counter == 1 && row(m, "Reset") && row(m, "Reset")->value == "never");
         tap(*ui, ID_TRIP_RESET); tap(*ui, ID_TRIP_RESET); CHECK(resets[1] == 1 && resets[0] == 1);
         tap(*ui, ID_TRIP_BACK); tap(*ui, ID_TRIP_ROW0 + 2); m = ui->modelSnapshot();                                                          // an ordinary trip's detail has no Reset
         CHECK(m.trip_detail && m.trip_counter == -1 && ui->buttonRect(ID_TRIP_RESET).w == 0);

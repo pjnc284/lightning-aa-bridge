@@ -68,6 +68,7 @@ static const char* kUiSimPage = R"PAGE(<!DOCTYPE html>
   <div class="row"><label>Charge target</label><input type="range" id="soc_target" min="50" max="100" step="5"><output id="o_soc_target"></output></div>
   <div class="row"><label>AC charger kW</label><input type="range" id="ac_kw" min="1" max="19.2" step="0.1"><output id="o_ac_kw"></output></div>
   <div class="row"><label>DC charger kW</label><input type="range" id="dc_kw" min="10" max="155" step="5"><output id="o_dc_kw"></output></div>
+  <div class="row"><label>Charger gives</label><input type="range" id="deliver" min="10" max="100" step="5"><output id="o_deliver"></output></div>
   <div class="row"><label>Outside &deg;F</label><input type="range" id="out_f" min="-20" max="115" step="1"><output id="o_out_f"></output></div>
   <div class="row"><label>Pack &deg;C</label><input type="range" id="pack_c" min="-10" max="55" step="0.5"><output id="o_pack_c"></output></div>
   <div class="row"><label>12 V battery</label><input type="range" id="lv_v" min="11" max="14.5" step="0.05"><output id="o_lv_v"></output></div>
@@ -162,7 +163,7 @@ cv.addEventListener('pointercancel', e => { if (!down) return; down = false; tou
 const set = q => fetch('/set?' + q, { method: 'POST' }).then(r => r.json()).then(apply).catch(() => {});
 document.querySelectorAll('#scene button').forEach(b => b.onclick = () => set('scene=' + b.dataset.v));
 document.querySelectorAll('#gear button').forEach(b => b.onclick = () => set('gear=' + b.dataset.v));
-const sliders = ['target_mph', 'soc', 'soc_target', 'ac_kw', 'dc_kw', 'out_f', 'pack_c', 'lv_v'];
+const sliders = ['target_mph', 'soc', 'soc_target', 'ac_kw', 'dc_kw', 'deliver', 'out_f', 'pack_c', 'lv_v'];
 let active = null;
 for (const id of sliders) {
   const el = document.getElementById(id);
@@ -175,7 +176,7 @@ document.getElementById('cmd').addEventListener('keydown', e => { if (e.key === 
 document.getElementById('shot').onclick = () => cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'aa-bridge-ui-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png'; a.click(); });
 
 function fmt(id, v) {
-  return id === 'target_mph' ? v + ' mph' : id === 'soc' || id === 'soc_target' ? v + '%' : id.endsWith('kw') ? v + ' kW' : id === 'out_f' ? v + '\u00b0F' : id === 'pack_c' ? v + '\u00b0C' : id === 'lv_v' ? (+v).toFixed(2) + ' V' : v;
+  return id === 'target_mph' ? v + ' mph' : id === 'soc' || id === 'soc_target' || id === 'deliver' ? v + '%' : id.endsWith('kw') ? v + ' kW' : id === 'out_f' ? v + '\u00b0F' : id === 'pack_c' ? v + '\u00b0C' : id === 'lv_v' ? (+v).toFixed(2) + ' V' : v;
 }
 function apply(s) {
   const nightChanged = s.night !== st.night; st = s;
