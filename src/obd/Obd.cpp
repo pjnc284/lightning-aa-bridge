@@ -14,6 +14,7 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/timex.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -167,6 +168,10 @@ static const ReqDef kTable[] = {
     {0x7E2, 0x489E, 5},    {0x7E2, 0x4862, 5},    {0x7E2, 0x484D, 5},
     {0x7E0, 0xDD01, 10},
     {0x7E0, 0x1505, 1},
+    // Clock probe (2026-12-21): can the truck set the Pi's clock? Ford's DD00 "global real time" from every module that might keep one: PCM, BECM,
+    // BCM, IPC, APIM (Sync) and the modem. Not decoded: each answer is logged raw as [Obd] [Clock] next to the Pi's clock. A module that refuses is
+    // skipped for 10 min like any other DID.
+    {0x7E0, 0xDD00, 30},   {0x7E4, 0xDD00, 30},   {0x726, 0xDD00, 30},   {0x720, 0xDD00, 30},   {0x7D0, 0xDD00, 30},   {0x754, 0xDD00, 30},
 };
 static constexpr size_t kTableN = sizeof(kTable) / sizeof(kTable[0]);
 static constexpr uint16_t kAltPackACurrentDid = 0x480A;   // fallback for 48F9
@@ -541,6 +546,7 @@ struct Poller::Impl {
         if (r == 1) {
             last_any_reply_ms = n;
             applyDecode(module, did, payload);
+            if (did == 0xDD00) logClockProbe(mod3, payload);
             {
                 std::lock_guard<std::mutex> lk(mtx);
                 snap.replies++;
@@ -548,6 +554,7 @@ struct Poller::Impl {
             if (rs) rs->ever_answered = true;
             else { for (auto& x : table) if (x.def.module == module && x.def.did == did) { x.ever_answered = true; break; } }
         } else if (r == -1) {
+            if (did == 0xDD00) log(std::string("[Clock] DD00 from ") + mod3 + ": refused");
             log("DID unsupported (negative response): " + std::string(mod3) + " " + std::to_string(did));
             int64_t until = n + 10 * 60 * 1000;
             if (rs) rs->unsupported_until_ms = until;
@@ -560,6 +567,19 @@ struct Poller::Impl {
             if (rs && rs->def.interval_s > 10) rs->next_due_ms = n + 10000;
         }
         return true;
+    }
+
+    // [Clock] DD00 from 7E0: 0A1B2C3D (4 bytes, be 169552957) pi_wall_ms=... pi_synced=1 steady_ms=...
+    void logClockProbe(const char* mod3, const std::vector<uint8_t>& p) {
+        std::string hex; char h[4]; unsigned long long be = 0;
+        for (size_t i = 0; i < p.size(); ++i) { snprintf(h, sizeof h, "%02X", p[i]); hex += h; if (i < 8) be = (be << 8) | p[i]; }
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+        struct timex tx; std::memset(&tx, 0, sizeof tx);
+        const bool synced = ::access("/run/systemd/timesync/synchronized", F_OK) == 0 || (::adjtimex(&tx) != TIME_ERROR && !(tx.status & STA_UNSYNC));
+        std::ostringstream o;
+        o << "[Clock] DD00 from " << mod3 << ": " << (hex.empty() ? "(empty)" : hex) << " (" << p.size() << " bytes, be " << be << ") pi_wall_ms="
+          << ((long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000) << " pi_synced=" << (synced ? 1 : 0) << " steady_ms=" << nowMs();
+        log(o.str());
     }
 
     void updateEfficiency() {
