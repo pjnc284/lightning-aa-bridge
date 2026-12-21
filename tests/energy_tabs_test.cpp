@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
         { obd::Snapshot u = snap(false); u.chg_state = obd::Field(); u.prox_status = obd::Field(); ui->setEnergy(u); wait(200); Model mu = ui->modelSnapshot();      // no charge data at all (no adapter): do not claim "not plugged in"
           CHECK(mu.energy_big_a == "No data" && mu.energy_big_b == "54%" && mu.energy_link.find("OBD: ") == 0 && mu.energy_link.find("replies/s") != std::string::npos && mu.energy_link.find("plugged") == std::string::npos); ui->setEnergy(snap(false)); wait(200); }
         ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
-        CHECK(m.energy_big_a_label.find("Charg") == 0 && row(m, "Charge state") && row(m, "Pack allows") && m.energy_dot_tab == 1);
+        CHECK(m.energy_big_a_label.find("Charg") == 0 && row(m, "Charge state") && !row(m, "Pack allows") && m.energy_dot_tab == 1);   // AC: no DC power limit
         CHECK(m.energy_big_a_label == "Charging (AC)" && m.energy_big_b_label.find("54% \xe2\x86\x92 80%") == 0 && m.energy_big_b.find("min") != std::string::npos);   // the time to the target
         CHECK(m.charge_status == 0 && !row(m, "Charger"));                                       // the pack's request is unknown: nothing to compare
         {   // delivered vs requested. AC: the onboard charger's output against the pack's request
@@ -151,12 +151,17 @@ int main(int argc, char** argv) {
             // DC: the pack's own current; short of the request, but not for 30 s yet: still blue, the row says how much
             q.dc_status = q.chg_a_req; q.dc_status.v = 1; q.pack_a.v = -150; q.pack_kw.v = -59.3; q.chg_a_req.v = 375; ui->setEnergy(q); wait(200); a = ui->modelSnapshot();
             CHECK(a.energy_big_a_label == "Charging (DC)" && a.charge_status == 1 && row(a, "Charger")->value == "40%" && row(a, "Into the pack") && row(a, "Into the pack")->value == "150 A @ 395 V");
+            CHECK(row(a, "Pack allows") && a.charge_status_title.rfind("Charger delivering", 0) == 0);                // DC: the pack's limit matters, and it is the station's charger
             ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
         }
         {   // one onboard charger: Drawing is its own current, no per-charger row. Two (2023 Lightning ER): the sum, and each one's share
             CHECK(row(m, "Drawing") && row(m, "Drawing")->value == "48 A @ 240 V" && !row(m, "Chargers 1 + 2"));
             obd::Snapshot q = snap(true); q.evse_a.v = 39; q.evse_a2 = q.evse_a; q.evse_a2.v = 41; ui->setEnergy(q); wait(200); Model a = ui->modelSnapshot();
             CHECK(row(a, "Drawing") && row(a, "Drawing")->value == "80 A @ 240 V" && row(a, "Chargers 1 + 2") && row(a, "Chargers 1 + 2")->value == "39 + 41");
+            q.chg_a_req = q.chg_out_a; q.chg_a_req.v = 59.0; ui->setEnergy(q); wait(200); a = ui->modelSnapshot();
+            CHECK(a.charge_status_title.rfind("Onboard chargers delivering", 0) == 0);                                   // both drawing: plural
+            q.evse_a2 = obd::Field(); ui->setEnergy(q); wait(200); a = ui->modelSnapshot();
+            CHECK(a.charge_status_title.rfind("Onboard charger delivering", 0) == 0);                                    // one charger
             ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
         }
         if (shots) {   // screenshots of the three tabs (plugged in) at 1920x1080 and 1280x720

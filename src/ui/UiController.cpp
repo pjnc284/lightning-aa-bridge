@@ -298,13 +298,14 @@ void UiController::fillEnergyLocked(Model& m) const {
             m.charge_status_ok = !shortNow;
             if (shortLong) {
                 m.charge_status_title = "Charger-limited: " + f0(cc.got_kw) + " of " + f0(cc.ask_kw) + " kW";
-                m.charge_status_sub = f0(cc.got_a) + " A of " + f0(cc.ask_a) + " A asked for" + (s.chg_power_limit_kw.fresh(now, 30000) ? "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW" : "");
+                m.charge_status_sub = f0(cc.got_a) + " A of " + f0(cc.ask_a) + " A asked for" + (cc.dc && s.chg_power_limit_kw.fresh(now, 30000) ? "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW" : "");
             } else {
-                m.charge_status_title = std::string(cc.dc ? "Charger" : "Onboard charger") + " delivering " + std::to_string(pct) + "% of request";
+                const bool both = !cc.dc && s.evse_a.fresh(now, 30000) && s.evse_a2.fresh(now, 30000) && s.evse_a.v > 1 && s.evse_a2.v > 1;   // both onboard chargers drawing
+                m.charge_status_title = std::string(cc.dc ? "Charger" : both ? "Onboard chargers" : "Onboard charger") + " delivering " + std::to_string(pct) + "% of request";
                 m.charge_status_sub = (cc.ask_a >= 100 ? f0(cc.got_a) : f1(cc.got_a)) + " A of " + (cc.ask_a >= 100 ? f0(cc.ask_a) : f1(cc.ask_a)) + " A asked for";
                 const double offer = s.evse_offer_a();
                 if (!cc.dc && offer > 0) m.charge_status_sub += "  \xc2\xb7  station offers " + f0(offer) + " A";
-                else if (s.chg_power_limit_kw.fresh(now, 30000)) m.charge_status_sub += "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW";
+                else if (cc.dc && s.chg_power_limit_kw.fresh(now, 30000)) m.charge_status_sub += "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW";
             }
             Model::EnergyRow r; r.label = "Charger"; r.slot = Model::SLOT_CHG_STATUS; r.value = std::to_string(pct) + "%"; r.unit = "of request"; r.level = shortLong ? 2 : 0; m.energy_rows.push_back(r);
         }
@@ -321,7 +322,7 @@ void UiController::fillEnergyLocked(Model& m) const {
             row("Into the pack", s.chg_out_a, 30000, f1(s.chg_out_a.v) + " A @ " + f0(s.pack_v.v) + " V", "");
         }
         row("Pack asks for", s.chg_a_req, 30000, f0(s.chg_a_req.v) + " A / " + f0(s.chg_v_req.v) + " V", "");
-        row("Pack allows", s.chg_power_limit_kw, 30000, f1(s.chg_power_limit_kw.v), "kW");
+        if (dc) row("Pack allows", s.chg_power_limit_kw, 30000, f1(s.chg_power_limit_kw.v), "kW");   // the pack's DC fast-charge limit: meaningless on AC (201 kW against a 19 kW charger)
         { bool live = false; double mpk = tripAvgLocked(&live); if (mpk <= 0 && !std::isnan(cons_.avg15) && cons_.avg15 > 50) mpk = 1000.0 / cons_.avg15;
           if (chg && kw > 0.5 && mpk > 0) { Model::EnergyRow r; r.label = "Range added"; r.value = "+" + f0(kw * mpk); r.unit = "mi per hour"; m.energy_rows.push_back(r); } }
         row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
