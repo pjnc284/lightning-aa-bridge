@@ -18,14 +18,16 @@ It started as a replacement for an Ottocast adapter that kept failing. It is my 
 | Camera mirror / flip / zoom / safe-zone crop, settings persist | Works |
 | Phone calls through Sync's own phone UI (caller ID on the cluster, steering-wheel answer/hang-up), phone never paired with Sync | Works; stability under long calls still being proven |
 | Battery preconditioning button on the AA screen | Works |
-| Energy page: live power (kW), mi/kWh graph, pack temperatures, battery health, 12 V battery, charger state, preconditioning state, from the truck's modules over OBD-II (USB, or a Bluetooth Classic ELM327 paired from the truck screen). Tabs for Drive, Charging, Trips and Vehicle (overhead truck); event toasts on the AA screen (charge started / complete, plugged in, battery hot, 12 V low) | Works; in daily use |
+| Energy page: live power (kW), mi/kWh graph, pack temperatures, battery health, 12 V battery, charger state, preconditioning state, from the truck's modules over OBD-II (USB, or a Bluetooth Classic ELM327 paired from the truck screen). Battery % is the displayed state of charge, the same number as the dash (the battery's actual SOC is a separate row). Tabs for Drive, Charging, Trips and Vehicle (overhead truck); event toasts on the AA screen (charge started / complete, plugged in, battery hot, 12 V low) | Works; in daily use |
 | Trip and charge log, kept on the Pi; optional store-and-forward upload and live position to your own Traccar server (off by default, see `BUILDING.md`) | Works |
+| Trip A and Trip B: two trip meters on the Trips tab that add up every trip (distance, mi/kWh, energy, driving time) until you reset them by hand; plugging in or the truck sleeping never resets them | Works |
 | Network camera (RTSP, e.g. a Wi-Fi dashcam) in place of, or beside, the USB camera: retried while it is down, software-decoded, re-synced after network hiccups | Works |
 | Camera inset beside the Energy / Radio panels; tap it to put the camera on the main picture, tap again (or X) to go back | Works |
 | Internet radio pane and page (nearby search, station logos, title on the truck's cluster, play / pause), exclusive with the phone's music; includes an optional Uniqlock station whose music follows the clock | Beta |
 | Visualiser as a main-picture source beside Android Auto: audio spectrum bars, or dance clips picked by the music's tempo; plus a picture-gallery slideshow | Beta (the clips and pictures are not in the repository) |
 | Garage / gate opener: geofence service, door card with a cancellable countdown, close on leaving | Beta |
 | Settings on the truck screen: Wi-Fi (scan, connect, forget, on-screen keyboard), OBD adapter, phone audio, second pane | Works |
+| UI simulator (`ui-sim`): the bridge's real UI in a web browser on a PC, driven by a simulated truck (driving, charging, asleep), for working on screens without the truck; see `BUILDING.md` | Works |
 | Hardware H.264 encode on the Pi 4 (about half the CPU of x264), with a start-up self-test and software fallback; optional hardware decode | Works |
 | Energy and Radio as a window or split pane (in the camera's place when `camera_enable=0`): each right-menu icon turns its panel on or off, both on stack Energy above Radio; tap a panel (or its maximize icon) for the full page, minimize to come back. The split sizes itself (slim bar for one panel, two bars for both) | Works |
 | HD voice (wideband calls) | Planned, depends on hardware tests |
@@ -89,6 +91,7 @@ The Pi's four USB ports are exactly full: two radios, camera, OBD adapter (three
 
 ## Status log
 
+- 2026-12 (later): Trip A / Trip B meters, reset by hand. Battery % from OBD now matches the dash (the displayed SOC, PID 4845; it was the actual pack SOC, 4801). UI simulator in a web browser.
 - 2026-12: Fork additions: trips, charging and telemetry, internet radio, visualiser and gallery, door opener, network camera with an inset beside the panels, hardware H.264 encode, Bluetooth OBD adapters, Wi-Fi and OBD settings on the truck screen. Energy page in daily use.
 - 2026-11: OBD-II Energy page in first testing. Two-USB-radio call bridge replacing the Pi's onboard Bluetooth. Concept published.
 - 2026-10: Daily-driver status. Calls through Sync's UI, preconditioning button, camera window with drag/pinch.
