@@ -15,6 +15,7 @@ public:
     void connect(const std::string& ssid, const std::string& password) override;
     void forget(const std::string& ssid) override;
     ui::WifiState state() override;
+    void refreshStatus() override;
 
     // Pure helpers (unit-tested without NetworkManager)
     static std::vector<std::string> splitTerse(const std::string& line);                         // nmcli -t: fields split on ':', "\:" and "\\" unescaped

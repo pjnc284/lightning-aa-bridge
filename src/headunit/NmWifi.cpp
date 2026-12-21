@@ -4,6 +4,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -103,10 +104,28 @@ public:
         if (ssid.empty()) return;
         spawn([this, ssid] { forgetProc(ssid); });
     }
+    // Which network the dongle is on, and how strong: one nmcli call over NetworkManager's cached list (no scan, no profile lookups). Skipped while a
+    // scan or connect is running (they publish the same thing when they finish) or while the previous check is still going.
+    void refreshStatus() {
+        { std::lock_guard<std::mutex> l(m_); if (st_.phase == WifiState::Scanning || st_.phase == WifiState::Connecting) return; }
+        if (status_busy_.exchange(true)) return;
+        spawn([this] { statusProc(); status_busy_ = false; });
+    }
     WifiState state() { std::lock_guard<std::mutex> l(m_); return st_; }
 
 private:
-    std::mutex m_, th_m_; WifiState st_; std::thread th_;
+    std::mutex m_, th_m_; WifiState st_; std::thread th_; std::atomic<bool> status_busy_{false};
+
+    void statusProc() {
+        const std::string dev = iface(); std::string cur; int sig = -1;
+        if (!dev.empty()) {
+            std::string o;
+            if (run({"nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "ifname", dev, "--rescan", "no"}, 10, o) == 0)
+                for (const auto& n : parseList(o)) if (n.active) { cur = n.ssid; sig = n.signal; break; }
+        }
+        std::lock_guard<std::mutex> l(m_);
+        if (cur != st_.current || sig != st_.current_signal) { st_.current = cur; st_.current_signal = sig; ++st_.serial; }
+    }
 
     void set(WifiState::Phase ph, const std::string& msg) { st_.phase = ph; st_.message = msg; ++st_.serial; }   // m_ held
     // One worker at a time: a new job waits for the previous one inside its own thread, so a tap never blocks the touch handler.
@@ -153,7 +172,8 @@ private:
         sortNets(nets);
         if (nets.size() > 12) nets.resize(12);
         std::lock_guard<std::mutex> l(m_);
-        st_.nets = std::move(nets); st_.current = cur;
+        st_.nets = std::move(nets); st_.current = cur; st_.current_signal = -1;
+        for (const auto& n : st_.nets) if (n.active) st_.current_signal = n.signal;
         set(WifiState::Idle, msg_ok.empty() ? (st_.nets.empty() ? "No networks found. Tap Scan to search again." : cur.empty() ? "Tap Connect next to a network" : "Connected to " + cur) : msg_ok);
     }
 
@@ -194,3 +214,4 @@ void NmWifi::scan() { impl_->scan(); }
 void NmWifi::connect(const std::string& ssid, const std::string& password) { impl_->connect(ssid, password); }
 void NmWifi::forget(const std::string& ssid) { impl_->forget(ssid); }
 WifiState NmWifi::state() { return impl_->state(); }
+void NmWifi::refreshStatus() { impl_->refreshStatus(); }

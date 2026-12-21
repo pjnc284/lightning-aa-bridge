@@ -20,6 +20,7 @@ struct WifiState {
     std::string message;                 // one line for the page footer ("Connecting to uno..." / why it failed)
     std::vector<WifiNet> nets;           // seen by the last scan: the active one first, then saved, then the strongest
     std::string current;                 // ssid the dongle is connected to ("" = none)
+    int current_signal = -1;             // its signal, 0..100 (-1 = unknown)
     unsigned serial = 0;                 // bumps whenever anything above changes (the UI redraws only then)
 };
 
@@ -30,6 +31,7 @@ public:
     virtual void connect(const std::string& ssid, const std::string& password) = 0;   // empty password = open network or an already saved one
     virtual void forget(const std::string& ssid) = 0;                              // delete the saved profile(s) of that network
     virtual WifiState state() = 0;                                                 // thread-safe snapshot
+    virtual void refreshStatus() {}                                                // cheap background check of `current` (no scan): the footer's Wi-Fi indicator
 };
 
 }  // namespace ui

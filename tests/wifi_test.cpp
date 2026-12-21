@@ -26,6 +26,7 @@ struct FakeWifi : WifiConnector {
     void connect(const std::string& s, const std::string& pw) override { std::lock_guard<std::mutex> l(m); connects.push_back({s, pw}); st.phase = WifiState::Connecting; ++st.serial; }
     void forget(const std::string& s) override { std::lock_guard<std::mutex> l(m); forgot.push_back(s); ++st.serial; }
     WifiState state() override { std::lock_guard<std::mutex> l(m); return st; }
+    int refreshes = 0; void refreshStatus() override { std::lock_guard<std::mutex> l(m); ++refreshes; }
     void nets(std::vector<WifiNet> n, const std::string& cur) { std::lock_guard<std::mutex> l(m); st.nets = std::move(n); st.current = cur; st.phase = WifiState::Idle; ++st.serial; }
 };
 
@@ -73,6 +74,7 @@ int main(int argc, char** argv) {
         CHECK(ui.buttonRect(ID_WIFI_OPEN).w == 0);
         ui.stop();
     }
+    c.obd_enable = true;                                                         // the Energy page carries the footer's Wi-Fi indicator
     auto ui = std::make_shared<UiController>(c, std::make_shared<Compositor>(c));
     auto fake = std::make_shared<FakeWifi>();
     ui->setWifi(fake); ui->start();
@@ -95,6 +97,14 @@ int main(int argc, char** argv) {
     fake->nets({{"uno", 67, true, true, true}, {"Truck Hotspot", 55, true, false, false}, {"Saved Cafe", 40, true, true, false}, {"Open Cafe", 30, false, false, false}}, "uno"); wait(300);
     tap(*ui, ID_WIFI_FORGET0 + 2);
     CHECK(fake->forgot.size() == 1 && fake->forgot[0] == "Saved Cafe");
+    {   // the footer's Wi-Fi indicator: the network and its signal, or "not connected"; the status is refreshed in the background
+        { std::lock_guard<std::mutex> l(fake->m); fake->st.current_signal = 49; }
+        ui->setEnergy(obd::Snapshot{}); wait(300); Model m = ui->modelSnapshot();
+        CHECK(m.energy_link.find("Wi-Fi uno 49%") != std::string::npos && fake->refreshes >= 1);
+        { std::lock_guard<std::mutex> l(fake->m); fake->st.current.clear(); fake->st.current_signal = -1; }
+        m = ui->modelSnapshot(); CHECK(m.energy_link.find("Wi-Fi: not connected") != std::string::npos);
+        fake->nets({{"uno", 67, true, true, true}, {"Truck Hotspot", 55, true, false, false}, {"Saved Cafe", 40, true, true, false}, {"Open Cafe", 30, false, false, false}}, "uno"); wait(300);
+    }
 
     // ---- the keyboard
     tap(*ui, ID_WIFI_NET0 + 1);

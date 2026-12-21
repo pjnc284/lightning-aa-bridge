@@ -186,10 +186,18 @@ void UiController::setEnergy(const obd::Snapshot& s) {
     else if (s.now_ms - rate_ms_ >= 2000) { obd_rate_ = (s.replies - rate_replies_) * 1000.0 / (double)(s.now_ms - rate_ms_); rate_ms_ = s.now_ms; rate_replies_ = s.replies; }
     obd_ = s; obd_have_ = true;
 }
+std::string UiController::wifiStatusLocked() const {
+    if (!wifi_) return "";
+    const WifiState w = wifi_->state();
+    if (w.current.empty()) return "Wi-Fi: not connected";
+    return "Wi-Fi " + w.current + (w.current_signal >= 0 ? " " + std::to_string(w.current_signal) + "%" : "");
+}
 std::string UiController::obdLinkLocked(const obd::Snapshot& s) const {
     char b[64]; snprintf(b, sizeof b, "OBD: %.0f replies/s", obd_rate_);
-    return !obd_have_ ? "OBD: starting" : !s.port_present ? "OBD adapter: not found" : !s.adapter_ok ? "OBD adapter: " + s.port + " (no answer)"
-        : !s.vehicle_awake ? "OBD: vehicle not answering" : std::string(b) + (s.errors ? ", " + std::to_string(s.errors) + " errors" : "");
+    const std::string wf = wifiStatusLocked();
+    return (!obd_have_ ? "OBD: starting" : !s.port_present ? "OBD adapter: not found" : !s.adapter_ok ? "OBD adapter: " + s.port + " (no answer)"
+        : !s.vehicle_awake ? "OBD: vehicle not answering" : std::string(b) + (s.errors ? ", " + std::to_string(s.errors) + " errors" : ""))
+        + (wf.empty() ? "" : "   \xc2\xb7   " + wf);
 }
 static std::string tripWhen(const trip::Record& r) {
     if (r.end_reason == "in progress") return "Now";
@@ -596,6 +604,7 @@ void UiController::fillTripsLocked(Model& m) const {
     m.energy_big_b_label = "Efficiency"; m.energy_big_b = (t && t->mi_per_kwh() > 0) ? fmtd("%.1f", t->mi_per_kwh()) + " mi/kWh" : std::string(dash);
     const size_t ncounters = trip_view_.counters ? 2 : 0;
     m.energy_link = !trip_view_.have ? "Trip log: starting" : std::to_string(items.size() - ncounters) + " records";
+    { const std::string wf = wifiStatusLocked(); if (!wf.empty()) m.energy_link += "   \xc2\xb7   " + wf; }
     auto row = [&](const char* label, const std::string& val, const char* unit = "", int level = 0) {
         Model::EnergyRow r; r.label = label; r.unit = unit; r.value = val; r.level = level; m.energy_rows.push_back(r); };
     if (trip_sel_) {                                                             // ---- detail
@@ -1792,6 +1801,7 @@ void UiController::loop() {
         if (phones_dirty_) { phones_dirty_ = false; if (menu_.screen() == Screen::Settings) changed = true; }
         if (energyTabTickLocked(now)) changed = true;
         chargeWatchTickLocked(now);
+        if (wifi_ && now - wifi_status_ms_ >= 15000) { wifi_status_ms_ = now; wifi_->refreshStatus(); }   // the footer's Wi-Fi indicator (the redraw signature picks up a change)
         if (toastTickLocked(now)) changed = true;
         if (doorTickLocked(now)) changed = true;
         doorFixTickLocked(now);

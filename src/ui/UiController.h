@@ -299,6 +299,8 @@ private:
     std::deque<ToastItem> toast_q_; std::string toast_text_; int toast_level_ = 0, toast_icon_ = 0; int64_t toast_until_ms_ = 0, toast_end_ms_ = 0;                     // plug-in debounce and the Charging auto-switch; true when the page needs a redraw
     int energy_tab_ = 0;                                       // selected tab of the full Energy page (0 Drive, 1 Charging, 2 Trips)
     bool plugged_state_ = false, plug_candidate_ = false, auto_switched_ = false; int64_t plug_change_ms_ = 0;
+    int64_t wifi_status_ms_ = 0;     // the footer's Wi-Fi indicator: last cheap status check (every 15 s)
+    std::string wifiStatusLocked() const;   // "Wi-Fi ASUS_40 49%" / "Wi-Fi: not connected" / "" (no connector)
     int64_t chg_short_since_ms_ = 0; bool chg_toast_done_ = false;   // the charger has been short of the request since (0 = it is not); the toast for this plug-in was shown
     void evalSensorsLocked();                              // effective reverse (Debug override) + the values sent to the phone
     bool phone_session_ = false;                           // a phone session is up (video may not have started yet)
