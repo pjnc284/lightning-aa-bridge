@@ -76,6 +76,20 @@ static std::string hexs(const uint8_t* d, size_t n, size_t max=24){ std::string 
 static long msNow(){ static auto t0=std::chrono::steady_clock::now(); return (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count(); }
 static void dumpQuietForensics(int64_t silent_ms);
 #define LOG(x) do { std::cout << "[MdSession] " << x << std::endl; } while (0)
+
+// Clock diagnostics: could the truck set the Pi's clock without Wi-Fi? Sync sends a timestamp in its pings and may fill the (deprecated) timestamp of its GPS fixes.
+// Each [Clock] line puts the raw value next to the Pi's own wall clock, whether that clock is NTP-synchronized (the same test main uses for the trip log) and the
+// steady clock, so a log from a drive that ends on Wi-Fi shows the unit (ms / us / s), the epoch, and whether it tracks real time.
+#include <sys/timex.h>
+#include <unistd.h>
+static std::string clockNote() {
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    struct timex tx; std::memset(&tx, 0, sizeof tx);
+    const bool synced = ::access("/run/systemd/timesync/synchronized", F_OK) == 0 || (::adjtimex(&tx) != TIME_ERROR && !(tx.status & STA_UNSYNC));
+    const long long steady = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return " pi_wall_ms=" + std::to_string((long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000) + " pi_synced=" + (synced ? "1" : "0") + " steady_ms=" + std::to_string(steady);
+}
+#define CLOCKLOG(x) do { std::cout << "[Clock] " << x << clockNote() << std::endl; } while (0)
 #define ERR(x) do { std::cerr << "[MdSession] " << x << std::endl; } while (0)
 
 MdSession::MdSession(const Config& config, int read_fd, int write_fd)
@@ -94,6 +108,7 @@ void MdSession::run() {
     if (!initSsl()) { ERR("TLS init failed, session not started"); return; }
     running_ = true;
     session_start_ms_ = msNow(); last_rx_ms_ = 0; ended_by_silence_ = false; reader_done_ = false;
+    clk_ping_n_ = clk_gps_n_ = 0; clk_ping_ms_ = clk_gps_ms_ = 0; clk_ping_none_ = clk_gps_none_ = false;
     trace::newSession();
     if (getenv("AA_FORENSICS_TEST")) dumpQuietForensics(0);          // test hook: show what the dump looks like (never set in production)
     LOG("session started; waiting for VERSION_REQUEST from head unit");
@@ -463,6 +478,8 @@ void MdSession::onControlMessage(uint16_t id, const uint8_t* p, size_t n) {
     }
     case ControlMessageType::MESSAGE_PING_REQUEST: {
         ctl::PingRequest rq; rq.ParsePartialFromArray(p, (int)n);
+        if (!rq.has_timestamp()) { if (!clk_ping_none_) { clk_ping_none_ = true; CLOCKLOG("vehicle ping without a timestamp"); } }
+        else if (clk_ping_n_ < 3 || msNow() - clk_ping_ms_ >= 600000) { ++clk_ping_n_; clk_ping_ms_ = msNow(); CLOCKLOG("vehicle ping timestamp=" << rq.timestamp()); }
         ctl::PingResponse rs; rs.set_timestamp(rq.timestamp());
         enqueue(0, true, ControlMessageType::MESSAGE_PING_RESPONSE, rs.SerializeAsString());
         return;
@@ -556,6 +573,11 @@ void MdSession::onSensorMessage(uint16_t id, const uint8_t* p, size_t n) {
     {   // the whole sensor channel into one merged snapshot (location, satellites, fuel/range, cruise, undecoded 23/24 ...) for the Vehicle page and the trip log
         const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         vehicle::applyBatch(veh_snap_, b, now);
+        if (b.location_data_size()) {
+            const auto& d = b.location_data(b.location_data_size() - 1);
+            if (!d.has_timestamp()) { if (!clk_gps_none_) { clk_gps_none_ = true; CLOCKLOG("vehicle GPS fix without a timestamp"); } }
+            else if (clk_gps_n_ < 3 || msNow() - clk_gps_ms_ >= 600000) { ++clk_gps_n_; clk_gps_ms_ = msNow(); CLOCKLOG("vehicle GPS timestamp=" << d.timestamp()); }
+        }
         if (onVehicleSnapshot && now - veh_emit_ms_ >= 200) { veh_emit_ms_ = now; onVehicleSnapshot(veh_snap_); }
     }
     bool reverse = veh_reverse_, moving = veh_moving_, changed = false;

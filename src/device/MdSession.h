@@ -214,6 +214,7 @@ private:
     std::atomic<int> unacked_{0};
     std::atomic<bool> ended_by_silence_{false};
     int64_t session_start_ms_ = 0;
+    int clk_ping_n_ = 0, clk_gps_n_ = 0; long clk_ping_ms_ = 0, clk_gps_ms_ = 0; bool clk_ping_none_ = false, clk_gps_none_ = false;   // [Clock] diagnostics, per session
     std::thread watchdog_;
     std::atomic<bool> reader_done_{false};
     std::atomic<int64_t> last_rx_ms_{0};                 // when the truck last sent us anything (silence detector)
