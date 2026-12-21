@@ -143,6 +143,9 @@ public:
     Rect cameraRect() const { std::lock_guard<std::mutex> l(m_); return layout_.camera.rect; }
     Prefs prefs() const { std::lock_guard<std::mutex> l(m_); return prefs_; }
     int energyTab() const { std::lock_guard<std::mutex> l(m_); return energy_tab_; }       // selected tab of the full Energy page (tests, diagnostics)
+    // A copy of the overlay as last drawn (window-sized, straight-alpha RGBA; transparent where the phone or camera picture shows) and its render count (ui-sim)
+    unsigned overlayCopy(std::vector<uint8_t>& rgba, int& w, int& h) const {
+        std::lock_guard<std::mutex> l(m_); w = canvas_.w(); h = canvas_.h(); rgba.assign(canvas_.data(), canvas_.data() + (size_t)w * h * 4); return overlay_renders_; }
     Model modelSnapshot() const { std::lock_guard<std::mutex> l(m_); return modelLocked(); }
     unsigned overlayRenders() const { std::lock_guard<std::mutex> l(m_); return overlay_renders_; }   // how many times the overlay was drawn (tests: a static page must not be redrawn every second)   // what the overlay is drawn from (tests, screenshots)
 

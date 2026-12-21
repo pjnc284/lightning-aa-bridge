@@ -120,6 +120,11 @@ target_link_libraries(aa-bridge aa_ui
     pthread
 )
 
+# The UI simulator: the real UI driven by a simulated truck, shown in a web browser (src/sim/UiSim.cpp; BUILDING.md "UI simulator"). Not installed.
+find_package(ZLIB REQUIRED)
+add_executable(ui-sim src/sim/UiSim.cpp src/trip/TripStore.cpp src/trip/EventDetector.cpp)
+target_link_libraries(ui-sim aa_ui SQLite::SQLite3 ZLIB::ZLIB pthread)
+
 install(TARGETS aa-bridge DESTINATION bin)
 install(FILES systemd/aa-bridge.service DESTINATION /etc/systemd/system)
 install(FILES config/aa-bridge.conf DESTINATION /etc/aa-bridge)

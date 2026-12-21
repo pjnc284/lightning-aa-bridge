@@ -1358,14 +1358,17 @@ void UiController::applyIntentLocked(const Intent& it) {
         }
         break;
     case Intent::SysRestart:
+        if (cfg_.ui_sim) { std::cout << "[Ui] simulator: restart ignored" << std::endl; break; }
         std::cout << "[Ui] USER REQUESTED: restart the bridge service (Debug page)" << std::endl;
         (void)::system("sync; (sleep 0.3; systemctl restart aa-bridge) > /dev/null 2>&1 &");
         break;
     case Intent::SysReboot:
+        if (cfg_.ui_sim) { std::cout << "[Ui] simulator: reboot ignored" << std::endl; break; }
         std::cout << "[Ui] USER REQUESTED: reboot the Pi (Debug page)" << std::endl;
         (void)::system("sync; (sleep 0.3; systemctl reboot) > /dev/null 2>&1 &");
         break;
     case Intent::SysShutdown:
+        if (cfg_.ui_sim) { std::cout << "[Ui] simulator: shutdown ignored" << std::endl; break; }
         std::cout << "[Ui] USER REQUESTED: shut down the Pi (Debug page)" << std::endl;
         // Delay poweroff briefly so systemd can stop the bridge service cleanly.
         // The bridge's normal termination path flushes open trips and queued writes.

@@ -54,6 +54,7 @@ struct Config {
     int touch_w = 0, touch_h = 0;       // override of the touch coordinate space (0 = same as the visible window)
     bool calib                 = false; // calibration screen: labelled grid + raw touch readout (measures the Sync 4 visible area / touch space)
     bool phone_test            = false; // use videotestsrc as the phone video (layout testing)
+    bool ui_sim                = false; // set only by ui-sim (never read from the config file): the Debug page's restart / reboot / shutdown just log, so the simulator cannot act on the Pi it runs on
     std::string camera_codec   = "mjpeg"; // mjpeg (ESP32-CAM / OV2640 only produces JPEG) | h264
     // USB (UVC) camera: camera_device = its node or a glob, e.g. /dev/v4l/by-id/*-video-index0 (stable name of any USB camera's capture node; /dev/videoN can
     // renumber). A usable USB camera wins over camera_test / camera_rtsp / camera_udp_port; if none is plugged in those are used as before. MJPEG is requested at camera_width x camera_height @ camera_fps (a rear-seat cam does not
