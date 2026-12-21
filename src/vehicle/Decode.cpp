@@ -56,7 +56,7 @@ void applyBatch(Snapshot& s, const sm::SensorBatch& b, int64_t now) {
     if (b.fuel_data_size()) {
         const auto& d = b.fuel_data(b.fuel_data_size() - 1);
         if (d.has_fuel_level()) s.fuel_level.set((double)d.fuel_level(), now);
-        if (d.has_range()) s.range_m.set((double)d.range(), now);
+        if (d.has_range() && d.range() > 0) s.range_m.set(d.range() * 1000.0, now);   // the Lightning sends km (336 at 74 %, i.e. 209 mi), not metres; 0 comes at start-up before Sync knows
         if (d.has_low_fuel_warning()) s.low_fuel.set(d.low_fuel_warning(), now);
     }
     if (b.location_data_size()) {

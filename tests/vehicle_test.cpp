@@ -29,7 +29,7 @@ int main() {
         auto* l = b.add_location_data(); l->set_latitude_e7(377749000); l->set_longitude_e7(-1224194000); l->set_altitude_e2(1234); l->set_accuracy_e3(5000);
         l->set_speed_e3(13889); l->set_bearing_e6(90000000); l->set_timestamp(1700000000000ull);
         auto* sp = b.add_speed_data(); sp->set_speed_e3(12500); sp->set_cruise_engaged(true); sp->set_cruise_set_speed(13000);
-        auto* fu = b.add_fuel_data(); fu->set_fuel_level(78); fu->set_range(312000); fu->set_low_fuel_warning(false);
+        auto* fu = b.add_fuel_data(); fu->set_fuel_level(78); fu->set_range(312); fu->set_low_fuel_warning(false);
         b.add_gear_data()->set_gear(sm::GEAR_PARK);
         b.add_parking_brake_data()->set_parking_brake(true);
         b.add_night_mode_data()->set_night_mode(true);
@@ -44,7 +44,7 @@ int main() {
     CHECK(std::fabs(snap.alt_m.v - 12.34) < 1e-9 && std::fabs(snap.accuracy_m.v - 5.0) < 1e-9 && std::fabs(snap.loc_speed_mps.v - 13.889) < 1e-9 && std::fabs(snap.bearing_deg.v - 90.0) < 1e-9);
     CHECK(snap.gps_time.ok && snap.gps_time.v == 1700000000000ull);
     CHECK(std::fabs(snap.speed_mps.v - 12.5) < 1e-9 && snap.cruise_engaged.v && std::fabs(snap.cruise_set_mps.v - 13.0) < 1e-9);
-    CHECK(snap.fuel_level.v == 78 && snap.range_m.v == 312000 && snap.low_fuel.ok && !snap.low_fuel.v);
+    CHECK(snap.fuel_level.v == 78 && snap.range_m.v == 312000 /* 312 km */ && snap.low_fuel.ok && !snap.low_fuel.v);
     CHECK(snap.gear.v == (int)sm::GEAR_PARK && snap.parking_brake.v && snap.night.v && snap.driving_status.ok && snap.driving_status.v == 0);
     CHECK(snap.sats_in_use.v == 7 && snap.sats_in_view.v == 11);
     CHECK(snap.raw23.ok && snap.raw23.v.size() == 29 && snap.raw24.ok && snap.raw24.v.size() == 2);

@@ -815,6 +815,10 @@ void MdSession::sendAudio(int s, uint64_t ts_us, const uint8_t* pcm, size_t n) {
 void MdSession::micRequest(bool open) {
     if (mic_ch_ < 0 || !running_) return;
     mic_want_ = open; if (!mic_open_) { LOG("microphone request deferred: channel not open yet"); return; }
+    // A CLOSE for a microphone we never opened hung Sync 4 (2026-12-21, twice): the phone left while the truck stayed on, the bridge sent
+    // CLOSE, and the truck went silent 2 s later and would not answer again until Sync was reset. Send CLOSE only after an OPEN.
+    if (!open && !mic_sent_open_.exchange(false)) { LOG("microphone CLOSE not sent: the vehicle's microphone was never opened"); return; }
+    if (open) mic_sent_open_ = true;
     aap_protobuf::service::media::source::message::MicrophoneRequest rq; rq.set_open(open); if (open) { rq.set_anc_enabled(false); rq.set_ec_enabled(false); rq.set_max_unacked(config_.mic_max_unacked); }   // full request like a phone's (Sync 4 sent no audio for the bare open=true)
     LOG("microphone " << (open ? "OPEN" : "CLOSE") << " request -> vehicle"); enqueue((uint8_t)mic_ch_, true, 0x8005, rq.SerializeAsString());
 }

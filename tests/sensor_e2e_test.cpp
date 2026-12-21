@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
         sns::SensorBatch b;
         auto* loc = b.add_location_data(); loc->set_latitude_e7(377749000); loc->set_longitude_e7(-1224194000);
         auto* sat = b.add_gps_satellite_data(); sat->set_number_in_use(7); sat->set_number_in_view(11);
-        auto* fu = b.add_fuel_data(); fu->set_fuel_level(78); fu->set_range(312000);
+        auto* fu = b.add_fuel_data(); fu->set_fuel_level(78); fu->set_range(312);   // km, as the Lightning sends it
         b.mutable_unknown_fields()->AddLengthDelimited(23, std::string("\x0a\x05\x08\xe7\x01\x18\x01", 7));
         truck.sendSensorBatchRaw(b.SerializeAsString());
         CHECK(waitFor([&] { std::lock_guard<std::mutex> l(snap_m); return lastSnap.lat.ok && lastSnap.sats_in_use.ok && lastSnap.fuel_level.ok && lastSnap.raw23.ok; }), "the Pi session builds one merged vehicle snapshot (location, satellites, fuel, undecoded type 23)");
