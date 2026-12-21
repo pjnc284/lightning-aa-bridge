@@ -230,18 +230,29 @@ public:
     }
     // Bluetooth Classic SPP: a plain RFCOMM stream socket, so command() reads and writes it like a tty. The adapter must already be paired and
     // trusted (bluetoothctl); a failed connect (adapter out of range or off with the ignition) just returns false and the poller retries.
+    // bt_src: the local controller to connect FROM. A pairing belongs to one controller, and with several (the Pi's own plus USB dongles) the kernel
+    // picked one by itself: when it picked a dongle the OBDLink was never paired with, every connect failed (2026-12-21: 220 tries in 18 min).
+    std::string bt_src, last_error;
     bool openRfcomm(const std::string& port, const uint8_t ba[6], int ch) {
+        last_error.clear();
         fd_ = ::socket(AF_BLUETOOTH, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, BTPROTO_RFCOMM);
-        if (fd_ < 0) return false;
+        if (fd_ < 0) { last_error = std::string("socket: ") + strerror(errno); return false; }
+        uint8_t sb[6]; int sch = 0;
+        if (!bt_src.empty() && parseBluetoothPort("bt:" + bt_src, sb, sch)) {
+            SockaddrRc loc{}; loc.family = AF_BLUETOOTH; loc.channel = 0;
+            for (int i = 0; i < 6; ++i) loc.bdaddr[i] = sb[5 - i];
+            if (::bind(fd_, reinterpret_cast<sockaddr*>(&loc), sizeof loc) < 0) { last_error = std::string("bind to ") + bt_src + ": " + strerror(errno); close(); return false; }
+        }
         SockaddrRc sa{}; sa.family = AF_BLUETOOTH; sa.channel = (uint8_t)ch;
         for (int i = 0; i < 6; ++i) sa.bdaddr[i] = ba[5 - i];
         if (::connect(fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) < 0) {
-            if (errno != EINPROGRESS) { close(); return false; }
+            if (errno != EINPROGRESS) { last_error = std::string("connect: ") + strerror(errno); close(); return false; }
             pollfd pfd{fd_, POLLOUT, 0};
             int pr;
             do { pr = ::poll(&pfd, 1, 6000); } while (pr < 0 && errno == EINTR);
             int err = 0; socklen_t el = sizeof err;
-            if (pr <= 0 || ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err != 0) { close(); return false; }
+            if (pr <= 0) { last_error = "connect: no answer in 6 s"; close(); return false; }
+            if (::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &el) != 0 || err != 0) { last_error = std::string("connect: ") + strerror(err); close(); return false; }
         }
         is_socket_ = true;
         port_ = port;
@@ -323,6 +334,16 @@ struct Poller::Impl {
     int64_t last_speed_at_ms = 0;
 
     TruckClock tclock;
+    unsigned bt_src_i = 0;               // which of the controllers paired with the Bluetooth adapter to try next (kept after a success)
+
+    // The local controllers (bluetoothd's /var/lib/bluetooth/<controller>/<device>) that hold a pairing with `dev`, sorted. Empty: let the kernel choose.
+    static std::vector<std::string> pairedControllers(std::string dev) {
+        for (auto& c : dev) c = (char)toupper((unsigned char)c);
+        std::vector<std::string> out; DIR* d = opendir("/var/lib/bluetooth"); if (!d) return out;
+        struct dirent* e; struct stat st;
+        while ((e = readdir(d)) != nullptr) { const std::string n = e->d_name; if (n.size() == 17 && ::stat(("/var/lib/bluetooth/" + n + "/" + dev).c_str(), &st) == 0) out.push_back(n); }
+        closedir(d); std::sort(out.begin(), out.end()); return out;
+    }
 
     explicit Impl(Options o) : opt(std::move(o)) {
         table.reserve(kTableN);
@@ -436,8 +457,15 @@ struct Poller::Impl {
                 port_changed = false;                    // about to open whatever the port is now
                 std::string p = discoverPort();
                 if (p.empty()) { logErrRate("no serial adapter found (checked Options.port, /dev/serial/by-id, ttyUSB0/ttyACM0)"); sleepPoll(2000); continue; }
-                log("opening " + p);
-                if (!elm.open(p, opt.baud)) { logErrRate("open failed: " + p); sleepPoll(2000); continue; }
+                std::string via;
+                { uint8_t ba[6]; int ch = 1;
+                  if (parseBluetoothPort(p, ba, ch)) {
+                      const std::vector<std::string> srcs = pairedControllers(p.substr(3, 17));
+                      elm.bt_src = srcs.empty() ? std::string() : srcs[bt_src_i % srcs.size()];
+                      if (!elm.bt_src.empty()) via = " via controller " + elm.bt_src + (srcs.size() > 1 ? " (" + std::to_string(bt_src_i % srcs.size() + 1) + " of " + std::to_string(srcs.size()) + " paired)" : "");
+                  } else elm.bt_src.clear(); }
+                log("opening " + p + via);
+                if (!elm.open(p, opt.baud)) { ++bt_src_i; logErrRate("open failed: " + p + via + (elm.last_error.empty() ? "" : ": " + elm.last_error)); sleepPoll(2000); continue; }
                 log("initializing ELM327 on " + p);
                 if (!initAdapter()) { logErrRate("ELM327 init failed on " + p); elm.close(); sleepPoll(2000); continue; }
                 port_in_use = p;
