@@ -153,6 +153,12 @@ int main(int argc, char** argv) {
             CHECK(a.energy_big_a_label == "Charging (DC)" && a.charge_status == 1 && row(a, "Charger")->value == "40%" && row(a, "Into the pack") && row(a, "Into the pack")->value == "150 A @ 395 V");
             ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
         }
+        {   // one onboard charger: Drawing is its own current, no per-charger row. Two (2023 Lightning ER): the sum, and each one's share
+            CHECK(row(m, "Drawing") && row(m, "Drawing")->value == "48 A @ 240 V" && !row(m, "Chargers 1 + 2"));
+            obd::Snapshot q = snap(true); q.evse_a.v = 39; q.evse_a2 = q.evse_a; q.evse_a2.v = 41; ui->setEnergy(q); wait(200); Model a = ui->modelSnapshot();
+            CHECK(row(a, "Drawing") && row(a, "Drawing")->value == "80 A @ 240 V" && row(a, "Chargers 1 + 2") && row(a, "Chargers 1 + 2")->value == "39 + 41");
+            ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
+        }
         if (shots) {   // screenshots of the three tabs (plugged in) at 1920x1080 and 1280x720
             for (int W : {1920, 1280}) for (int t = 0; t < 3; ++t) for (int light = 0; light < 2; ++light) {
                 ui->setEnergy(snap(true)); tap(*ui, ID_ETAB0 + t); Model sm = ui->modelSnapshot(); const int H = W * 9 / 16;

@@ -206,7 +206,7 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         if (charging && dt > 0 && dt <= cfg_.max_gap_ms) o.chg_ms += dt;
         else if (!charging && s.preconditioning() && dt > 0 && dt <= cfg_.max_gap_ms) o.pre_ms += dt;
         if (s.evse_v.fresh(now, 30000)) { o.evse_v_sum += s.evse_v.v; ++o.evse_v_n; }
-        if (s.evse_a.fresh(now, 30000)) o.r.evse_a_max = std::max(o.r.evse_a_max, s.evse_a.v);
+        if (s.evse_a.fresh(now, 30000)) o.r.evse_a_max = std::max(o.r.evse_a_max, s.evse_a_total(now));   // both onboard chargers when there are two
         o.r.end_mono_ms = now; if (wall_s > 0) o.r.end_wall_s = wall_s;
         const bool done = state_ok && (int)s.chg_state.v == obd::CHG_DONE, fault = state_ok && (int)s.chg_state.v == obd::CHG_FAULT;
         unplug_since_ = (!plugged && state_ok) ? (unplug_since_ ? unplug_since_ : now) : 0;

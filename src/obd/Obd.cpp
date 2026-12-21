@@ -121,6 +121,9 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
             case 0x420A: if (payload.size() < 1) return false; set(s.lv_state, payload[0]); return true;
             default: return false;
         }
+    } else if (module == 0x7D2) {                                          // second onboard charger
+        if (did == 0x485F) { if (payload.size() < 1) return false; set(s.evse_a2, (double)payload[0]); return true; }
+        return false;
     } else if (module == 0x746) {
         if (did == 0x4836) { if (payload.size() < 1) return false; set(s.dcdc_out_a, (double)payload[0]); return true; }
         return false;
@@ -168,6 +171,7 @@ static const ReqDef kTable[] = {
     {0x7E2, 0x485E, 5},    {0x7E2, 0x485F, 5},    {0x7E2, 0x4860, 30},   {0x7E2, 0x4861, 5},    {0x7E2, 0x484A, 5},
     {0x7E2, 0x48C4, 30},   {0x7E2, 0x484E, 5},    {0x7E2, 0x4888, 10},   {0x7E2, 0x4897, 10},   {0x7E2, 0x48A4, 10},
     {0x7E2, 0x489E, 5},    {0x7E2, 0x4862, 5},    {0x7E2, 0x484D, 5},
+    {0x7D2, 0x485F, 5},    // second onboard charger (refused or silent on a one-charger truck: skipped like any unsupported DID)
     {0x7E0, 0xDD01, 10},
     {0x7E0, 0x1505, 1},
     // The truck's clock (TruckClock.h): Ford's DD00 from every module that might keep one. The PCM, BECM and BCM answer; the IPC, APIM (Sync) and
@@ -556,6 +560,7 @@ struct Poller::Impl {
     unsigned alt_toggle = 0;
     static bool isChargingDid(const ReqDef& d) {
         if (d.module == 0x7E2) return d.did != 0xDD05 && d.did != 0xDD04;
+        if (d.module == 0x7D2) return true;
         return d.did == 0x48FB || d.did == 0x05A1 || d.did == 0x4842 || d.did == 0x4844 || d.did == 0x4850;
     }
     bool pluggedNow() { std::lock_guard<std::mutex> lk(mtx); return snap.plugged(); }

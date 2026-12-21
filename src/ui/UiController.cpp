@@ -307,7 +307,9 @@ void UiController::fillEnergyLocked(Model& m) const {
         } else {
             const double offer = s.evse_offer_a();
             row("Charger offers", s.pilot_duty, 30000, offer > 0 ? f0(offer) + " A" : "n/a", "");
-            row("Drawing", s.evse_a, 30000, f0(s.evse_a.v) + " A @ " + f0(s.evse_v.v) + " V", "");
+            const bool two = s.evse_a.fresh(now, 30000) && s.evse_a2.fresh(now, 30000);   // dual onboard chargers: what the station delivers is the sum
+            row("Drawing", s.evse_a, 30000, f0(s.evse_a_total(now)) + " A @ " + f0(s.evse_v.v) + " V", "");
+            if (two) row("Chargers 1 + 2", s.evse_a2, 30000, f0(s.evse_a.v) + " + " + f0(s.evse_a2.v), "A");
             row("Into the pack", s.chg_out_a, 30000, f1(s.chg_out_a.v) + " A @ " + f0(s.pack_v.v) + " V", "");
         }
         row("Pack asks for", s.chg_a_req, 30000, f0(s.chg_a_req.v) + " A / " + f0(s.chg_v_req.v) + " V", "");

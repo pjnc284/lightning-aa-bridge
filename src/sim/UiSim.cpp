@@ -159,7 +159,7 @@ void fillObd(const Truck& t, obd::Snapshot& s, int64_t now) {
     if (t.precond) set(s.heater_kw, 5.8);
     if (plugged) {
         set(s.chg_power_limit_kw, t.scene == Scene::ChargeDc ? 155 : 19.2);
-        if (t.scene == Scene::ChargeAc) { set(s.evse_v, 241); set(s.evse_a, -t.kw * 1000 / 241); set(s.evse_hz, 60); set(s.pilot_duty, 80); set(s.chg_out_v, pv); set(s.chg_out_a, -t.kw * 1000 / pv); }
+        if (t.scene == Scene::ChargeAc) { set(s.evse_v, 241); set(s.evse_a, -t.kw * 500 / 241); set(s.evse_a2, -t.kw * 500 / 241); set(s.evse_hz, 60); set(s.pilot_duty, 80); set(s.chg_out_v, pv); set(s.chg_out_a, -t.kw * 1000 / pv); }
         set(s.chg_a_req, t.ask_kw * 1000 / pv); set(s.chg_v_req, pv + 10);
         set(s.dc_status, t.scene == Scene::ChargeDc ? 1 : 0);
     }

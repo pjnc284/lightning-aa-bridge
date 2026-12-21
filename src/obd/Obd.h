@@ -60,6 +60,9 @@ struct Snapshot {
     Field chg_out_a;     // A        4850 charger output current measured
     // charger (SOBDM 7E2): polled every 5 s while plugged in, every 60 s otherwise
     Field evse_v, evse_a, evse_hz;      // 485E /100 V, 485F A, 4860 /2 Hz: AC input
+    Field evse_a2;       // A        485F on 7D2: the SECOND onboard charger's AC input (dual-charger trucks: 2023 Lightning ER, 80 A). Measured 2026-12-21
+                         //          on an 80 A station: 7E2 39 A + 7D2 41 A; 7D2's own output (4850) was 24 A of the pack's 48 A. Never fresh on a one-charger truck
+    double evse_a_total(int64_t now) const { return (evse_a.fresh(now, 30000) ? evse_a.v : 0) + (evse_a2.fresh(now, 30000) ? evse_a2.v : 0); }
     Field pilot_duty;    // %        4861 /2: what the EVSE offers (amps = duty x 0.6 for 10..85 %)
     Field chg_out_v;     // V        484A /100
     Field chg_out_kw_max;// kW       48C4 /20 charger maximum power
