@@ -106,6 +106,8 @@ public:
         int baud = 115200;
         bool log_raw = false;             // log every request/reply line (first drive)
         std::string log_prefix = "[Obd]";
+        bool truck_clock = true;          // set the Pi's clock from the truck's DD00 count when NTP has not synced it (TruckClock.h)
+        std::string truck_clock_epoch_file;   // where a re-measured epoch is kept ("" = not kept)
     };
     explicit Poller(Options o);
     ~Poller();

@@ -2,11 +2,13 @@
 // Design: a request table drives a simple round-based scheduler (group by module to minimise ATSH/ATCRA/ATFC switches,
 // one request outstanding at a time, <=~10 req/s). decode() is a free function so it is testable without a serial port.
 #include "obd/Obd.h"
+#include "obd/TruckClock.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <dirent.h>
 #include <fcntl.h>
 #include <iostream>
@@ -168,9 +170,8 @@ static const ReqDef kTable[] = {
     {0x7E2, 0x489E, 5},    {0x7E2, 0x4862, 5},    {0x7E2, 0x484D, 5},
     {0x7E0, 0xDD01, 10},
     {0x7E0, 0x1505, 1},
-    // Clock probe (2026-12-21): can the truck set the Pi's clock? Ford's DD00 "global real time" from every module that might keep one: PCM, BECM,
-    // BCM, IPC, APIM (Sync) and the modem. Not decoded: each answer is logged raw as [Obd] [Clock] next to the Pi's clock. A module that refuses is
-    // skipped for 10 min like any other DID.
+    // The truck's clock (TruckClock.h): Ford's DD00 from every module that might keep one. The PCM, BECM and BCM answer; the IPC, APIM (Sync) and
+    // modem refuse, and a refusal drops that module for the rest of the run without counting as an error.
     {0x7E0, 0xDD00, 30},   {0x7E4, 0xDD00, 30},   {0x726, 0xDD00, 30},   {0x720, 0xDD00, 30},   {0x7D0, 0xDD00, 30},   {0x754, 0xDD00, 30},
 };
 static constexpr size_t kTableN = sizeof(kTable) / sizeof(kTable[0]);
@@ -321,9 +322,15 @@ struct Poller::Impl {
     int64_t last_eff_update_ms = 0;
     int64_t last_speed_at_ms = 0;
 
+    TruckClock tclock;
+
     explicit Impl(Options o) : opt(std::move(o)) {
         table.reserve(kTableN);
         for (auto& d : kTable) table.push_back(ReqState{d, 0, 0, 0, false});
+        if (!opt.truck_clock_epoch_file.empty()) {
+            std::ifstream f(opt.truck_clock_epoch_file); double e = 0;
+            if (f >> e && TruckClock::plausibleEpoch(e)) tclock.epoch = e;
+        }
     }
 
     void log(const std::string& msg) { std::cout << (opt.log_prefix + " " + msg + "\n") << std::flush; }   // one write per line: other threads' lines were spliced into ours (ui62a)
@@ -554,7 +561,11 @@ struct Poller::Impl {
             if (rs) rs->ever_answered = true;
             else { for (auto& x : table) if (x.def.module == module && x.def.did == did) { x.ever_answered = true; break; } }
         } else if (r == -1) {
-            if (did == 0xDD00) log(std::string("[Clock] DD00 from ") + mod3 + ": refused");
+            if (did == 0xDD00) {
+                log(std::string("[Clock] DD00 from ") + mod3 + ": refused (not asked again this run)");
+                if (rs) rs->unsupported_until_ms = INT64_MAX;
+                return true;
+            }
             log("DID unsupported (negative response): " + std::string(mod3) + " " + std::to_string(did));
             int64_t until = n + 10 * 60 * 1000;
             if (rs) rs->unsupported_until_ms = until;
@@ -569,17 +580,33 @@ struct Poller::Impl {
         return true;
     }
 
-    // [Clock] DD00 from 7E0: 0A1B2C3D (4 bytes, be 169552957) pi_wall_ms=... pi_synced=1 steady_ms=...
+    // [Clock] DD00 from 7E0: 0A1B2C3D (4 bytes, be 169552957) pi_wall_ms=... pi_synced=1 steady_ms=...   then, when it applies, what TruckClock did
     void logClockProbe(const char* mod3, const std::vector<uint8_t>& p) {
         std::string hex; char h[4]; unsigned long long be = 0;
         for (size_t i = 0; i < p.size(); ++i) { snprintf(h, sizeof h, "%02X", p[i]); hex += h; if (i < 8) be = (be << 8) | p[i]; }
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-        struct timex tx; std::memset(&tx, 0, sizeof tx);
-        const bool synced = ::access("/run/systemd/timesync/synchronized", F_OK) == 0 || (::adjtimex(&tx) != TIME_ERROR && !(tx.status & STA_UNSYNC));
+        const bool synced = ntpSynced(); const long long wall_ms = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
         std::ostringstream o;
         o << "[Clock] DD00 from " << mod3 << ": " << (hex.empty() ? "(empty)" : hex) << " (" << p.size() << " bytes, be " << be << ") pi_wall_ms="
-          << ((long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000) << " pi_synced=" << (synced ? 1 : 0) << " steady_ms=" << nowMs();
+          << wall_ms << " pi_synced=" << (synced ? 1 : 0) << " steady_ms=" << nowMs();
         log(o.str());
+        if (!opt.truck_clock || p.size() != 4) return;
+        const TruckClock::Result r = tclock.onReading((uint32_t)be, wall_ms / 1000.0, synced, nowMs());
+        auto stamp = [](double s) { time_t t = (time_t)s; struct tm tmv; localtime_r(&t, &tmv); char b[40]; strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S %Z", &tmv); return std::string(b); };
+        if (r.act == TruckClock::Calibrated) {
+            char b[160]; snprintf(b, sizeof b, "[Clock] truck clock epoch re-measured against NTP: %.1f (%s)", r.target, stamp(r.target).c_str()); log(b);
+            if (!opt.truck_clock_epoch_file.empty()) { std::ofstream f(opt.truck_clock_epoch_file, std::ios::trunc); char e[32]; snprintf(e, sizeof e, "%.1f\n", r.target); f << e; }
+        } else if (r.act == TruckClock::SetClock || r.act == TruckClock::Trust) {
+            bool ok = true;
+            if (r.act == TruckClock::SetClock) {
+                struct timespec nt; nt.tv_sec = (time_t)r.target; nt.tv_nsec = (long)((r.target - (double)nt.tv_sec) * 1e9);
+                ok = clock_settime(CLOCK_REALTIME, &nt) == 0;
+                char b[200]; snprintf(b, sizeof b, "[Clock] %s the Pi's clock from the truck: %s -> %s (%+.0f s)%s", ok ? "set" : "could NOT set", stamp(wall_ms / 1000.0).c_str(),
+                                      stamp(r.target).c_str(), r.target - wall_ms / 1000.0, ok ? "" : (std::string(": ") + strerror(errno)).c_str());
+                log(b);
+            } else log("[Clock] the Pi's clock agrees with the truck's (within 2 s): trusted without NTP");
+            if (ok) { std::ofstream f(kTruckClockFlag, std::ios::trunc); f << "1\n"; }
+        }
     }
 
     void updateEfficiency() {

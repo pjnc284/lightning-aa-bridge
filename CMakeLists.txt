@@ -301,6 +301,7 @@ target_link_libraries(trips-ui-test ${GSTREAMER_LIBRARIES} ${GST_APP_LIBRARIES} 
 add_executable(energy-config-test tests/energy_config_test.cpp)
 add_executable(obd-test tests/obd_test.cpp src/obd/Obd.cpp)
 target_link_libraries(obd-test pthread util)
+add_executable(truck-clock-test tests/truck_clock_test.cpp)
 
 # ---- Tests: `ctest -j8` runs them in parallel (tools/regress.sh is the serial run on the qemu host). A test passes when it prints ALL PASSED (they report through their output).
 # The handshake tests need the phone/head-unit certificates; they are registered only when -DAA_CERTS=<dir with md_cert.pem, md_key.pem> and -DAA_HU_KEYS=<dir with hu_cert.pem, hu_key.pem> are given.

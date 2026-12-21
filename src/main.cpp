@@ -45,6 +45,7 @@
 #include "compositor/Compositor.h"
 #include "ui/UiController.h"
 #include "obd/Obd.h"
+#include "obd/TruckClock.h"
 #include "Config.h"
 #include "LogRotate.h"
 #include "Trace.h"
@@ -193,6 +194,7 @@ int main(int argc, char* argv[]) {
     std::shared_ptr<obd::Poller> obdp;
     if (config.obd_enable) {                                   // vehicle data over the OBD-II port (own thread, own USB device; Energy page)
         obd::Poller::Options oo; oo.port = config.obd_port; oo.baud = config.obd_baud; oo.log_raw = config.obd_log_raw;
+        oo.truck_clock = config.truck_clock; oo.truck_clock_epoch_file = config.trip_log_dir + "/truck_clock_epoch";
         obdp = std::make_shared<obd::Poller>(oo); obdp->start();
         uictl->setObdPairer(std::make_shared<BtObdPairer>());                                       // Settings > OBD adapter: scan and pair a Bluetooth ELM327 from the screen
         uictl->setObdAdapterHandler([obdp](const std::string& port) { obdp->setPort(port); });      // the saved choice now, and whenever it changes
@@ -264,9 +266,7 @@ int main(int argc, char* argv[]) {
     // given out once NTP has really synced it (systemd-timesyncd's flag file, or the kernel's own "clock is synchronised" state), and the trip log records nothing before that.
     auto wallNow = []() -> int64_t {
         const time_t t = time(nullptr); if (t <= 1735689600) return 0;
-        struct timex tx; std::memset(&tx, 0, sizeof tx);
-        const bool synced = ::access("/run/systemd/timesync/synchronized", F_OK) == 0 || (::adjtimex(&tx) != TIME_ERROR && !(tx.status & STA_UNSYNC));
-        return synced ? (int64_t)t : 0; };
+        return obd::wallClockTrusted() ? (int64_t)t : 0; };      // NTP, or the truck's own clock (obd/TruckClock.h)
     std::unique_ptr<trip::TripStore> tstore; std::unique_ptr<trip::TripLog> tlog; std::string boot_id;
     trip::TripCounters counters;                                        // Trip A / Trip B: reset by hand on the Trips tab, kept in trips.db
     std::atomic<unsigned> counter_reset{0};                             // reset requests from the UI thread (bit 0 = A, bit 1 = B), done on the next 1 Hz tick
