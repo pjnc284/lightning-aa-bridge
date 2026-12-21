@@ -83,7 +83,7 @@ struct Model {
     // level: 0 normal, 1 accent (regen / active), 2 warning, 3 dim (raw value), -1 stale (dash)
     struct EnergyRow { std::string label, value, unit; int level = 0; int slot = 0; bool grid_only = false; };
     enum : int { SLOT_AVG5 = 1, SLOT_AVG15 = 2, SLOT_AVG30 = 3, SLOT_RANGE15 = 4, SLOT_POWER = 5, SLOT_INST = 6, SLOT_RANGE_TRIP = 7, SLOT_PACK_V = 8, SLOT_CELLS = 9,
-                 SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13 };
+                 SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13, SLOT_CELL_AVG = 14 };
     std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (Drive: battery, range)
     std::string energy_sub_a, energy_sub_b;   // a smaller line under each large readout ("75.9 kWh remaining"); empty = none
     std::string energy_gear;              // Drive graph header: the gear letter (P R N D), empty = unknown
@@ -97,8 +97,8 @@ struct Model {
     int truck_gear = -1;                  // 100 drive, 101 park, 102 reverse, 0 neutral
     int truck_brake = -1;                 // parking brake: 0 off, 1 on
     int truck_port = -1;                  // charge port: 0 empty, 1 plugged, 2 charging
-    std::vector<float> efficiency_bars;           // Energy tab graph: mi/kWh, one bar per half mile, oldest first (empty = no graph)
-    double efficiency_avg = 0;                    // the graph's average line (mi/kWh), 0 = none
+    std::vector<float> efficiency_bars;           // Energy tab graph: Wh per mile, one value per half mile, the last 15 mi, oldest first (empty = no graph)
+    double efficiency_avg = 0;                    // the graph's average line (Wh/mi, last 15 mi), 0 = none
     // Energy page > Trips tab. List mode: trip_rows (this page of the list, newest first, the live trip/charge on top) + paging. Detail mode: trip_detail with the stats
     // in energy_rows and, if the record has a GPS track, trip_track (lat, lon pairs, at most ~300) for the mini-map.
     struct TripRow { std::string title, summary; int kind = 0; int level = 0; };   // kind 0 trip, 1 charge; level 0 normal, 1 live (accent), 2 flagged (warm)

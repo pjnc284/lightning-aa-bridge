@@ -746,18 +746,21 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         c.fillRoundRect({(int)s0.first - S(9), (int)s0.second - S(9), S(18), S(18)}, S(9), kText);
         c.fillRoundRect({(int)s1.first - S(9), (int)s1.second - S(9), S(18), S(18)}, S(9), kWarm);
     }
-    // Energy tab graph: mi/kWh, one bar per half mile (newest on the right).
+    // Energy tab graph: Wh per mile, one point per half mile (newest on the right).
     bool graph = false;
    if (!m.efficiency_bars.empty() && m.energy_tab == 0 && H_ - y > S(400)) {
-       bool anyNeg = false;
-       for (float b : m.efficiency_bars) if (b < 0) anyNeg = true;
-       std::vector<std::pair<std::string, Color>> legend = {{"15 mi avg", kWarm}};
-       if (anyNeg) legend.push_back({"regen", kAccent});
-       const Rect box{mg, y, cw, S(156)};                                   // short enough that the six critical rows still fit below it
+       // Consumption over the last 15 miles, Tesla style: Wh per mile for each half mile driven, a filled line (amber above zero, green below for net
+       // regen), the 15 mi average dashed in yellow. Wh/mi and not mi/kWh: mi/kWh runs to infinity as consumption nears zero (coasting made the
+       // tallest bars) and has no sensible negative (a little regen drew a full-height bar, a lot of regen a short one).
+       const Color kUse{240, 168, 48, 255}, kRegen{60, 196, 106, 255};
+       const Rect box{mg, y, cw, S(212)};
        c.fillRoundRect(box, S(18), kPaneBg);
        c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
        graph = true;
-       {   // header: power now and the last 30 s on the left (what the two tiles used to say), then the gear, then the legend on the right
+       auto mixc = [&](Color a, Color b, double f) { Color o; o.r = (uint8_t)(a.r + (b.r - a.r) * f); o.g = (uint8_t)(a.g + (b.g - a.g) * f); o.b = (uint8_t)(a.b + (b.b - a.b) * f); o.a = 255; return o; };   // opaque: the canvas does not blend
+       const Color pbg = [&] { Color b = kPaneBg; b.a = 255; return b; }();
+       auto fmt0 = [](double v) { char b[16]; snprintf(b, sizeof b, "%.0f", v); return std::string(b); };
+       {   // header: power now and the last 30 s on the left, then the legend and the gear on the right; under it what the chart is and the average
            const int ly = box.y + S(26); int hx = box.x + S(20);
            for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) {
                const std::string v = r.level < 0 ? std::string("\xe2\x80\x94") : r.value; const char* u = r.slot == Model::SLOT_POWER ? " kW now" : " mi/kWh, last 30 s";
@@ -766,63 +769,83 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
                c.text(hx, ly, u, S(18), kDim, Font::Regular); hx += c.textWidth(u, S(18), Font::Regular) + S(26);
            }
            int lx = box.x + box.w - S(20);
-           if (!m.energy_gear.empty()) {                                           // the gear (and the parking brake) in a small chip: what the truck drawing showed
+           if (!m.energy_gear.empty()) {
                const std::string gt = m.energy_brake ? m.energy_gear + "  BRAKE" : m.energy_gear; const int gw = c.textWidth(gt, S(20)) + S(24);
                const Rect gr{lx - gw, ly - S(15), gw, S(30)}; c.fillRoundRect(gr, S(8), m.energy_brake ? kWarm : kPillBorder); c.textCentered(gr, gt, S(20), m.energy_brake ? kPaneBg : kText);
                lx -= gw + S(18);
            }
+           const std::pair<const char*, Color> legend[] = {{"regen", kRegen}, {"used", kUse}};
            for (const auto& l : legend) {
                const int tw = c.textWidth(l.first, S(16), Font::Regular);
-               if (lx - tw - S(26) < hx) break;                                      // no room left of the gear: the bars say it anyway
+               if (lx - tw - S(26) < hx) break;
                c.text(lx - tw, ly, l.first, S(16), kDim, Font::Regular);
                c.fillRoundRect({lx - tw - S(24), ly - S(6), S(16), S(12)}, S(3), l.second);
                lx -= tw + S(24) + S(18);
            }
+           const int sy = ly + S(26); std::string a = "Wh per mile, each half mile";
+           c.text(box.x + S(20), sy, a, S(16), kDim, Font::Regular);
+           if (m.efficiency_avg > 0) {
+               const std::string t = "   - - 15 mi avg " + fmt0(m.efficiency_avg) + " Wh/mi = " + [&] { char b[16]; snprintf(b, sizeof b, "%.1f", 1000.0 / m.efficiency_avg); return std::string(b); }() + " mi/kWh";
+               c.text(box.x + S(20) + c.textWidth(a, S(16), Font::Regular), sy, clipText(c, t, S(16), box.w - S(40) - c.textWidth(a, S(16), Font::Regular), Font::Regular), S(16), kWarm, Font::Regular);
+           }
        }
 
-       float top = 2.0f, neg = 0;
-       for (float b : m.efficiency_bars) {
-           top = std::max(top, b);
-           neg = std::max(neg, -b);
+       // scale: -300..900 Wh/mi, widened (in 300s) only for a half mile outside it
+       double hi = 900, lo = -300;
+       for (float b : m.efficiency_bars) { hi = std::max<double>(hi, std::ceil(b / 300.0) * 300); lo = std::min<double>(lo, std::floor(b / 300.0) * 300); }
+       hi = std::min(hi, 1800.0); lo = std::max(lo, -900.0);
+       const int gut = S(56), tagw = S(58);
+       const Rect g{box.x + S(14) + gut, box.y + S(76), box.w - S(28) - gut - tagw, box.h - S(76) - S(32)};
+       auto Y = [&](double v) { v = std::clamp(v, lo, hi); return g.y + (int)std::lround((hi - v) / (hi - lo) * g.h); };
+       const int y0 = Y(0);
+       const double step = (hi - lo) / 300 > 5 || g.h < S(90) ? 600 : 300;              // at most about six lines
+       for (double v = std::ceil(lo / step) * step; v <= hi + 1; v += step) {           // grid and labels (zero is always one)
+           const int yy = Y(v);
+           c.fillRoundRect({g.x, yy, g.w, std::max(1, S(1))}, 0, v == 0 ? kDim : mixc(pbg, kPillBorder, 0.6));
+           const std::string t = fmt0(v); c.text(g.x - S(10) - c.textWidth(t, S(16), Font::Regular), yy, t, S(16), kDim, Font::Regular);
        }
-       top = std::ceil(top / 0.5f) * 0.5f;
-       neg = neg > 0 ? std::ceil(std::max(neg, 0.5f) / 0.5f) * 0.5f : 0;
-
-       auto fmt = [](float v) { char b[16]; snprintf(b, sizeof b, "%.1f", v); std::string t = b; if (t.size() > 2 && t.compare(t.size() - 2, 2, ".0") == 0) t.resize(t.size() - 2); return t; };   // one decimal ("1.8", not "1.793791"); whole numbers bare
-
-       const int gut = S(64);
-       const int gy = S(44);
-       const Rect g{box.x + S(20) + gut, box.y + gy, box.w - S(40) - gut, box.h - gy - S(18)};
-       const double span = top + neg;
-       const int y0 = g.y + (int)(g.h * top / span);
-       auto lab = [&](const std::string& t, int ly) {
-           c.text(g.x - S(10) - c.textWidth(t, S(18), Font::Regular), ly, t, S(18), kDim, Font::Regular);
-       };
-       const int top_ly = g.y + S(8), bot_ly = g.y + g.h - S(8);
-       if (y0 - top_ly >= S(24)) lab(fmt(top), top_ly);
-       lab("0", y0);
-       if (neg > 0 && bot_ly - y0 >= S(24)) lab("-" + fmt(neg), bot_ly);
-
-       const int n = 60, slot = g.w / n, bw = std::max(2, slot - std::max(1, S(2)));
-       const int x0 = g.x + g.w - (int)m.efficiency_bars.size() * slot;
-       for (size_t i = 0; i < m.efficiency_bars.size(); ++i) {
-           const float b = m.efficiency_bars[i];
-           const int bh = (int)(std::min<float>(std::fabs(b), b < 0 ? neg : top) / span * g.h);
-           if (b < 0)
-               c.fillRoundRect({x0 + (int)i * slot, y0, bw, std::max(1, bh)}, 0, kAccent);
-           else
-               c.fillRoundRect({x0 + (int)i * slot, y0 - bh, bw, std::max(1, bh)}, 0, kText);
+       {   // distance axis: the window is 15 miles (30 half miles), now at the right
+           const int ay = g.y + g.h + S(22);
+           c.text(g.x, ay, "15 mi ago", S(16), kDim, Font::Regular);
+           c.text(g.x + g.w / 3 - c.textWidth("10", S(16), Font::Regular) / 2, ay, "10", S(16), kDim, Font::Regular);
+           c.text(g.x + 2 * g.w / 3 - c.textWidth("5", S(16), Font::Regular) / 2, ay, "5", S(16), kDim, Font::Regular);
+           c.text(g.x + g.w - c.textWidth("now", S(16), Font::Regular), ay, "now", S(16), kDim, Font::Regular);
        }
-       c.fillRoundRect({g.x, y0, g.w, std::max(1, S(1))}, 0, kDim);
-       if (m.efficiency_avg > 0) {
-           const int ly = y0 - (int)(std::min<double>(m.efficiency_avg, top) / span * g.h);
-           c.fillRoundRect({g.x, ly, g.w, std::max(2, S(3))}, 0, kWarm);
-           const std::string t = fmt((float)m.efficiency_avg);
-           const int tw = c.textWidth(t, S(20), Font::Regular), tx = g.x + g.w - tw;
-           const Rect lb{tx - S(8), ly - S(38), tw + S(16), S(28)};
-           c.fillRoundRect(lb, S(8), kPaneBg);
-           c.strokeRoundRect(lb, S(8), std::max(1, S(2)), kWarm);
-           c.text(tx, ly - S(24), t, S(20), kWarm, Font::Regular);
+       const int n = 30; const double slot = (double)g.w / n;
+       const int nb = std::min<int>(n, (int)m.efficiency_bars.size());
+       const float* vb = m.efficiency_bars.data() + (m.efficiency_bars.size() - nb);
+       auto px = [&](int i) { return g.x + (int)std::lround((n - nb + i + 0.5) * slot); };   // the newest half mile sits at the right
+       if (nb >= 1) {
+           // the area: one column per pixel, coloured in bands that fade toward zero (opaque mixes, the canvas does not blend)
+           const int bands = 6, xa = nb == 1 ? px(0) - (int)slot / 2 : px(0), xb = nb == 1 ? px(0) + (int)slot / 2 : px(nb - 1);
+           auto valAt = [&](int x) { if (nb == 1) return (double)vb[0]; const double f = (x - g.x) / slot - (n - nb) - 0.5; const int i = std::clamp((int)std::floor(f), 0, nb - 2); const double t = std::clamp(f - i, 0.0, 1.0); return vb[i] + (vb[i + 1] - vb[i]) * t; };
+           const int ytop = Y(hi), ybot = Y(lo), lw = std::max(2, S(3));
+           int yprev = Y(valAt(xa));
+           for (int x = xa; x <= xb; ++x) {
+               const double v = valAt(x); const int yv = Y(v);
+               if (yv < y0) for (int k = 0; k < bands; ++k) {                          // above zero: bands from the top of the chart down to zero
+                   const int b0 = ytop + (y0 - ytop) * k / bands, b1 = ytop + (y0 - ytop) * (k + 1) / bands; const int s0 = std::max(b0, yv), s1 = b1;
+                   if (s1 > s0) c.fillRoundRect({x, s0, 1, s1 - s0}, 0, mixc(pbg, kUse, 0.75 - 0.6 * k / (bands - 1)));
+               }
+               else if (yv > y0) for (int k = 0; k < bands; ++k) {                     // below: from zero down to the bottom
+                   const int b0 = y0 + (ybot - y0) * k / bands, b1 = y0 + (ybot - y0) * (k + 1) / bands; const int s0 = b0, s1 = std::min(b1, yv);
+                   if (s1 > s0) c.fillRoundRect({x, s0, 1, s1 - s0}, 0, mixc(pbg, kRegen, 0.15 + 0.6 * k / (bands - 1)));
+               }
+               const int a = std::min(yprev, yv), b = std::max(yprev, yv);             // the line on top
+               c.fillRoundRect({x, a - lw / 2, 1, b - a + lw}, 0, v < 0 ? kRegen : kUse);
+               yprev = yv;
+           }
+           c.fillRoundRect({g.x, y0, g.w, std::max(1, S(1))}, 0, kDim);
+           const int lx = xb, ly = Y(vb[nb - 1]);                                      // where it is now
+           c.fillRoundRect({lx - S(6), ly - S(6), S(12), S(12)}, S(6), kText);
+       }
+       if (m.efficiency_avg > 0) {                                                     // the 15 mi average: dashed, its value in a tag at the right
+           const int ly = Y(m.efficiency_avg), dash = S(12), gap = S(8), th = std::max(2, S(3));
+           for (int x = g.x; x < g.x + g.w; x += dash + gap) c.fillRoundRect({x, ly - th / 2, std::min(dash, g.x + g.w - x), th}, 0, kWarm);
+           const std::string t = fmt0(m.efficiency_avg); const int tw = c.textWidth(t, S(18), Font::Regular);
+           const Rect lb{g.x + g.w + S(8), ly - S(15), std::max(tw + S(14), tagw - S(8)), S(30)};
+           c.fillRoundRect(lb, S(8), kPaneBg); c.strokeRoundRect(lb, S(8), std::max(1, S(2)), kWarm);
+           c.text(lb.x + (lb.w - tw) / 2, ly, t, S(18), kWarm, Font::Regular);
        }
        y += box.h + S(14);
    }
@@ -975,28 +998,29 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
     Color bg = kPaneBg; bg.a = 255;                              // opaque: live Android Auto must not show through the numbers
     fillPaneBg(c, r, radius, flat, bg);
     if (r.h < S(220)) {   // the slim bar: a grid of label-over-value cells (two rows when there is room), as many as fit; the numbers are small but the whole picture is there
-        struct Cell { std::string label, value, unit; Color col; };
+        struct Cell { std::string label, value, unit; Color col; std::string unit_short; };
         std::vector<Cell> cs = {{m.energy_big_a_label, m.energy_big_a, "", kText}, {m.energy_big_b_label, m.energy_big_b, "", m.energy_big_b == "regen" ? kAccent : kText}};
         for (const auto& row : m.energy_rows)
             cs.push_back({row.label, row.level < 0 ? std::string("\xe2\x80\x94") : row.value, row.level < 0 ? std::string() : row.unit,
                           row.level < 0 ? kOff : row.level == 1 ? kAccent : row.level == 2 ? kWarm : row.level == 3 ? kDim : kText});
-        // The Drive grid (rows carry slots): battery and both ranges first, then power, the 30 s figure and the 15 mi average, then the pack's health when a third line fits.
+        // The Drive grid (rows carry slots): battery and both ranges (with their averages) first, then power, the 30 s figure and the pack voltage, then the cells when a third line fits.
         auto rowOf = [&](int slot) -> const Model::EnergyRow* { for (const auto& row : m.energy_rows) if (row.slot == slot) return &row; return nullptr; };
         if (rowOf(Model::SLOT_POWER) && rowOf(Model::SLOT_RANGE15) && rowOf(Model::SLOT_RANGE_TRIP)) {
             const int pad = S(10), gy = S(6), nr = four ? 1 : r.h >= S(175) ? 3 : r.h >= S(120) ? 2 : 1, ncol = four ? 4 : 3;
             const int ch = (r.h - 2 * pad - (nr - 1) * gy) / nr, cw = (r.w - 2 * pad) / ncol; const bool narrow = cw < S(170);
             auto cell = [&](int slot, const char* label, const char* shortl) {
                 const Model::EnergyRow* row = rowOf(slot); if (!row) return Cell{label, "\xe2\x80\x94", "", kOff};
-                std::string u = row->level < 0 ? std::string() : row->unit; const size_t sp = u.find("   "); if (sp != std::string::npos) u.resize(sp);   // the full page's extra ("mi   2.1 mi/kWh"): the unit only
-                return Cell{narrow ? shortl : label, row->level < 0 ? std::string("\xe2\x80\x94") : row->value, u, row->level < 0 ? kOff : row->level == 1 ? kAccent : row->level == 2 ? kWarm : kText}; };
+                std::string u = row->level < 0 ? std::string() : row->unit, us = u; const size_t sp = u.find("   ");
+                if (sp != std::string::npos) { us.resize(sp); u.replace(sp, 3, "  "); }   // "mi   2.1 mi/kWh": all of it when it fits, else the unit alone
+                return Cell{narrow ? shortl : label, row->level < 0 ? std::string("\xe2\x80\x94") : row->value, u, row->level < 0 ? kOff : row->level == 1 ? kAccent : row->level == 2 ? kWarm : kText, us}; };
             const Model::EnergyRow* kwh = rowOf(Model::SLOT_KWH);
-            const Cell bat{"Battery", m.energy_big_a, kwh && kwh->level >= 0 ? kwh->value + " kWh" : std::string(), kText};
-            std::vector<Cell> g;
-            if (four) g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_POWER, "Power", "Power"), cell(Model::SLOT_AVG15, "Average, 15 mi", "Avg 15 mi")};
+            const Cell bat{"Battery", m.energy_big_a, kwh && kwh->level >= 0 ? kwh->value + " kWh" : std::string(), kText, ""};
+            std::vector<Cell> g;   // the ranges carry their average beside them (like the battery its kWh), so the averages need no cells of their own
+            if (four) g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_RANGE_TRIP, "Range, trip avg", "Range trip"), cell(Model::SLOT_POWER, "Power", "Power")};
             else {
                 g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_RANGE_TRIP, "Range, trip avg", "Range trip")};
-                if (nr >= 2) { g.push_back(cell(Model::SLOT_POWER, "Power", "Power")); g.push_back(cell(Model::SLOT_INST, "mi/kWh, 30 s", "30 s")); g.push_back(cell(Model::SLOT_AVG15, "Average, 15 mi", "Avg 15 mi")); }
-                if (nr >= 3) { g.push_back(cell(Model::SLOT_PACK_V, "Pack", "Pack")); g.push_back(cell(Model::SLOT_CELL_DELTA, "Cells \xce\x94", "Cells \xce\x94")); g.push_back(cell(Model::SLOT_SPREAD, "Module spread", "Spread")); }
+                if (nr >= 2) { g.push_back(cell(Model::SLOT_POWER, "Power", "Power")); g.push_back(cell(Model::SLOT_INST, "mi/kWh, 30 s", "30 s")); g.push_back(cell(Model::SLOT_PACK_V, "Pack", "Pack")); }
+                if (nr >= 3) { g.push_back(cell(Model::SLOT_CELL_AVG, "Cell avg", "Cell avg")); g.push_back(cell(Model::SLOT_CELL_DELTA, "Cells \xce\x94", "Cells \xce\x94")); g.push_back(cell(Model::SLOT_SPREAD, "Module spread", "Spread")); }
             }
             const int lpx = std::min(std::clamp(ch * 30 / 100, S(12), S(18)), narrow ? S(14) : S(18)), maxv = std::clamp(ch * 50 / 100, S(18), S(34));
             for (int i = 0; i < (int)g.size(); ++i) {
@@ -1005,6 +1029,10 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
                 const int upx = std::max(S(12), lpx); std::string u = g[i].unit;
                 int px = maxv; auto uw = [&] { return u.empty() ? 0 : c.textWidth(u, upx, Font::Regular) + S(4); };
                 while (px > maxv * 3 / 4 && c.textWidth(g[i].value, px) + uw() > cw - S(12)) px -= S(2);   // a little smaller to keep the unit beside it...
+                if (c.textWidth(g[i].value, px) + uw() > cw - S(12) && !g[i].unit_short.empty()) {         // ...else the short unit ("mi" without its average)...
+                    u = g[i].unit_short; px = maxv;
+                    while (px > maxv * 3 / 4 && c.textWidth(g[i].value, px) + uw() > cw - S(12)) px -= S(2);
+                }
                 if (c.textWidth(g[i].value, px) + uw() > cw - S(12)) { u.clear(); px = maxv; }               // ...else the number alone, at full size
                 while (px > S(14) && c.textWidth(g[i].value, px) > cw - S(12)) px -= S(2);
                 c.text(x + S(4), y + ch * 72 / 100, g[i].value, px, g[i].col);
@@ -1055,7 +1083,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
     const int rh = S(36), rpx = S(20), vpx = S(22);
     int y = r.y + pad + tileh + pad;
     for (const auto& row : m.energy_rows) {
-        if (row.slot == Model::SLOT_RANGE15 || row.slot == Model::SLOT_CELL_DELTA) continue;   // the Range tile says the first; the Cells row the second
+        if (row.grid_only && row.slot != Model::SLOT_KWH) continue;   // the grid's own cells: the Range tile and the Pack / cell row say them
         if (y + rh > r.y + r.h - pad) break;                                // what does not fit is simply not shown
         c.fillRoundRect({r.x + pad, y + rh - std::max(1, S(1)), iw, std::max(1, S(1))}, 0, kPillBorder);
         c.text(r.x + pad, y + rh / 2, row.label, rpx, kDim, Font::Regular);

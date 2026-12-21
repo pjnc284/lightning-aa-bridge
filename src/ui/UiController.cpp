@@ -353,15 +353,10 @@ void UiController::fillEnergyLocked(Model& m) const {
     else if (trip_mpk > 0 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * trip_mpk) + " mi"; m.energy_sub_b = "at " + f1(trip_mpk) + " mi/kWh, " + (trip_live ? "this trip" : "last trip"); }
     else { m.energy_big_b = dash; m.energy_sub_b = kwh_ok ? "needs a few miles of driving" : ""; }
     if (!pane) {
-        m.efficiency_bars.clear();
-        for (float b : cons_.bars) {
-            if (std::isfinite(b) && std::abs(b) >= 1.0)
-                m.efficiency_bars.push_back((float)std::max(-10.0, std::min(10.0, 1000.0 / b)));
-            else
-                m.efficiency_bars.push_back(0);
-        }
-        m.efficiency_avg = !std::isnan(cons_.avg15) && cons_.avg15 > 0
-            ? 1000.0 / cons_.avg15 : 0;
+        m.efficiency_bars.clear();                                   // the last 15 miles (30 half miles), Wh per mile as measured
+        const size_t from = cons_.bars.size() > 30 ? cons_.bars.size() - 30 : 0;
+        for (size_t i = from; i < cons_.bars.size(); ++i) m.efficiency_bars.push_back(std::isfinite(cons_.bars[i]) ? cons_.bars[i] : 0.f);
+        m.efficiency_avg = have15 ? cons_.avg15 : 0;
         if (veh_have_ && veh_.gear.fresh(nowMs(), 60000)) { const int g = veh_.gear.v; m.energy_gear = g == 101 ? "P" : g == 102 ? "R" : g == 100 ? "D" : "N"; }
         m.energy_brake = veh_have_ && veh_.parking_brake.fresh(nowMs(), 60000) && veh_.parking_brake.v;
     }
@@ -369,16 +364,18 @@ void UiController::fillEnergyLocked(Model& m) const {
         Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = unit; r.level = fresh ? level : -1; r.value = std::move(val); r.grid_only = grid_only; m.energy_rows.push_back(r); };
     // the readouts the old tiles had: the full page puts them in the graph's header (and shows them as rows only when there is no graph)
     slotRow("Power", Model::SLOT_POWER, s.pack_kw.fresh(now, 3000), s.pack_kw.v <= -0.5 ? "+" + f1(-s.pack_kw.v) : f1(s.pack_kw.v), "kW", s.pack_kw.v <= -0.5 ? 1 : 0);   // "+" = regen into the pack
-    slotRow("mi/kWh, last 30 s", Model::SLOT_INST, cons_.have, std::isnan(cons_.inst) ? "0" : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst), "", cons_.inst < 0 ? 1 : 0);   // 0 while stopped
+    slotRow("mi/kWh, last 30 s", Model::SLOT_INST, cons_.have, std::isnan(cons_.inst) ? dash : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst), "", std::isnan(cons_.inst) ? -1 : cons_.inst < 0 ? 1 : 0);   // a dash while stopped
     // the critical rows, most important first
-    slotRow("Range at 15 mi average", Model::SLOT_RANGE15, have15 && kwh_ok, have15 && kwh_ok ? f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) : "", "mi", 0, true);   // the Range tile says it on the full page
+    slotRow("Range at 15 mi average", Model::SLOT_RANGE15, have15 && kwh_ok, have15 && kwh_ok ? f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) : "", have15 ? ("mi   " + f1(1000.0 / cons_.avg15) + " mi/kWh").c_str() : "mi", 0, true);   // the Range tile says it on the full page
     slotRow(trip_live ? "Range at this trip's average" : "Range at last trip's average", Model::SLOT_RANGE_TRIP, trip_mpk > 0 && kwh_ok, f0(s.energy_kwh.v * trip_mpk), trip_mpk > 0 ? ("mi   " + f1(trip_mpk) + " mi/kWh").c_str() : "mi");
     slotRow("Energy remaining", Model::SLOT_KWH, kwh_ok, f1(s.energy_kwh.v), "kWh", 0, true);
     if (!pane && veh_have_ && veh_.range_m.fresh(nowMs(), 60000) && veh_.range_m.v > 0) slotRow("Truck's estimate", 0, true, f0(veh_.range_m.v / 1609.344), "mi");
-    slotRow("Pack voltage", Model::SLOT_PACK_V, s.pack_v.fresh(now, 5000), f0(s.pack_v.v), "V");
+    slotRow("Pack voltage", Model::SLOT_PACK_V, s.pack_v.fresh(now, 5000), f0(s.pack_v.v), "V", 0, true);   // the full page says it in the row below
     const bool cells = s.mod_v_min.fresh(now, 40000) && s.mod_v_avg.fresh(now, 40000);
     const double dmv = (s.mod_v_avg.v - s.mod_v_min.v) * 1000.0;
-    slotRow("Cells min / avg", Model::SLOT_CELLS, cells, f2(s.mod_v_min.v) + " / " + f2(s.mod_v_avg.v), cells ? ("V   \xce\x94 " + f0(dmv) + " mV").c_str() : "V");
+    const bool pv = s.pack_v.fresh(now, 5000);   // pack and cell average on one line, so the module SOC spread fits under the graph
+    slotRow("Pack / cell avg", Model::SLOT_CELLS, pv || cells, (pv ? f0(s.pack_v.v) + " V" : dash) + "  \xc2\xb7  " + (cells ? f2(s.mod_v_avg.v) : dash), cells ? ("V   \xce\x94 " + f0(dmv) + " mV").c_str() : "V");
+    slotRow("Cell avg", Model::SLOT_CELL_AVG, cells, f2(s.mod_v_avg.v), "V", 0, true);
     slotRow("Cells \xce\x94", Model::SLOT_CELL_DELTA, cells, f0(dmv), "mV", 0, true);
     slotRow("Module SOC spread", Model::SLOT_SPREAD, s.soc_spread.fresh(now, 240000), f2(s.soc_spread.v), "%");
     auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "mi/kWh"; r.value = std::isnan(a) ? "" : a > 0 ? f1(1000.0 / a) : a < 0 ? "regen" : "-"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };

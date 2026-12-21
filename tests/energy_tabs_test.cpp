@@ -11,6 +11,8 @@
 #include "../src/Config.h"
 #include "../src/compositor/Compositor.h"
 #include "../src/ui/UiController.h"
+#include "../src/trip/Consumption.h"
+#include "../src/trip/TripView.h"
 using namespace ui;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -41,18 +43,18 @@ int main(int argc, char** argv) {
         m.energy_big_a_label = "Charging"; m.energy_big_a = "Not plugged in"; m.energy_big_b_label = "Battery"; m.energy_big_b = "84%";
         mn.render(c, m, 1000); dump(std::string(shots) + "/charging-narrow.ppm", c);
     }
-    if (shots) {   // the mi/kWh graph with its legend in the narrow window (no title, one-line legend; look at efficiency-narrow.ppm)
+    if (shots) {   // the Wh/mi graph with its legend in the narrow window (no title, one-line legend; look at efficiency-narrow.ppm)
         Menu mn(700, 720); Canvas c(700, 720);
         Model m; m.mode = Mode::Energy; m.energy_shown = true; m.camera_enabled = false; m.energy_tabs = {"Drive", "Charging", "Trips"}; m.energy_tab = 0;
         m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "mi/kWh (30 s)"; m.energy_big_b = "2.0";
-        for (int i = 0; i < 30; ++i) m.efficiency_bars.push_back(i % 9 == 0 ? -8.3f : 1000.f / (380.f + (i * 37) % 260)); m.efficiency_avg = 1000.0 / 470.0;
+        for (int i = 0; i < 30; ++i) m.efficiency_bars.push_back(i % 9 == 0 ? -180.f : 380.f + (i * 37) % 260); m.efficiency_avg = 470.0;
         mn.render(c, m, 1000); dump(std::string(shots) + "/efficiency-narrow.ppm", c);
     }
     if (shots) {   // one big spike and a little regen: the zero line is near the bottom, the scale labels must not sit on each other (efficiency-spike.ppm)
         Menu mn(700, 720); Canvas c(700, 720);
         Model m; m.mode = Mode::Energy; m.energy_shown = true; m.camera_enabled = false; m.energy_tabs = {"Drive", "Charging", "Trips"}; m.energy_tab = 0;
         m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "mi/kWh (30 s)"; m.energy_big_b = "2.0";
-        for (int i = 0; i < 12; ++i) m.efficiency_bars.push_back(i == 3 ? 1000.f / 1100.f : i == 8 ? -10.f : 1000.f / 420.f); m.efficiency_avg = 1000.0 / 424.0;
+        for (int i = 0; i < 12; ++i) m.efficiency_bars.push_back(i == 3 ? 1100.f : i == 8 ? -420.f : 420.f); m.efficiency_avg = 424.0;
         mn.render(c, m, 1000); dump(std::string(shots) + "/efficiency-spike.ppm", c);
     }
     {   // ---- mi/kWh graph: renders on the Energy tab at both sizes (look at the screenshots with ENERGY_TABS_SHOTS=dir)
@@ -60,7 +62,7 @@ int main(int argc, char** argv) {
             const int H = W * 9 / 16; Menu mn(W, H); Canvas c(W, H);
             Model m; m.mode = Mode::Energy; m.energy_shown = true; m.camera_enabled = false; m.energy_tabs = {"Drive", "Charging", "Trips"}; m.energy_tab = 0;
             m.energy_big_a_label = "Power"; m.energy_big_a = "42.1 kW"; m.energy_big_b_label = "mi/kWh (30 s)"; m.energy_big_b = "2.0";
-            for (int i = 0; i < 44; ++i) m.efficiency_bars.push_back(i % 9 == 0 ? -8.3f : 1000.f / (380.f + (i * 37) % 260)); m.efficiency_avg = 1000.0 / 470.0;
+            for (int i = 0; i < 44; ++i) m.efficiency_bars.push_back(i % 9 == 0 ? -180.f : 380.f + (i * 37) % 260); m.efficiency_avg = 470.0;
             for (const char* l : {"Average, last 5 mi", "Average, last 15 mi", "Battery", "Energy remaining"}) { Model::EnergyRow r; r.label = l; r.value = "2.1"; r.unit = "mi/kWh"; m.energy_rows.push_back(r); }
             mn.render(c, m, 1000);
             if (shots) dump(std::string(shots) + "/efficiency-" + std::to_string(W) + ".ppm", c);
@@ -102,7 +104,7 @@ int main(int argc, char** argv) {
     CHECK(ui->mode() == Mode::Energy && ui->energyTab() == 0);
     { ui->setEnergy(snap(false)); wait(200); const Model e0 = ui->modelSnapshot();     // OBD data but no pack-power history yet: the tiles are the battery and the range (a dash until there is a rate to work from); the 30 s figure is stale
       CHECK(e0.energy_big_a_label == "Battery" && e0.energy_big_b_label == "Range" && e0.energy_big_b == "\xe2\x80\x94" && e0.efficiency_bars.empty());
-      CHECK(row(e0, "mi/kWh, last 30 s") && row(e0, "mi/kWh, last 30 s")->level == -1 && row(e0, "Power") && row(e0, "Cells min / avg")); }
+      CHECK(row(e0, "mi/kWh, last 30 s") && row(e0, "mi/kWh, last 30 s")->level == -1 && row(e0, "Power") && row(e0, "Pack / cell avg")); }
     CHECK(ui->buttonRect(ID_ETAB0).w > 0 && ui->buttonRect(ID_ETAB0 + 1).w > 0 && ui->buttonRect(ID_ETAB0 + 2).w > 0 && ui->buttonRect(ID_ETAB0 + 3).w == 0);   // three tabs even before any OBD data
     {   // the 1 Hz live refresh redraws only when what the page shows has changed (a drawing costs ~65 ms of the UI thread on the Pi)
         for (int i = 0; i < 3; ++i) { ui->setEnergy(snap(false)); wait(700); }
@@ -196,6 +198,27 @@ int main(int argc, char** argv) {
         Model m = ui->modelSnapshot(); CHECK(m.energy_dot_tab == 1);             // the Charging tab carries a dot instead
     }
     ui->stop();
+    if (shots) {   // the Drive tab as the controller builds it, in the truck's frame and window: full page (drive-full.ppm) and the split view's slim pane (drive-split-*.ppm)
+        const std::string spf = "/tmp/energy-tabs-shots-prefs.conf"; put(spf, "start_mode=energy\npane_content=1\n");
+        Config sc = cfg; sc.prefs_path = spf; sc.video_width = 1920; sc.video_height = 1080;   // the truck: a 1920 x 1080 frame, the visible window 1042 wide at x 438
+        auto su = std::make_shared<UiController>(sc, std::make_shared<Compositor>(sc)); su->start(); su->setVisibleWindow(438, 0, 1042, 1080); su->command("mode energy"); wait(300);
+        trip::Consumption::View v; v.have = true; v.inst = 455;
+        const float drive[30] = {410, 455, 520, 610, 580, 470, 390, 120, -160, -240, 60, 380, 430, 445, 470, 520, 690, 760, 640, 500, 430, 410, 395, 280, 150, 330, 460, 500, 480, 455};
+        v.bars.assign(drive, drive + 30); double sum = 0; for (float b : drive) sum += b; v.avg15 = sum / 30; v.avg5 = 420; v.avg30 = 470;
+        trip::TripView tv; tv.have = tv.trip_open = true; tv.cur_trip.dist_km = 24.1; tv.cur_trip.kwh_out = 7.4; tv.cur_trip.kwh_regen = 0.9;
+        obd::Snapshot s = snap(false); auto set = [&](obd::Field& f, double x) { f.v = x; f.at_ms = s.now_ms; f.ok = true; };
+        set(s.pack_kw, 31.2); set(s.mod_v_min, 3.651); set(s.mod_v_avg, 3.662); set(s.soc_spread, 0.42);
+        su->setConsumption(v); su->setTripView(tv);
+        for (int i = 0; i < 6; ++i) { s.now_ms = steadyMs(); for (obd::Field* f : {&s.soc, &s.energy_kwh, &s.pack_v, &s.pack_kw, &s.mod_v_min, &s.mod_v_avg, &s.soc_spread, &s.lv_v, &s.t_pack}) f->at_ms = s.now_ms; su->setEnergy(s); wait(250); }
+        const int W = 1042, H = 1080; Canvas c(W, H);   // the overlay is the window
+        { Menu mn(W, H); Model m = su->modelSnapshot(); mn.render(c, m, 1000); mn.render(c, m, 1100); dump(std::string(shots) + "/drive-full.ppm", c); }
+        for (const char* sp : {"0.8", "0.72"}) {   // Split with the Energy pane at two divider positions
+            su->command("mode split"); su->command(std::string("split ") + sp); wait(300);
+            Menu mn(W, H); Model m = su->modelSnapshot(); Canvas cc(W, H); mn.render(cc, m, 1000); mn.render(cc, m, 1100);
+            dump(std::string(shots) + "/drive-split-" + sp + ".ppm", cc);
+        }
+        su->stop();
+    }
     std::printf(fails ? "ENERGY TABS TEST FAILED (%d)\n" : "ENERGY TABS TEST PASSED (ALL PASSED)\n", fails);
     return fails ? 1 : 0;
 }
