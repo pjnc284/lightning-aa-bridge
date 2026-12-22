@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Local dashboard for the trips and charges the receiver stored. Standard library only.
+
+  python dashboard.py --data C:\\AA-Bridge\\data          then open http://127.0.0.1:8098/
+
+It only reads <data>/trip/*.json and <data>/charge/*.json (what receiver.py writes) and listens on 127.0.0.1 by default:
+the documents are your driving history, so do not put this behind the public proxy. The page reloads the data every minute.
+"""
+import argparse, glob, json, os, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def load(data_dir):
+    out = []
+    for kind in ("trip", "charge"):
+        for f in glob.glob(os.path.join(data_dir, kind, "*.json")):
+            try:
+                with open(f, "rb") as fh:
+                    d = json.load(fh)
+                if isinstance(d, dict) and d.get("kind") in ("trip", "charge"):
+                    out.append(d)
+            except (OSError, ValueError) as e:
+                sys.stderr.write("skipping %s: %s\n" % (f, e))
+    out.sort(key=lambda d: (d.get("wall_start") or 0, d.get("seq") or 0))
+    return out
+
+
+PAGE = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F-150 Lightning: trips and charges</title>
+<style>
+.viz-root{color-scheme:light;--surface-0:#f6f6f4;--surface-1:#fff;--border:#e3e3e0;--grid:#ececea;--text-primary:#191919;--text-secondary:#666;
+  --series-1:#257de0;--series-2:#f47230;--good:#0aac23;--warning:#b77d00;--critical:#dc3c3d}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;--surface-0:#111;--surface-1:#191919;--border:#2c2c2c;
+  --grid:#262626;--text-primary:#efefef;--text-secondary:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--warning:#fbb315;--critical:#eb6263}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-0:#111;--surface-1:#191919;--border:#2c2c2c;--grid:#262626;--text-primary:#efefef;
+  --text-secondary:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--warning:#fbb315;--critical:#eb6263}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.viz-root{background:var(--surface-0);color:var(--text-primary);min-height:100vh;padding:24px 28px 40px}
+header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+h1{font-size:20px;margin:0;font-weight:650}
+h2{font-size:15px;margin:0 0 2px;font-weight:620}
+.sub{color:var(--text-secondary);font-size:13px}
+.controls{margin-left:auto;display:flex;gap:8px;align-items:center}
+button,select{font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:5px 10px;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.tile,.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px}
+.tile{padding:12px 14px}
+.tile .k{color:var(--text-secondary);font-size:12.5px}
+.tile .v{font-size:24px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .u{font-size:13px;color:var(--text-secondary);font-weight:400;margin-left:3px}
+.tile .n{font-size:12px;color:var(--text-secondary)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;margin-bottom:16px}
+.card{padding:14px 16px;position:relative}
+.card .sub{margin-bottom:8px}
+svg{display:block;width:100%;overflow:visible}
+svg text{fill:var(--text-secondary);font-size:11.5px}
+.tip{position:fixed;pointer-events:none;background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12.5px;
+  box-shadow:0 4px 14px rgba(0,0,0,.18);display:none;z-index:9;white-space:nowrap;color:var(--text-primary)}
+.tip b{font-weight:620}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+th{color:var(--text-secondary);font-weight:500;font-size:12px;position:sticky;top:0;background:var(--surface-1)}
+th:first-child,td:first-child{text-align:left}
+.scroll{overflow-x:auto}
+.flag{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text-primary)}
+.flag i{font-style:normal;font-weight:700}
+.flag.warn i{color:var(--warning)} .flag.bad i{color:var(--critical)} .flag.ok i{color:var(--good)}
+.muted{color:var(--text-secondary)}
+.empty{padding:40px;text-align:center;color:var(--text-secondary)}
+</style></head>
+<body><div class="viz-root">
+<header><h1>F-150 Lightning: trips and charges</h1><span class="sub" id="asof"></span>
+<div class="controls"><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+<button id="theme" title="Light / dark">Theme</button></div></header>
+<div id="app"></div>
+<div class="tip" id="tip"></div>
+</div>
+<script>
+const KM=0.621371, F=c=>c*9/5+32;
+const $=s=>document.querySelector(s), tip=$('#tip');
+const fmt=(v,d=1)=>v==null||!isFinite(v)?'\u2014':v.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const dt=s=>s?new Date(s*1000):null;
+const dstr=s=>s?dt(s).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'?';
+const tstr=s=>s?dt(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'unknown';
+const hm=s=>{if(!(s>0))return '\u2014';const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?h+' h '+String(m).padStart(2,'0')+' m':m+' min'};
+const temp=c=>c==null||c<=-100?null:c;   // the bridge writes -999 for "never read"
+const FLAGS=[[1,'power sign unsure'],[2,'power lost mid-record'],[4,'distance disagrees with odometer'],[8,'GPS track cut'],[16,'little power data']];
+if(/^#(light|dark)$/.test(location.hash))document.documentElement.dataset.theme=location.hash.slice(1);   // #light / #dark force a theme
+document.getElementById('theme').onclick=()=>{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark'};
+
+function trip(d){const x=d.data||{};const odo=x.odo_end_km>=0&&x.odo_start_km>=0?(x.odo_end_km-x.odo_start_km)*KM:null;
+  const mi=x.distance_km>0?x.distance_km*KM:odo;const net=(x.kwh_out||0)-(x.kwh_regen||0);
+  const counter=x.kwh_remaining_start>=0&&x.kwh_remaining_end>=0?x.kwh_remaining_start-x.kwh_remaining_end:null;
+  const ts=temp(x.t_ext_start_c),te=temp(x.t_ext_end_c);
+  return {d,mi,odo,net,counter,mpk:net>0.05&&mi>0?mi/net:null,whmi:mi>0?net*1000/mi:null,regen:x.kwh_out>0?x.kwh_regen/x.kwh_out:null,
+    mph:mi>0&&d.duration_s>0?mi/(d.duration_s/3600):null,tAvg:ts!=null&&te!=null?F((ts+te)/2):ts!=null?F(ts):te!=null?F(te):null,
+    distErr:odo>0.5&&mi>0?(mi-odo)/odo:null,energyErr:counter>0.3?(net-counter)/counter:null,soc:x.soc_start>=0&&x.soc_end>=0?x.soc_start-x.soc_end:null}}
+function charge(d){const x=d.data||{};const soc=x.soc_start>=0&&x.soc_end>=0?x.soc_end-x.soc_start:null;
+  return {d,kwh:x.kwh_pack||0,counter:x.kwh_by_counter,soc,acKw:x.evse_v_avg>0&&x.evse_a_max>0?x.evse_v_avg*x.evse_a_max/1000:null}}
+function flags(d){const out=[];FLAGS.forEach(([b,t])=>{if(d.flags&b)out.push(t)});if(d.truncated&&!(d.flags&2))out.push('cut short');if(d.wall_est)out.push('start time estimated');return out}
+function flagCell(d){const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
+function pct(v){return v==null?'\u2014':(v>0?'+':'')+fmt(v*100,1)+'%'}
+
+function showTip(e,html){tip.innerHTML=html;tip.style.display='block';const w=tip.offsetWidth,h=tip.offsetHeight;
+  let x=e.clientX+14,y=e.clientY+14;if(x+w>innerWidth-8)x=e.clientX-w-14;if(y+h>innerHeight-8)y=e.clientY-h-14;tip.style.left=x+'px';tip.style.top=y+'px'}
+function hideTip(){tip.style.display='none'}
+function niceMax(v){if(!(v>0))return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));for(const m of[1,1.5,2,2.5,3,4,5,6,8,10])if(m*p>=v)return m*p;return 10*p}
+function ticks(lo,hi,n=4){const s=niceMax((hi-lo)/n),a=[];for(let v=Math.ceil(lo/s)*s;v<=hi+1e-9;v+=s)a.push(+v.toFixed(6));return a}
+
+// bars: one per trip, mi/kWh, newest on the right; dashed line = the distance-weighted average
+function barChart(el,T,avg){const W=el.clientWidth||600,H=230,m={l:40,r:12,t:12,b:34},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  const ymax=niceMax(Math.max(...T.map(t=>t.mpk||0),avg||0)*1.1),Y=v=>m.t+ph-(v/ymax)*ph,slot=pw/T.length,bw=Math.max(4,Math.min(48,slot-2*Math.max(2,slot*.18)));
+  let s=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Efficiency per trip, miles per kWh">`;
+  ticks(0,ymax).forEach(v=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end">${fmt(v,v%1?1:0)}</text>`});
+  T.forEach((t,i)=>{const cx=m.l+slot*(i+.5),x=cx-bw/2;
+    if(t.mpk!=null){const y=Y(t.mpk),h=m.t+ph-y,r=Math.min(4,bw/2,h);
+      s+=`<path d="M${x},${m.t+ph}V${y+r}Q${x},${y} ${x+r},${y}H${x+bw-r}Q${x+bw},${y} ${x+bw},${y+r}V${m.t+ph}Z" fill="var(--series-1)"/>`}
+    if(T.length<=16||i%Math.ceil(T.length/16)===0)s+=`<text x="${cx}" y="${H-m.b+16}" text-anchor="middle">${dstr(t.d.wall_start)}</text>`;
+    s+=`<rect data-i="${i}" x="${m.l+slot*i}" y="${m.t}" width="${slot}" height="${ph}" fill="transparent"/>`});
+  if(avg){const y=Y(avg);s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="${W-m.r}" y="${y-6}" text-anchor="end" style="fill:var(--text-primary)">average ${fmt(avg,2)}</text>`}
+  s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph}" y2="${m.t+ph}" stroke="var(--text-secondary)"/></svg>`;el.innerHTML=s;
+  el.querySelectorAll('rect[data-i]').forEach(r=>{const t=T[+r.dataset.i];r.onmousemove=e=>showTip(e,`<b>${tstr(t.d.wall_start)}</b><br>${fmt(t.mpk,2)} mi/kWh \u00b7 ${fmt(t.whmi,0)} Wh/mi<br>${fmt(t.mi,1)} mi, ${fmt(t.net,1)} kWh net${t.tAvg!=null?'<br>'+fmt(t.tAvg,0)+' \u00b0F outside':''}`);r.onmouseleave=hideTip})}
+
+// scatter: Wh/mi against the average outside temperature; dot area grows with the trip's distance
+function scatter(el,T){const P=T.filter(t=>t.whmi!=null&&t.tAvg!=null);if(!P.length){el.innerHTML='<div class="empty">No trips with an outside temperature yet</div>';return}
+  const W=el.clientWidth||600,H=230,m={l:44,r:14,t:12,b:34},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  let tlo=Math.min(...P.map(p=>p.tAvg)),thi=Math.max(...P.map(p=>p.tAvg));if(thi-tlo<20){const c=(tlo+thi)/2;tlo=c-10;thi=c+10}tlo=Math.floor(tlo/10)*10;thi=Math.ceil(thi/10)*10;
+  const ymax=niceMax(Math.max(...P.map(p=>p.whmi))*1.1),X=v=>m.l+(v-tlo)/(thi-tlo)*pw,Y=v=>m.t+ph-(v/ymax)*ph,maxMi=Math.max(...P.map(p=>p.mi));
+  let s=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Wh per mile against outside temperature">`;
+  ticks(0,ymax).forEach(v=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end">${fmt(v,0)}</text>`});
+  ticks(tlo,thi,5).forEach(v=>{s+=`<text x="${X(v)}" y="${H-m.b+16}" text-anchor="middle">${fmt(v,0)}\u00b0F</text>`});
+  s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph}" y2="${m.t+ph}" stroke="var(--text-secondary)"/>`;
+  P.forEach((p,i)=>{const r=4+8*Math.sqrt(p.mi/maxMi);s+=`<circle cx="${X(p.tAvg)}" cy="${Y(p.whmi)}" r="${r}" fill="var(--series-1)" fill-opacity=".85" stroke="var(--surface-1)" stroke-width="2"/>
+    <circle data-i="${i}" cx="${X(p.tAvg)}" cy="${Y(p.whmi)}" r="${Math.max(r,12)}" fill="transparent"/>`});
+  el.innerHTML=s+'</svg>';
+  el.querySelectorAll('circle[data-i]').forEach(c=>{const p=P[+c.dataset.i];c.onmousemove=e=>showTip(e,`<b>${tstr(p.d.wall_start)}</b><br>${fmt(p.whmi,0)} Wh/mi at ${fmt(p.tAvg,0)} \u00b0F<br>${fmt(p.mi,1)} mi`);c.onmouseleave=hideTip})}
+
+let ALL=[];
+function render(){const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0;
+  const recs=ALL.filter(d=>!days||(d.wall_start||0)>=since),T=recs.filter(d=>d.kind==='trip').map(trip),C=recs.filter(d=>d.kind==='charge').map(charge);
+  const app=$('#app');if(!recs.length){app.innerHTML='<div class="card empty">No trips or charges in this range yet.</div>';return}
+  const mi=T.reduce((a,t)=>a+(t.mi||0),0),net=T.reduce((a,t)=>a+(t.net>0?t.net:0),0),regen=T.reduce((a,t)=>a+(t.d.data.kwh_regen||0),0),out=T.reduce((a,t)=>a+(t.d.data.kwh_out||0),0);
+  const added=C.reduce((a,c)=>a+c.kwh,0),drive=T.reduce((a,t)=>a+(t.d.duration_s||0),0),avg=net>0?mi/net:null;
+  const tiles=[['Distance',fmt(mi,0),'mi',`${T.length} trip${T.length===1?'':'s'}, ${hm(drive)} driving`],['Efficiency',fmt(avg,2),'mi/kWh',net>0?fmt(net*1000/mi,0)+' Wh/mi, all trips':''],
+    ['Energy used',fmt(net,1),'kWh',`net of ${fmt(regen,1)} kWh regen`],['Regen recovered',out>0?fmt(regen/out*100,0):'\u2014','%','of the energy the motors drew'],
+    ['Charged',fmt(added,1),'kWh',`${C.length} session${C.length===1?'':'s'} (into the pack)`]];
+  let h='<div class="tiles">'+tiles.map(([k,v,u,n])=>`<div class="tile"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div><div class="n">${n}</div></div>`).join('')+'</div>';
+  h+=`<div class="grid2"><div class="card"><h2>Efficiency per trip</h2><div class="sub">mi/kWh, oldest left; dashed line is the average over all these miles</div><div id="bars"></div></div>
+    <div class="card"><h2>Consumption vs outside temperature</h2><div class="sub">Wh/mi against the trip's average outside temperature; bigger dot, longer trip</div><div id="scat"></div></div></div>`;
+  h+=`<div class="card" style="margin-bottom:16px"><h2>Trips</h2><div class="sub">Newest first. "Odometer check" and "Energy check" compare what the bridge integrated with the truck's own odometer and energy counter.</div><div class="scroll"><table><thead><tr>
+    <th>Start</th><th>Duration</th><th>Distance</th><th>Avg speed</th><th>Top speed</th><th>mi/kWh</th><th>Wh/mi</th><th>Net kWh</th><th>Regen</th><th>Battery</th><th>Outside</th><th>Pack max</th><th>Odometer check</th><th>Energy check</th><th>Ended</th><th>Data</th></tr></thead><tbody>`;
+  [...T].reverse().forEach(t=>{const x=t.d.data;const ts=temp(x.t_ext_start_c),te=temp(x.t_ext_end_c),tp=temp(x.t_pack_max_c);h+=`<tr><td>${tstr(t.d.wall_start)}</td><td>${hm(t.d.duration_s)}</td><td>${fmt(t.mi,1)} mi</td><td>${fmt(t.mph,0)} mph</td>
+    <td>${fmt(x.max_kph*KM,0)} mph</td><td><b>${fmt(t.mpk,2)}</b></td><td>${fmt(t.whmi,0)}</td><td>${fmt(t.net,1)}</td><td>${t.regen!=null?fmt(t.regen*100,0)+'%':'\u2014'}</td>
+    <td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%</td><td>${ts!=null?fmt(F(ts),0):'\u2014'} \u2192 ${te!=null?fmt(F(te),0):'\u2014'} \u00b0F</td><td>${tp!=null?fmt(F(tp),0)+' \u00b0F':'\u2014'}</td>
+    <td>${pct(t.distErr)}</td><td>${pct(t.energyErr)}</td><td class="muted">${t.d.end_reason||''}</td><td>${flagCell(t.d)}</td></tr>`});
+  h+='</tbody></table></div></div>';
+  h+=`<div class="card"><h2>Charges</h2><div class="sub">Newest first. kWh is the energy into the pack (the bridge's integral); "truck counter" is the change of the truck's own energy figure.</div><div class="scroll"><table><thead><tr>
+    <th>Start</th><th>Duration</th><th>kWh into pack</th><th>Truck counter</th><th>Battery</th><th>Target</th><th>Avg kW</th><th>Peak kW</th><th>Station</th><th>Pack temp</th><th>Ended</th><th>Data</th></tr></thead><tbody>`;
+  if(!C.length)h+='<tr><td colspan="12" class="muted" style="text-align:center">No charges in this range</td></tr>';
+  [...C].reverse().forEach(c=>{const x=c.d.data;const p0=temp(x.t_pack_start_c),p1=temp(x.t_pack_end_c);h+=`<tr><td>${tstr(c.d.wall_start)}</td><td>${hm(x.charge_s||c.d.duration_s)}</td><td><b>${fmt(c.kwh,1)}</b></td>
+    <td>${fmt(c.counter,1)}</td><td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%</td><td>${x.soc_target>0?fmt(x.soc_target,0)+'%':'\u2014'}</td><td>${fmt(x.avg_kw,1)}</td><td>${fmt(x.peak_kw,1)}</td>
+    <td>${x.evse_v_avg>0?fmt(x.evse_v_avg,0)+' V, '+fmt(x.evse_a_max,0)+' A max':'\u2014'}</td><td>${p0!=null?fmt(F(p0),0):'\u2014'} \u2192 ${p1!=null?fmt(F(p1),0):'\u2014'} \u00b0F</td>
+    <td class="muted">${c.d.end_reason||''}</td><td>${flagCell(c.d)}</td></tr>`});
+  app.innerHTML=h+'</tbody></table></div></div>';
+  barChart($('#bars'),T,avg);scatter($('#scat'),T)}
+async function refresh(){try{const r=await fetch('api/records',{cache:'no-store'});ALL=await r.json();$('#asof').textContent=`${ALL.length} records \u00b7 updated ${new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}`;render()}
+  catch(e){$('#asof').textContent='could not load the data: '+e}}
+$('#range').onchange=render;addEventListener('resize',()=>{clearTimeout(window._rt);window._rt=setTimeout(render,150)});
+refresh();setInterval(refresh,60000);
+</script></body></html>
+"""
+
+
+def make_handler(data_dir):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "aa-bridge-dashboard/1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _send(self, code, ctype, body):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                self._send(200, "text/html; charset=utf-8", PAGE.encode())
+            elif path == "/api/records":
+                self._send(200, "application/json", json.dumps(load(data_dir)).encode())
+            else:
+                self._send(404, "text/plain", b"not found\n")
+
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--data", default="./telemetry-data", help="the receiver's --data directory")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8098)
+    a = ap.parse_args()
+    if not os.path.isdir(a.data):
+        sys.exit("no such directory: %s" % a.data)
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(a.data))
+    print("dashboard on http://%s:%d/ (reading %s)" % (a.host, a.port, os.path.abspath(a.data)), file=sys.stderr)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

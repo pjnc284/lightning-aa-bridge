@@ -32,3 +32,11 @@ marks a start derived from the end. `truncated: true` means power was cut while 
 `include_track=0`. Files are stored as `<data>/<kind>/<id>.json`.
 
 The receiver never logs request bodies or the Authorization header (locations and the token stay out of its log).
+
+## Dashboard
+
+`dashboard.py` shows what the receiver stored: totals, efficiency per trip, consumption against outside temperature, and tables of trips and charges, including checks against the truck's odometer and energy counter. Standard library only, and read-only.
+
+    python dashboard.py --data /srv/aa-bridge      # then open http://127.0.0.1:8098/
+
+It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
