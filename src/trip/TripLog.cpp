@@ -32,7 +32,9 @@ Record TripLog::live(const Open& o, bool with_track) const {
         r.avg_kw = r.charge_s > 0 ? r.kwh_pack / (r.charge_s / 3600.0) : 0;
         r.evse_v_avg = o.evse_v_n ? o.evse_v_sum / (double)o.evse_v_n : 0;
         r.kwh_by_soc = (r.kwh_rem_start >= 0 && r.kwh_rem_end >= 0) ? r.kwh_rem_end - r.kwh_rem_start : 0;
+        r.evse_a_avg = o.evse_a_ms > 0 ? o.evse_a_sum / o.evse_a_ms : 0;
     }
+    if (o.t_ext_ms > 0) r.t_ext_avg_c = o.t_ext_sum / o.t_ext_ms;
     const int64_t elapsed = std::max<int64_t>(1, r.end_mono_ms - r.start_mono_ms);
     r.coverage = std::min(1.0, (double)o.covered_ms / (double)elapsed);
     if (!with_track) r.track.clear();
@@ -55,7 +57,7 @@ void TripLog::startTrip(const obd::Snapshot& s, int64_t wall_s) {
     r.kwh_rem_start = r.kwh_rem_end = valOr(s.energy_kwh, now, 60000, -1);
     r.odo_start_km = r.odo_end_km = valOr(s.odo_km, now, 60000, -1);
     r.t_ext_start_c = r.t_ext_end_c = valOr(s.t_ext, now, 300000, -999);
-    r.t_pack_start_c = r.t_pack_end_c = r.t_pack_max_c = valOr(s.t_pack, now, 60000, -999);
+    r.t_pack_start_c = r.t_pack_end_c = r.t_pack_max_c = r.t_pack_min_c = valOr(s.t_pack, now, 60000, -999);
     o.last_tick_ms = now; o.last_point_ms = now - 1000LL * cfg_.track_interval_s;
     o.dist_m = 3.0 * (s.speed_mps.fresh(now, 5000) ? s.speed_mps.v : 0.0);
     trip_ = o; asleep_since_ = plug_since_ = 0;
@@ -70,19 +72,29 @@ void TripLog::startCharge(const obd::Snapshot& s, int64_t wall_s) {
     r.soc_start = cand_soc_; r.soc_end = valOr(s.soc, now, 10000, cand_soc_);
     r.kwh_rem_start = cand_kwh_; r.kwh_rem_end = valOr(s.energy_kwh, now, 60000, cand_kwh_);
     r.t_pack_start_c = cand_tpack_; r.t_pack_end_c = valOr(s.t_pack, now, 60000, cand_tpack_); r.t_pack_max_c = std::max(cand_tpack_, r.t_pack_end_c);
+    r.t_pack_min_c = cand_tpack_ > -900 ? (r.t_pack_end_c > -900 ? std::min(cand_tpack_, r.t_pack_end_c) : cand_tpack_) : r.t_pack_end_c;
     r.t_ext_start_c = r.t_ext_end_c = valOr(s.t_ext, now, 300000, -999);
     r.odo_start_km = r.odo_end_km = valOr(s.odo_km, now, 60000, -1);
     o.last_tick_ms = now; o.chg_ms = now - chg_cand_since_;             // the 10 s that held count as charging
     charge_ = o; unplug_since_ = done_since_ = fault_since_ = asleep_since_ = 0;
 }
 
-void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge) {
+void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt) {
     const int64_t now = s.now_ms; Record& r = o.r;
     // slow values: keep the latest as the "end" values
     if (s.soc.fresh(now, 10000)) r.soc_end = s.soc.v;
     if (s.energy_kwh.fresh(now, 60000)) r.kwh_rem_end = s.energy_kwh.v;
     if (s.t_ext.fresh(now, 300000)) r.t_ext_end_c = s.t_ext.v;
-    if (s.t_pack.fresh(now, 60000)) { r.t_pack_end_c = s.t_pack.v; r.t_pack_max_c = std::max(r.t_pack_max_c, s.t_pack.v); }
+    if (s.t_pack.fresh(now, 60000)) { r.t_pack_end_c = s.t_pack.v; r.t_pack_max_c = std::max(r.t_pack_max_c, s.t_pack.v); r.t_pack_min_c = r.t_pack_min_c > -900 ? std::min(r.t_pack_min_c, s.t_pack.v) : s.t_pack.v; }
+    const bool step = dt > 0 && dt <= cfg_.max_gap_ms;
+    if (step && s.t_ext.fresh(now, 300000)) { o.t_ext_sum += s.t_ext.v * (double)dt; o.t_ext_ms += (double)dt; }
+    // the pack's health: the worst seen, the spread at the end
+    if (s.mod_v_min.fresh(now, 40000) && s.mod_v_min.v > 1) {
+        r.cell_v_min = r.cell_v_min > 0 ? std::min(r.cell_v_min, s.mod_v_min.v) : s.mod_v_min.v;
+        if (s.mod_v_avg.fresh(now, 40000) && s.mod_v_avg.v > 1) r.cell_delta_max_mv = std::max(r.cell_delta_max_mv, (s.mod_v_avg.v - s.mod_v_min.v) * 1000.0);
+    }
+    if (s.soc_spread.fresh(now, 240000)) r.soc_spread_end = s.soc_spread.v;
+    if (s.lv_v.fresh(now, 30000) && s.lv_v.v > 5) r.lv_v_min = r.lv_v_min > 0 ? std::min(r.lv_v_min, s.lv_v.v) : s.lv_v.v;
     if (s.odo_km.fresh(now, 60000)) r.odo_end_km = s.odo_km.v;
     if (charge && s.soc_target.fresh(now, 120000)) r.soc_target = s.soc_target.v;
     // pack power: only NEW samples; a gap longer than max_gap_ms is not integrated at all (coverage drops instead)
@@ -92,13 +104,14 @@ void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge) {
             const int64_t delta = s.pack_kw.at_ms - o.last_pack_at;
             if (delta <= cfg_.max_gap_ms) {
                 const double pm = (o.last_kw + p) / 2.0, h = (double)delta / 3600000.0;
-                if (!charge) { if (pm > 0) r.kwh_out += pm * h; else r.kwh_regen += -pm * h; }
+                if (!charge) { if (pm > 0) r.kwh_out += pm * h; else r.kwh_regen += -pm * h; if (o.standing) r.kwh_stopped += pm * h; }
                 else o.net_kwh_in += -pm * h;
                 o.covered_ms += delta;
             }
         }
         o.last_kw = p; o.last_pack_at = s.pack_kw.at_ms;
         if (charge) r.peak_kw = std::max(r.peak_kw, -p);
+        else { r.peak_kw = std::max(r.peak_kw, p); r.peak_regen_kw = std::max(r.peak_regen_kw, -p); }
     }
 }
 
@@ -127,6 +140,41 @@ void TripLog::finish(Open& o, const obd::Snapshot*, int64_t wall_s, const char* 
     }
     if (r.coverage < 0.5) r.flags |= F_LOW_COVERAGE;
     done_.push_back(std::move(r));
+}
+
+// The charge's own detail, once per tick while a session is open.
+void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt) {
+    const int64_t now = s.now_ms; Record& r = o.r; const bool step = dt > 0 && dt <= cfg_.max_gap_ms;
+    // AC or DC: the DC status says DC; AC input on the onboard chargers says AC. DC wins if both were ever seen (it is the rarer, more specific signal).
+    const double amps = s.evse_a_total(now);
+    const bool ac_in = charging && s.evse_v.fresh(now, 30000) && s.evse_v.v > 80 && amps > 1;   // only while energy goes in: not the seconds around plugging in or out
+    if (charging && s.dc_status.fresh(now, 30000) && s.dc_status.v != 0) r.is_dc = 1;
+    else if (ac_in && r.is_dc < 0) r.is_dc = 0;
+    if (ac_in) {
+        const int n = (s.evse_a.fresh(now, 30000) && s.evse_a.v > 1 ? 1 : 0) + (s.evse_a2.fresh(now, 30000) && s.evse_a2.v > 1 ? 1 : 0);
+        r.chargers = std::max(r.chargers, (double)n);
+        if (step) {
+            if (r.kwh_wall < 0) r.kwh_wall = 0;
+            r.kwh_wall += s.evse_v.v * amps * ((double)dt / 3600000.0) / 1000.0;
+            o.evse_a_sum += amps * (double)dt; o.evse_a_ms += (double)dt;
+        }
+    }
+    if (s.pilot_duty.fresh(now, 30000)) {                              // SAE J1772: 10..85 % duty = duty x 0.6 A, 85..96 % = (duty - 64) x 2.5 A
+        const double d = s.pilot_duty.v, a = d >= 10 && d <= 85 ? d * 0.6 : d > 85 && d <= 96 ? (d - 64) * 2.5 : 0;
+        r.evse_offer_a = std::max(r.evse_offer_a, a);
+    }
+    if (r.target_reached_s < 0 && r.soc_target > 0 && s.soc.fresh(now, 10000) && s.soc.v >= r.soc_target - 0.5 && r.soc_start >= 0 && r.soc_start < r.soc_target - 0.5)
+        r.target_reached_s = o.chg_ms / 1000.0;
+    if (r.is_dc == 1 && r.taper_soc < 0 && charging && s.pack_kw.fresh(now, 5000) && s.soc.fresh(now, 10000)) {   // DC taper: below 80 % of the peak so far, for 30 s
+        const double kw = -s.pack_kw.v * cfg_.pack_sign;
+        if (r.peak_kw > 20 && kw < 0.8 * r.peak_kw) { o.taper_ms += step ? dt : 0; if (o.taper_ms >= 30000) r.taper_soc = s.soc.v; }
+        else o.taper_ms = 0;
+    }
+    if (r.at_home < 0 && !std::isnan(cfg_.home_lat) && !std::isnan(cfg_.home_lon) && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) {
+        const double rad = M_PI / 180.0, dlat = (v->lat.v - cfg_.home_lat) * rad, dlon = (v->lon.v - cfg_.home_lon) * rad;
+        const double a = std::sin(dlat / 2) * std::sin(dlat / 2) + std::cos(cfg_.home_lat * rad) * std::cos(v->lat.v * rad) * std::sin(dlon / 2) * std::sin(dlon / 2);
+        r.at_home = 6371000.0 * 2 * std::atan2(std::sqrt(a), std::sqrt(1 - a)) <= cfg_.home_radius_m ? 1 : 0;   // decided once, from the first position: only the answer is kept
+    }
 }
 
 void TripLog::flush(int64_t wall_s) {
@@ -171,8 +219,20 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     // ---- an open trip
     if (trip_.active) {
         Open& o = trip_;
-        feed(o, s, false);
-        if (dt > 0 && dt <= cfg_.max_gap_ms) o.dist_m += speed * ((double)dt / 1000.0);
+        o.standing = speed <= 1.0;
+        feed(o, s, false, dt);
+        if (dt > 0 && dt <= cfg_.max_gap_ms) {
+            o.dist_m += speed * ((double)dt / 1000.0);
+            if (speed > 1.0) o.r.moving_s += dt / 1000.0;
+            if (speed * 3.6 >= 96.56) o.r.fast_s += dt / 1000.0;
+        }
+        if (v && v->range_m.fresh(now, 60000) && v->range_m.v > 0) { if (o.r.range_start_km < 0) o.r.range_start_km = v->range_m.v / 1000.0; o.r.range_end_km = v->range_m.v / 1000.0; }
+        if (v && v->alt_m.fresh(now, 5000) && speed > 1.0) {            // climb and descent: count a change only once it passes 5 m (GPS altitude wanders by a few metres)
+            const double a = v->alt_m.v;
+            if (std::isnan(o.alt_ref)) { o.alt_ref = a; if (o.r.climb_m < 0) o.r.climb_m = o.r.descent_m = 0; }
+            else if (a - o.alt_ref >= 5) { o.r.climb_m += a - o.alt_ref; o.alt_ref = a; }
+            else if (o.alt_ref - a >= 5) { o.r.descent_m += o.alt_ref - a; o.alt_ref = a; }
+        }
         o.r.max_kph = std::max(o.r.max_kph, speed * 3.6);
         o.r.end_mono_ms = now; if (wall_s > 0) o.r.end_wall_s = wall_s;
         if (v && v->lat.fresh(now, 10000) && v->lon.fresh(now, 10000) && now - o.last_point_ms >= 1000LL * cfg_.track_interval_s) {
@@ -202,7 +262,8 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     // ---- an open charge session
     if (charge_.active) {
         Open& o = charge_;
-        feed(o, s, true);
+        feed(o, s, true, dt);
+        chargeDetail(o, s, v, charging, dt);
         if (charging && dt > 0 && dt <= cfg_.max_gap_ms) o.chg_ms += dt;
         else if (!charging && s.preconditioning() && dt > 0 && dt <= cfg_.max_gap_ms) o.pre_ms += dt;
         if (s.evse_v.fresh(now, 30000)) { o.evse_v_sum += s.evse_v.v; ++o.evse_v_n; }
@@ -237,8 +298,21 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.t_ext_end_c = later(a.t_ext_end_c, b.t_ext_end_c, -900); m.t_pack_end_c = later(a.t_pack_end_c, b.t_pack_end_c, -900); m.t_pack_max_c = std::max(a.t_pack_max_c, b.t_pack_max_c);
     m.max_kph = std::max(a.max_kph, b.max_kph); m.peak_kw = std::max(a.peak_kw, b.peak_kw); m.evse_a_max = std::max(a.evse_a_max, b.evse_a_max);
     m.coverage = da + db > 0 ? (a.coverage * da + b.coverage * db) / (da + db) : a.coverage;   // of the time spent on the two parts, not the parked gap
+    // the detail: worst / best of the two, sums, or the later value; "unknown" (negative) never wins over a measurement
+    auto lowest = [](double x, double y, double none) { return x <= none ? y : y <= none ? x : std::min(x, y); };
+    auto known = [](double x, double y, double none) { return x > none ? x : y; };
+    auto sum = [](double x, double y) { return x < 0 && y < 0 ? x : std::max(0.0, x) + std::max(0.0, y); };
+    m.peak_regen_kw = std::max(a.peak_regen_kw, b.peak_regen_kw);
+    m.t_pack_min_c = lowest(a.t_pack_min_c, b.t_pack_min_c, -900);
+    m.t_ext_avg_c = a.t_ext_avg_c > -900 && b.t_ext_avg_c > -900 && da + db > 0 ? (a.t_ext_avg_c * da + b.t_ext_avg_c * db) / (da + db) : known(a.t_ext_avg_c, b.t_ext_avg_c, -900);
+    m.cell_v_min = lowest(a.cell_v_min, b.cell_v_min, 0); m.cell_delta_max_mv = std::max(a.cell_delta_max_mv, b.cell_delta_max_mv);
+    m.soc_spread_end = known(b.soc_spread_end, a.soc_spread_end, -0.5); m.lv_v_min = lowest(a.lv_v_min, b.lv_v_min, 0);
+    m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
+    m.at_home = known(a.at_home, b.at_home, -0.5);
     if (a.kind == Record::TRIP) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
+        m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
+        m.climb_m = sum(a.climb_m, b.climb_m); m.descent_m = sum(a.descent_m, b.descent_m);
         const int shift = (int)(b.start_wall_s - a.start_wall_s);
         for (Point p : b.track) { p.t_s += shift; m.track.push_back(p); }
     } else {
@@ -246,6 +320,11 @@ Record mergeRecords(const Record& a, const Record& b) {
         m.evse_v_avg = m.charge_s > 0 ? (a.evse_v_avg * a.charge_s + b.evse_v_avg * b.charge_s) / m.charge_s : a.evse_v_avg;
         m.avg_kw = m.charge_s > 0 ? m.kwh_pack / (m.charge_s / 3600.0) : 0;
         m.soc_target = b.soc_target > 0 ? b.soc_target : a.soc_target;
+        m.is_dc = std::max(a.is_dc, b.is_dc); m.chargers = std::max(a.chargers, b.chargers); m.kwh_wall = sum(a.kwh_wall, b.kwh_wall);
+        m.evse_a_avg = m.charge_s > 0 ? (a.evse_a_avg * a.charge_s + b.evse_a_avg * b.charge_s) / m.charge_s : a.evse_a_avg;
+        m.evse_offer_a = std::max(a.evse_offer_a, b.evse_offer_a);
+        m.target_reached_s = a.target_reached_s >= 0 ? a.target_reached_s : b.target_reached_s >= 0 ? a.charge_s + b.target_reached_s : -1;
+        m.taper_soc = known(a.taper_soc, b.taper_soc, -0.5);
         m.kwh_by_soc = (m.kwh_rem_start >= 0 && m.kwh_rem_end >= 0) ? m.kwh_rem_end - m.kwh_rem_start : 0;
     }
     m.flags &= ~(F_SIGN_SUSPECT | F_DIST_MISMATCH | F_LOW_COVERAGE);                          // these follow the totals: decided again
@@ -261,6 +340,16 @@ Record mergeRecords(const Record& a, const Record& b) {
 }
 
 // ---- serialisation (the checkpoint) -------------------------------------------------------------------------------------------------------------------
+// The detail fields, by name (the checkpoint keys; TripStore's columns use the same names)
+struct XField { const char* key; double Record::* p; };
+static const XField XFIELDS[] = {
+    {"moving_s", &Record::moving_s}, {"fast_s", &Record::fast_s}, {"kwh_stopped", &Record::kwh_stopped}, {"peak_regen_kw", &Record::peak_regen_kw},
+    {"t_pack_min_c", &Record::t_pack_min_c}, {"t_ext_avg_c", &Record::t_ext_avg_c}, {"cell_v_min", &Record::cell_v_min}, {"cell_delta_max_mv", &Record::cell_delta_max_mv},
+    {"soc_spread_end", &Record::soc_spread_end}, {"lv_v_min", &Record::lv_v_min}, {"range_start_km", &Record::range_start_km}, {"range_end_km", &Record::range_end_km},
+    {"climb_m", &Record::climb_m}, {"descent_m", &Record::descent_m}, {"is_dc", &Record::is_dc}, {"chargers", &Record::chargers}, {"kwh_wall", &Record::kwh_wall},
+    {"evse_a_avg", &Record::evse_a_avg}, {"evse_offer_a", &Record::evse_offer_a}, {"target_reached_s", &Record::target_reached_s}, {"taper_soc", &Record::taper_soc},
+    {"at_home", &Record::at_home},
+};
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 
 std::string serializeRecord(const Record& r) {
@@ -277,6 +366,7 @@ std::string serializeRecord(const Record& r) {
     kv("evse_v_avg", g(r.evse_v_avg)); kv("evse_a_max", g(r.evse_a_max));
     kv("t_ext_start_c", g(r.t_ext_start_c)); kv("t_ext_end_c", g(r.t_ext_end_c)); kv("t_pack_start_c", g(r.t_pack_start_c)); kv("t_pack_end_c", g(r.t_pack_end_c)); kv("t_pack_max_c", g(r.t_pack_max_c));
     kv("coverage", g(r.coverage)); kv("flags", std::to_string(r.flags)); kv("end_reason", r.end_reason);
+    for (const XField& f : XFIELDS) kv(f.key, g(r.*(f.p)));
     for (const Point& p : r.track) { char b[160]; std::snprintf(b, sizeof b, "p=%d,%.7f,%.7f,%.1f,%.1f,%.0f\n", p.t_s, p.lat, p.lon, p.alt_m, p.kph, p.hdg); o += b; }
     return o;
 }
@@ -302,6 +392,7 @@ bool parseRecord(const std::string& text, Record& r) {
         else if (k == "t_ext_start_c") out.t_ext_start_c = d(v); else if (k == "t_ext_end_c") out.t_ext_end_c = d(v);
         else if (k == "t_pack_start_c") out.t_pack_start_c = d(v); else if (k == "t_pack_end_c") out.t_pack_end_c = d(v); else if (k == "t_pack_max_c") out.t_pack_max_c = d(v);
         else if (k == "coverage") out.coverage = d(v); else if (k == "flags") out.flags = (unsigned)i64(v); else if (k == "end_reason") out.end_reason = v;
+        else if ([&] { for (const XField& f : XFIELDS) if (k == f.key) { out.*(f.p) = d(v); return true; } return false; }()) {}
         else if (k == "p") { Point p; if (std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.lat, &p.lon, &p.alt_m, &p.kph, &p.hdg) == 6) out.track.push_back(p); }
     }
     if (!kind) return false;

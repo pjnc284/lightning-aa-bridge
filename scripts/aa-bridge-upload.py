@@ -85,13 +85,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 COMMON = ["coverage", "soc_start", "soc_end", "kwh_remaining_start", "kwh_remaining_end", "odo_start_km", "odo_end_km", "t_ext_start_c", "t_ext_end_c"]
-FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points"],
-          "charge": COMMON + ["kwh_pack", "kwh_by_counter", "peak_kw", "avg_kw", "charge_s", "precond_s", "soc_target", "evse_v_avg", "evse_a_max", "t_pack_start_c", "t_pack_end_c"]}
+HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc_spread_end", "lv_v_min"]   # added later: older rows hold null
+FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points",
+                            "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
+                            "range_start_km", "range_end_km", "climb_m", "descent_m"] + HEALTH,
+          "charge": COMMON + ["kwh_pack", "kwh_by_counter", "peak_kw", "avg_kw", "charge_s", "precond_s", "soc_target", "evse_v_avg", "evse_a_max", "t_pack_start_c", "t_pack_end_c",
+                              "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "at_home"] + HEALTH}
 
 
 def document(db, r, device, with_track):
     """The protocol-v1 JSON for one trips.db row. SI units; NULL (unknown) stays null, never a made-up number."""
-    data = {k: r[k] for k in FIELDS[r["kind"]]}
+    cols = r.keys()
+    data = {k: r[k] for k in FIELDS[r["kind"]] if k in cols}       # a database not yet migrated by the bridge lacks the newer columns
     if r["kind"] == "trip" and with_track:
         pts = db.execute("SELECT t_s,lat,lon,alt_m,kph,heading FROM track WHERE seq=? ORDER BY i", (r["seq"],)).fetchall()
         if pts:

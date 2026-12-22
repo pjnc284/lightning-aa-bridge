@@ -10,6 +10,7 @@
 // Energy is the integral of pack power over NEW samples only (Field::at_ms advances), split into discharge and regen; an OBD dropout is a gap, not a guess.
 // Distance is the integral of speed (the odometer is whole km and is only a cross-check). The pack-power sign is the unverified one: ev_pack_sign flips it and a
 // session whose numbers look backwards is flagged F_SIGN_SUSPECT instead of being trusted.
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -38,6 +39,23 @@ struct Record {
     double max_kph = 0, peak_kw = 0, avg_kw = 0, charge_s = 0, precond_s = 0;
     double evse_v_avg = 0, evse_a_max = 0;
     double t_ext_start_c = -999, t_ext_end_c = -999, t_pack_start_c = -999, t_pack_end_c = -999, t_pack_max_c = -999;
+    // Trip detail (-1 / -999 = never measured; uploaded as null). Totals only: nothing here is a location.
+    double moving_s = 0, fast_s = 0;              // time above 1 m/s; time at 60 mph (96.6 km/h) or more
+    double kwh_stopped = 0;                       // net energy out while standing still (climate, accessories, a parked truck left on)
+    double peak_regen_kw = 0;                     // (trips use peak_kw for the highest discharge)
+    double t_pack_min_c = -999, t_ext_avg_c = -999;   // coldest pack reading; outside temperature averaged over the time it was read
+    double cell_v_min = -1, cell_delta_max_mv = -1;   // lowest module voltage, widest gap between the average and the lowest module (mV)
+    double soc_spread_end = -1, lv_v_min = -1;        // module SOC spread at the end (%), lowest 12 V reading
+    double range_start_km = -1, range_end_km = -1;    // the truck's own range estimate
+    double climb_m = -1, descent_m = -1;              // from the GPS altitude while moving, with a 5 m dead band against its noise
+    // Charge detail
+    double is_dc = -1;                            // 1 DC fast charge, 0 AC, -1 unknown
+    double chargers = 0;                          // AC: onboard chargers that drew current (a 2023 Lightning ER has two)
+    double kwh_wall = -1;                         // AC: energy from the station (volts x amps, both chargers), -1 = not measured
+    double evse_a_avg = 0, evse_offer_a = 0;      // AC: average amps drawn while charging; the most the station offered (pilot signal)
+    double target_reached_s = -1;                 // charging time until the battery reached the target, -1 = never reached
+    double taper_soc = -1;                        // DC: battery % where power fell below 80 % of the session's peak (for 30 s)
+    double at_home = -1;                          // 1 within home_radius_m of the configured home, 0 elsewhere, -1 unknown (no home set, or no position)
     double coverage = 0;                          // fraction of the time with fresh pack power
     unsigned flags = 0;
     std::string end_reason;                       // trip: plugged | asleep | power-loss; charge: complete | unplugged | fault | power-loss
@@ -56,6 +74,7 @@ public:
         int max_gap_ms = 5000;          // longer gaps between power samples are not integrated
         size_t max_track_points = 20000;
         std::string boot_id;            // identifies this boot (record ids, and which checkpoint belongs to whom)
+        double home_lat = NAN, home_lon = NAN, home_radius_m = 150;   // where "home" is, for a charge's at_home (unset = unknown)
     };
     explicit TripLog(Cfg c);
 
@@ -77,6 +96,7 @@ private:
         bool active = false; Record r;
         int64_t last_pack_at = 0, last_tick_ms = 0, covered_ms = 0, last_point_ms = 0, chg_ms = 0, pre_ms = 0;
         double last_kw = 0, dist_m = 0, net_kwh_in = 0, evse_v_sum = 0; int64_t evse_v_n = 0;
+        double t_ext_sum = 0, t_ext_ms = 0, alt_ref = NAN, evse_a_sum = 0, evse_a_ms = 0; int64_t taper_ms = 0; bool standing = false;
     };
     Cfg cfg_;
     Open trip_, charge_;
@@ -90,7 +110,8 @@ private:
     Record live(const Open& o, bool with_track) const;          // the record as it stands now, derived fields filled in
     void startTrip(const obd::Snapshot& s, int64_t wall_s);
     void startCharge(const obd::Snapshot& s, int64_t wall_s);
-    void feed(Open& o, const obd::Snapshot& s, bool charge);
+    void feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt);
+    void chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt);
     void finish(Open& o, const obd::Snapshot* s, int64_t wall_s, const char* reason, int64_t end_mono_ms);
     // Unique across service restarts within one boot: the start time (monotonic ms since boot) cannot repeat. A per-run counter did repeat: after a restart the next trip was
     // "<boot>-1" again, the unique id in trips.db refused it and the whole trip was silently lost.

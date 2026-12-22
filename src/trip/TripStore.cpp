@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <fstream>
+#include <vector>
 
 namespace trip {
 
@@ -20,6 +21,13 @@ const DCol DCOLS[] = {
     {"kwh_pack", &Record::kwh_pack, -1e300}, {"kwh_by_counter", &Record::kwh_by_soc, -1e300}, {"peak_kw", &Record::peak_kw, -1e300}, {"avg_kw", &Record::avg_kw, -1e300},
     {"charge_s", &Record::charge_s, -1e300}, {"precond_s", &Record::precond_s, -1e300}, {"soc_target", &Record::soc_target, 0}, {"evse_v_avg", &Record::evse_v_avg, 0}, {"evse_a_max", &Record::evse_a_max, 0},
     {"t_pack_start_c", &Record::t_pack_start_c, -900}, {"t_pack_end_c", &Record::t_pack_end_c, -900},
+    // the detail added later (older databases get these columns by ALTER TABLE in open())
+    {"moving_s", &Record::moving_s, -1e300}, {"fast_s", &Record::fast_s, -1e300}, {"kwh_stopped", &Record::kwh_stopped, -1e300}, {"peak_regen_kw", &Record::peak_regen_kw, -1e300},
+    {"t_pack_min_c", &Record::t_pack_min_c, -900}, {"t_ext_avg_c", &Record::t_ext_avg_c, -900}, {"cell_v_min", &Record::cell_v_min, 0}, {"cell_delta_max_mv", &Record::cell_delta_max_mv, -0.5},
+    {"soc_spread_end", &Record::soc_spread_end, -0.5}, {"lv_v_min", &Record::lv_v_min, 0}, {"range_start_km", &Record::range_start_km, -0.5}, {"range_end_km", &Record::range_end_km, -0.5},
+    {"climb_m", &Record::climb_m, -0.5}, {"descent_m", &Record::descent_m, -0.5}, {"is_dc", &Record::is_dc, -0.5}, {"chargers", &Record::chargers, 0}, {"kwh_wall", &Record::kwh_wall, -0.5},
+    {"evse_a_avg", &Record::evse_a_avg, 0}, {"evse_offer_a", &Record::evse_offer_a, 0}, {"target_reached_s", &Record::target_reached_s, -0.5}, {"taper_soc", &Record::taper_soc, -0.5},
+    {"at_home", &Record::at_home, -0.5},
 };
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
 constexpr int MAX_TRACK_POINTS = 500000;                       // ~25 MB of stored GPS points (the trips' maps); past this the oldest tracks are dropped
@@ -74,7 +82,13 @@ bool TripStore::open() {
               "boot_id TEXT PRIMARY KEY, "       // One permanent clock anchor per Pi boot.
               "mono_ms INTEGER NOT NULL, "       // steady_clock milliseconds when synchronization was confirmed.
               "wall_s INTEGER NOT NULL);";        // Unix wall-clock seconds at that same instant.
-    return exec(schema.c_str());
+    if (!exec(schema.c_str())) return false;
+    // a database from an older version: add the columns it lacks (NULL in the old rows = "not measured then")
+    std::vector<std::string> have;
+    { Stmt ti(db_, "PRAGMA table_info(records)"); while (ti && sqlite3_step(ti) == SQLITE_ROW) have.push_back(text(ti, 1)); }
+    for (const DCol& c : DCOLS)
+        if (std::find(have.begin(), have.end(), c.name) == have.end() && !exec((std::string("ALTER TABLE records ADD COLUMN ") + c.name + " REAL").c_str())) return false;
+    return true;
 }
 
 bool TripStore::init() {

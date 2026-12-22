@@ -61,6 +61,26 @@ int main(int argc, char** argv) {
         s.append(mkTrip(9)); CHECK(s.recent(1)[0].seq == 5);                                                                 // seq continues across the reopen
         CHECK(!s.append(mkTrip(9)) && s.recent(1)[0].seq == 6);                                                              // a duplicate id is refused by the database, the record is still shown
     }
+    {   // ---- an older database (without the detail columns) is migrated in place: old rows keep their values and read the new fields as unknown, new rows store them
+        const std::string d = base + "/mig"; ::mkdir(d.c_str(), 0755);
+        run(d + "/trips.db", "CREATE TABLE records(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, boot_id TEXT, start_mono_ms INTEGER, end_mono_ms INTEGER,"
+                             " wall_start INTEGER, wall_end INTEGER, wall_est INTEGER, flags INTEGER, end_reason TEXT, track_points INTEGER, coverage REAL, distance_km REAL, up INTEGER);"
+                             "INSERT INTO records(id,kind,boot_id,start_mono_ms,end_mono_ms,distance_km,up) VALUES('old-1','trip','b',1000,61000,7.5,1);");
+        {
+            TripStore s(d, conf, 40); CHECK(s.init());
+            auto v = s.recent(10); CHECK(v.size() == 1 && near(v[0].dist_km, 7.5, 1e-9) && v[0].cell_v_min == -1 && v[0].climb_m == -1 && v[0].at_home == -1);
+            CHECK(q(d + "/trips.db", "SELECT count(*) FROM pragma_table_info('records') WHERE name IN ('moving_s','cell_v_min','kwh_wall','at_home','t_pack_start_c')") == "5");
+            CHECK(q(d + "/trips.db", "SELECT cell_v_min FROM records WHERE id='old-1'") == "NULL");
+            Record t = mkTrip(1); t.moving_s = 540; t.climb_m = 42; t.cell_v_min = 3.61; t.lv_v_min = 12.4; t.range_start_km = 300; t.range_end_km = 280; t.peak_regen_kw = 61;
+            Record c = mkCharge(1); c.is_dc = 0; c.chargers = 2; c.kwh_wall = 34.5; c.at_home = 1; c.target_reached_s = 3500; c.taper_soc = -1;
+            CHECK(s.append(t) && s.append(c));
+        }
+        TripStore s(d, conf, 40); CHECK(s.init());                                                                           // reopened: migrated once, read back
+        auto v = s.recent(10); CHECK(v.size() == 3);
+        CHECK(near(v[1].moving_s, 540, 1e-9) && near(v[1].climb_m, 42, 1e-9) && near(v[1].cell_v_min, 3.61, 1e-9) && near(v[1].range_end_km, 280, 1e-9) && near(v[1].peak_regen_kw, 61, 1e-9));
+        CHECK(v[0].is_dc == 0 && v[0].chargers == 2 && near(v[0].kwh_wall, 34.5, 1e-9) && v[0].at_home == 1 && v[0].taper_soc == -1);
+        CHECK(q(d + "/trips.db", "SELECT is_dc FROM records WHERE id='abcd1234-c1'") == "0.0" && q(d + "/trips.db", "SELECT taper_soc FROM records WHERE id='abcd1234-c1'") == "NULL");
+    }
     {   // ---- live positions: stored only with telemetry on, not paused, include_track on and live_url set; unknown stays NULL; the oldest rows are capped
         const std::string d = base + "/e"; TripStore s(d, conf, 40); CHECK(s.init());
         LivePoint p; p.mono_ms = 5000; p.wall_s = 1800000000; p.lat = 37.5; p.lon = -122.25; p.kph = 74.08; p.soc = 95.5;

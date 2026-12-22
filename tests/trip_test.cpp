@@ -23,6 +23,7 @@ struct In {
     double tpack = 25, text = 15, soc_target = 80, evse_v = 240, evse_a = 32;
     int chg = obd::CHG_NOT_READY, thermal = 0;
     bool awake = true, pack_fresh = true, new_pack = true, cable = false;
+    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN;   // the detail inputs: unset (NaN) = not answered
 };
 
 struct Sim {
@@ -73,6 +74,9 @@ struct Sim {
         set(s.evse_v, in.evse_v);
         set(s.evse_a, in.evse_a);
         set(s.thermal_mode, in.thermal);
+        auto opt = [&](obd::Field& f, double v) { if (!std::isnan(v)) set(f, v); };
+        opt(s.mod_v_min, in.cell_min); opt(s.mod_v_avg, in.cell_avg); opt(s.soc_spread, in.spread); opt(s.lv_v, in.lv);
+        opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc);
 
         if (in.new_pack) last_pack = t;
 
@@ -951,6 +955,81 @@ int main() {
         // only the last few ids are kept
         TripCounters c4; for (int i = 0; i < 40; ++i) c4.add(mk(("x" + std::to_string(i)).c_str(), 1, 0.3, 0, 60));
         CHECK(c4.view(0, nullptr, &n).dist_km > 39.9 && n == 40 && c4.add(mk("x0", 1, 0.3, 0, 60)) && !c4.add(mk("x39", 1, 0.3, 0, 60)));
+    }
+
+
+    {   // ---- trip detail: moving / stopped time and energy, time at 60+ mph, peaks, the coldest pack, the health readings, the truck's range, climb and descent
+        Sim s; s.use_veh = true;
+        double alt = 100;
+        auto stepv = [&](const In& in, int secs, double climb_per_s, double range_km) {
+            for (int i = 0; i < secs; ++i) {
+                alt += climb_per_s;
+                s.veh.alt_m.set(alt, s.t); s.veh.range_m.set(range_km * 1000.0, s.t); s.veh.speed_mps.set(in.speed, s.t);
+                s.step(in);
+            }
+        };
+        In d = driving(72, 20); d.cell_min = 3.70; d.cell_avg = 3.71; d.spread = 0.5; d.lv = 13.9; d.tpack = 20; d.text = 10;
+        stepv(d, 300, 0.2, 300);                                         // 300 s at 45 mph, climbing 60 m
+        In st = d; st.speed = 0; st.kw = 3; st.text = 20; st.lv = 13.2;
+        stepv(st, 120, 0, 299);                                          // 2 min standing with the heat on
+        In fast = driving(110, 40); fast.cell_min = 3.60; fast.cell_avg = 3.64; fast.spread = 0.7; fast.lv = 14.1; fast.tpack = 18; fast.text = 10;
+        stepv(fast, 100, -0.5, 290);                                     // 100 s at 68 mph, 50 m down
+        In rg = fast; rg.kw = -50; stepv(rg, 10, 0, 290);               // a regen burst
+        s.go(sleeping(), 70);
+        CHECK(s.done.size() == 1);
+        if (!s.done.empty()) {
+            const Record& r = s.done[0];
+            CHECK(near(r.moving_s, 410, 5) && near(r.fast_s, 110, 3));
+            CHECK(near(r.kwh_stopped, 3.0 * 120 / 3600, 0.01));
+            CHECK(near(r.peak_kw, 40, 0.01) && near(r.peak_regen_kw, 50, 0.01));
+            CHECK(near(r.t_pack_min_c, 18, 1e-9) && near(r.t_pack_start_c, 20, 1e-9));
+            CHECK(near(r.t_ext_avg_c, (10.0 * 297 + 20.0 * 120 + 10.0 * 110 + 15.0 * 61) / 588, 0.3));   // (the 60 s asleep before the trip ends read 15 C)
+            CHECK(near(r.cell_v_min, 3.60, 1e-9) && near(r.cell_delta_max_mv, 40, 0.01) && near(r.soc_spread_end, 0.7, 1e-9) && near(r.lv_v_min, 13.2, 1e-9));
+            CHECK(near(r.range_start_km, 300, 1e-9) && near(r.range_end_km, 290, 1e-9));
+            CHECK(near(r.climb_m, 60, 6) && near(r.descent_m, 50, 6));
+            // the checkpoint keeps all of it
+            Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.moving_s, r.moving_s, 1e-6) && near(back.climb_m, r.climb_m, 1e-6) && near(back.lv_v_min, 13.2, 1e-9) && back.at_home == -1);
+            // two parts merged: sums, the lowest, the first start and the last end
+            Record m = mergeRecords(r, r);
+            CHECK(near(m.moving_s, 2 * r.moving_s, 1e-6) && near(m.climb_m, 2 * r.climb_m, 1e-6) && near(m.kwh_stopped, 2 * r.kwh_stopped, 1e-9) && near(m.cell_v_min, 3.60, 1e-9) && near(m.range_end_km, 290, 1e-9));
+        }
+    }
+    {   // ---- a trip with no truck sensor data and no health readings: those stay unknown, never 0
+        Sim s; s.go(driving(50, 15), 200); s.go(sleeping(), 70);
+        CHECK(s.done.size() == 1 && s.done[0].climb_m == -1 && s.done[0].range_start_km == -1 && s.done[0].cell_v_min == -1 && s.done[0].lv_v_min == -1);
+    }
+    {   // ---- AC charge on both onboard chargers at home: energy from the wall, average amps, the station's offer, time to the target
+        TripLog::Cfg c; c.home_lat = 37.0; c.home_lon = -122.0; c.home_radius_m = 150;
+        Sim s(c); s.use_veh = true; s.veh.lat.set(37.0005, s.t); s.veh.lon.set(-122.0, s.t);        // ~55 m from home
+        In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -17; ch.evse_v = 240; ch.evse_a = 40; ch.evse_a2 = 40; ch.pilot = 80; ch.soc = 79; ch.soc_target = 80;
+        for (int i = 0; i < 600; ++i) { s.veh.lat.set(37.0005, s.t); s.veh.lon.set(-122.0, s.t); if (i == 400) ch.soc = 80; s.step(ch); }
+        In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
+        CHECK(s.done.size() == 1);
+        if (!s.done.empty()) {
+            const Record& r = s.done[0];
+            CHECK(r.is_dc == 0 && r.chargers == 2 && r.at_home == 1);
+            CHECK(near(r.kwh_wall, 240.0 * 80 * 600 / 3.6e6, 0.15) && near(r.evse_a_avg, 80, 0.01) && near(r.evse_offer_a, 48, 0.01));
+            CHECK(near(r.target_reached_s, 400, 12) && r.taper_soc == -1 && near(r.evse_a_max, 80, 1e-9));
+        }
+    }
+    {   // ---- DC fast charge away from home: DC, no wall energy, the SOC where the power tapered
+        TripLog::Cfg c; c.home_lat = 37.0; c.home_lon = -122.0;
+        Sim s(c); s.use_veh = true;
+        In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -150; ch.dc = 1; ch.evse_v = 0; ch.evse_a = 0; ch.soc = 30; ch.soc_target = 90;
+        for (int i = 0; i < 300; ++i) { s.veh.lat.set(38.0, s.t); s.veh.lon.set(-121.0, s.t); ch.soc = 30 + i * 0.1; if (i >= 200) ch.kw = -100; s.step(ch); }
+        In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
+        CHECK(s.done.size() == 1);
+        if (!s.done.empty()) {
+            const Record& r = s.done[0];
+            CHECK(r.is_dc == 1 && r.at_home == 0 && r.kwh_wall == -1 && r.chargers == 0 && r.target_reached_s == -1);
+            CHECK(near(r.taper_soc, 30 + 230 * 0.1, 0.25));                // 30 s after the drop at 200 s
+        }
+    }
+    {   // ---- no home configured: a charge's place stays unknown
+        Sim s; s.use_veh = true; s.veh.lat.set(37.0, s.t); s.veh.lon.set(-122.0, s.t);
+        In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -7; for (int i = 0; i < 120; ++i) { s.veh.lat.set(37.0, s.t); s.veh.lon.set(-122.0, s.t); s.step(ch); }
+        In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
+        CHECK(s.done.size() == 1 && s.done[0].at_home == -1);
     }
 
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :
