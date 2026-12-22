@@ -1038,6 +1038,7 @@ int main() {
         TripLog::Cfg c; c.places = {{1, 37.0, -122.0, 150}};
         Sim s(c); s.use_veh = true; s.veh.lat.set(37.0005, s.t); s.veh.lon.set(-122.0, s.t);        // ~55 m from home
         In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -17; ch.evse_v = 240; ch.evse_a = 40; ch.evse_a2 = 40; ch.pilot = 80; ch.soc = 79; ch.soc_target = 80;
+        ch.dc = 5;                                                       // 489E is not 0 on AC either (2026-12-22): AC input must still win
         for (int i = 0; i < 600; ++i) { s.veh.lat.set(37.0005, s.t); s.veh.lon.set(-122.0, s.t); if (i == 400) ch.soc = 80; s.step(ch); }
         In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
         CHECK(s.done.size() == 1);

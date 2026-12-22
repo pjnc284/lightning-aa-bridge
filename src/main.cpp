@@ -198,7 +198,7 @@ int main(int argc, char* argv[]) {
     std::shared_ptr<obd::Poller> obdp;
     if (config.obd_enable) {                                   // vehicle data over the OBD-II port (own thread, own USB device; Energy page)
         obd::Poller::Options oo; oo.port = config.obd_port; oo.baud = config.obd_baud; oo.log_raw = config.obd_log_raw;
-        oo.truck_clock = config.truck_clock; oo.truck_clock_epoch_file = config.trip_log_dir + "/truck_clock_epoch";
+        oo.truck_clock = config.truck_clock; oo.truck_clock_epoch_file = config.trip_log_dir + "/truck_clock_epoch"; oo.tester_present_ms = std::max(0, config.obd_tester_present_s) * 1000;
         obdp = std::make_shared<obd::Poller>(oo); obdp->start();
         uictl->setObdPairer(std::make_shared<BtObdPairer>());                                       // Settings > OBD adapter: scan and pair a Bluetooth ELM327 from the screen
         uictl->setObdAdapterHandler([obdp](const std::string& port) { obdp->setPort(port); });      // the saved choice now, and whenever it changes

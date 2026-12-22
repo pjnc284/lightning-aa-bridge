@@ -79,6 +79,7 @@ struct Config {
     std::string obd_port;                 // serial device, or "bt:AA:BB:CC:DD:EE:FF[/channel]" for a paired Bluetooth Classic ELM327; empty = first /dev/serial/by-id/*
     int  obd_baud              = 115200;
     bool obd_log_raw           = false;   // log every request/reply (first drive)
+    int  obd_tester_present_s  = 2;       // while plugged in: UDS tester present to all OBD modules this often (s), to keep a locked, charging truck answering; 0 = off
     bool truck_clock           = true;    // with obd_enable=1: set the Pi's clock from the truck (Ford DD00, see obd/TruckClock.h) when NTP has not, so trips get real times without internet
     // ---- Energy insights: event toasts, trip/charge log, telemetry queue. Fixed values (re-arm levels, hold times, trip/track intervals, ...) are constants in the code. ----
     bool toast_enable          = true;    // event toasts on the Android Auto screen (charge started/complete/fault, plugged, high pack temp, low 12 V, low battery, preconditioning)
@@ -291,6 +292,7 @@ struct Config {
             else if (key == "obd_port") c.obd_port = val;
             else if (key == "obd_baud") c.obd_baud = std::stoi(val);
             else if (key == "obd_log_raw") c.obd_log_raw = (val == "1" || val == "true");
+            else if (key == "obd_tester_present_s") c.obd_tester_present_s = std::stoi(val);
             else if (key == "truck_clock") c.truck_clock = (val == "1" || val == "true");
             else if (key == "toast_enable") c.toast_enable = (val == "1" || val == "true");
             else if (key == "toast_ms") c.toast_ms = std::stoi(val);

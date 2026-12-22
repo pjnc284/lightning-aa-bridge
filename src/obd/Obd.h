@@ -111,6 +111,8 @@ public:
         std::string log_prefix = "[Obd]";
         bool truck_clock = true;          // set the Pi's clock from the truck's DD00 count when NTP has not synced it (TruckClock.h)
         std::string truck_clock_epoch_file;   // where a re-measured epoch is kept ("" = not kept)
+        int tester_present_ms = 2000;     // while awake and plugged in: UDS tester present (3E 80) to the OBD functional address 7DF this often, 0 = never.
+                                          // An experiment: the truck went silent ~15-25 min after lock while still charging, and a phone scan app kept it talking.
     };
     explicit Poller(Options o);
     ~Poller();

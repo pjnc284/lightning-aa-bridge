@@ -520,11 +520,19 @@ struct Poller::Impl {
             snap.vehicle_awake = awake;
         }
         if (!awake) {
-            // slow single probe: 22 402A @ 726 every 10s
-            static int64_t next_probe = 0;
+            // slow single probe every 10 s, taking turns: the BCM, the BECM and the charger module. Asking only the BCM missed a BECM or charger
+            // still awake for a charge while the BCM slept.
+            static const ReqDef kProbes[] = {{0x726, 0x402A, 0}, {0x7E4, 0x4801, 0}, {0x7E2, 0x4861, 0}};
+            static int64_t next_probe = 0; static unsigned probe_i = 0;
             if (n < next_probe) return true;
             next_probe = n + 10000;
-            return doOneRequest(0x726, 0x402A);
+            const ReqDef& pr = kProbes[probe_i++ % (sizeof kProbes / sizeof kProbes[0])];
+            return doOneRequest(pr.module, pr.did);
+        }
+        if (opt.tester_present_ms > 0 && n >= next_tester_ms && pluggedNow()) {
+            next_tester_ms = n + opt.tester_present_ms;
+            if (!tester_logged) { tester_logged = true; log("plugged in: sending tester present (3E 80 to 7DF) every " + std::to_string(opt.tester_present_ms) + " ms to keep the modules talking"); }
+            return testerPresent();
         }
         // normal scheduling: find all due entries, pick the module with the most due work, send one request from it
         ReqState* best = nullptr;
@@ -558,6 +566,16 @@ struct Poller::Impl {
     }
 
     unsigned alt_toggle = 0;
+    int64_t next_tester_ms = 0; bool tester_logged = false;
+    int last_dc_status = -1;
+
+    // UDS tester present to every OBD module at once (functional 7DF), positive reply suppressed (3E 80): nothing answers, so the ELM waits its
+    // ATST timeout and says NO DATA, which is expected and not counted. The next request selects its own module again.
+    bool testerPresent() {
+        if (!selectModule("7DF")) return false;
+        std::string reply;
+        return elm.command("3E80", reply, 1000, opt.log_raw, opt.log_prefix);
+    }
     static bool isChargingDid(const ReqDef& d) {
         if (d.module == 0x7E2) return d.did != 0xDD05 && d.did != 0xDD04;
         if (d.module == 0x7D2) return true;
@@ -587,6 +605,10 @@ struct Poller::Impl {
             last_any_reply_ms = n;
             applyDecode(module, did, payload);
             if (did == 0xDD00) logClockProbe(mod3, payload);
+            if (did == 0x489E && !payload.empty() && payload[0] != last_dc_status) {   // what this status really means is still being learned: log each change
+                char b[96]; snprintf(b, sizeof b, "charger status 489E from %s: %d (was %d)", mod3, payload[0], last_dc_status); log(b);
+                last_dc_status = payload[0];
+            }
             {
                 std::lock_guard<std::mutex> lk(mtx);
                 snap.replies++;

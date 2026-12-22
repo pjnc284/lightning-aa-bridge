@@ -145,11 +145,12 @@ void TripLog::finish(Open& o, const obd::Snapshot*, int64_t wall_s, const char* 
 // The charge's own detail, once per tick while a session is open.
 void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt) {
     const int64_t now = s.now_ms; Record& r = o.r; const bool step = dt > 0 && dt <= cfg_.max_gap_ms;
-    // AC or DC: the DC status says DC; AC input on the onboard chargers says AC. DC wins if both were ever seen (it is the rarer, more specific signal).
+    // AC or DC: AC input on the onboard chargers says AC, and AC wins: 489E was not 0 during a two-charger AC charge on 2026-12-22,
+    // so it is no DC-only signal. A non-zero 489E counts as DC only while no AC input shows and nothing was decided yet; AC seen later still wins.
     const double amps = s.evse_a_total(now);
     const bool ac_in = charging && s.evse_v.fresh(now, 30000) && s.evse_v.v > 80 && amps > 1;   // only while energy goes in: not the seconds around plugging in or out
-    if (charging && s.dc_status.fresh(now, 30000) && s.dc_status.v != 0) r.is_dc = 1;
-    else if (ac_in && r.is_dc < 0) r.is_dc = 0;
+    if (ac_in) r.is_dc = 0;
+    else if (charging && r.is_dc < 0 && s.dc_status.fresh(now, 30000) && s.dc_status.v != 0 && !(s.evse_v.fresh(now, 30000) && s.evse_v.v > 80)) r.is_dc = 1;
     if (ac_in) {
         const int n = (s.evse_a.fresh(now, 30000) && s.evse_a.v > 1 ? 1 : 0) + (s.evse_a2.fresh(now, 30000) && s.evse_a2.v > 1 ? 1 : 0);
         r.chargers = std::max(r.chargers, (double)n);
