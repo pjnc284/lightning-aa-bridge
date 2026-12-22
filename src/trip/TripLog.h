@@ -91,11 +91,15 @@ public:
     Record currentCharge() const;
 
     std::string checkpoint() const;             // text form of whatever is open ("" if nothing)
-    // An open record from before a power loss is finished as POWER_LOSS and queued for drain(); true if there was one. A record from THIS boot whose checkpoint is at
+    // A trip checkpointed while the truck stood still (stopped=1) ended when the truck was switched off and cut the Pi's power: it is finished as
+    // "power-off", the normal end of a drive in the truck, without F_POWER_LOSS.
+    // Any other open record from before a power loss is finished as POWER_LOSS and queued for drain(); true if there was one. A record from THIS boot whose checkpoint is at
     // most resume_ms old (now_ms: the same steady clock as the snapshots) was cut short by a service restart, not a power loss: it is opened again and carries on,
     // the seconds in between simply not counted (coverage shows them). *resumed (if given) = how many records were reopened.
     bool restore(const std::string& text, int64_t now_ms = 0, int64_t resume_ms = 0, int* resumed = nullptr);
     void flush(int64_t wall_s);                 // clean shutdown: finish what is open
+    bool endTrip(int64_t wall_s);               // the driver's "End drive": finish the open trip now ("ended"); false if none was open
+    bool tripStanding() const { return trip_.active && trip_.standing; }   // a trip is open and the truck is stopped: checkpoint more often
 
 private:
     struct Open {

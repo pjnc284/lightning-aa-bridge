@@ -624,6 +624,7 @@ void UiController::fillTripsLocked(Model& m) const {
         if (sel) {
             const trip::Record& r = *sel; m.trip_detail = true;
             const bool live = r.end_reason == "in progress";
+            m.trip_live_drive = live && r.kind == trip::Record::TRIP;
             m.energy_big_a_label = r.kind == trip::Record::TRIP ? "Distance" : "Energy added";      // the date is a row below, not squeezed into the tile
             row("Started", tripWhen(r));
             { const std::string f = flagsText(r.flags); if (!f.empty()) row("Notes", f, "", 2); }      // right under the date: the last rows are the ones that go when the screen is short
@@ -1518,6 +1519,11 @@ void UiController::applyIntentLocked(const Intent& it) {
                 trip::Record& c = trip_view_.counter[it.i]; c.dist_km = c.kwh_out = c.kwh_regen = 0; c.end_mono_ms = c.start_mono_ms; trip_view_.counter_trips[it.i] = 0;
             }
         }
+        break;
+    case Intent::EndTrip:
+        std::cout << "[Ui] USER REQUESTED: end the drive in progress" << std::endl;
+        if (trip_end_) trip_end_();
+        trip_sel_ = false;                                                           // back to the list: main's next 1 Hz tick shows the trip as finished
         break;
     case Intent::SetEnergyTab: energy_tab_ = std::clamp(it.i, 0, 2); trip_sel_ = false; trip_page_ = 0; if (plug_candidate_ || plugged_state_) auto_switched_ = true; break;   // the user chose while plugged in: never switch behind their back (a tap while unplugged spends nothing)
     case Intent::SetPane: if (it.i >= 0 && it.i <= 3) { prefs_.pane_content = it.i; pane_pref_ = it.i; save = true; std::cout << "[Ui] second pane: " << (it.i == 0 ? "camera" : it.i == 1 ? "Energy" : it.i == 2 ? "Radio" : "Energy + Radio") << std::endl; } break;

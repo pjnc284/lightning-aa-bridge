@@ -184,6 +184,13 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
     }
 }
 
+bool TripLog::endTrip(int64_t wall_s) {
+    if (!trip_.active) return false;
+    finish(trip_, nullptr, wall_s, "ended", last_now_);
+    move_ticks_ = 0;                                                      // still rolling: a new trip starts after the usual 3 s of movement
+    return true;
+}
+
 void TripLog::flush(int64_t wall_s) {
     if (trip_.active) finish(trip_, nullptr, wall_s, "shutdown", last_now_);
     if (charge_.active) finish(charge_, nullptr, wall_s, "shutdown", last_now_);
@@ -409,7 +416,7 @@ bool parseRecord(const std::string& text, Record& r) {
 
 std::string TripLog::checkpoint() const {
     std::string o;
-    if (trip_.active) o += "[record]\n" + serializeRecord(live(trip_, true)) + "[end]\n";
+    if (trip_.active) o += "[record]\n" + serializeRecord(live(trip_, true)) + (trip_.standing ? "stopped=1\n" : "") + "[end]\n";   // stopped: read by restore() only
     if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + "[end]\n";
     return o;
 }
@@ -434,14 +441,17 @@ bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms
     if (resumed) *resumed = 0;
     while ((pos = text.find("[record]\n", pos)) != std::string::npos) {
         pos += 9; const size_t end = text.find("[end]\n", pos); if (end == std::string::npos) break;
-        Record r; if (parseRecord(text.substr(pos, end - pos), r)) {
+        const std::string block = text.substr(pos, end - pos);
+        Record r; if (parseRecord(block, r)) {
             Open& slot = r.kind == Record::TRIP ? trip_ : charge_;
             if (resume_ms > 0 && now_ms > 0 && r.boot_id == cfg_.boot_id && now_ms >= r.end_mono_ms && now_ms - r.end_mono_ms <= resume_ms && !trip_.active && !charge_.active) {
                 slot = reopen(r, now_ms); last_now_ = 0;                // a service restart a moment ago: carry on with it
                 if (resumed) ++*resumed;
                 pos = end + 6; continue;
             }
-            r.end_reason = "power-loss"; r.flags |= F_POWER_LOSS;
+            const bool stopped = r.kind == Record::TRIP && ("\n" + block).find("\nstopped=1\n") != std::string::npos;
+            if (stopped) r.end_reason = "power-off";                    // switched off at the end of a drive: the Pi's power goes with the truck's
+            else { r.end_reason = "power-loss"; r.flags |= F_POWER_LOSS; }
             if (r.kind == Record::TRIP ? r.dist_km * 1000.0 >= cfg_.min_trip_m : r.charge_s >= 60) { done_.push_back(std::move(r)); any = true; }
         }
         pos = end + 6;

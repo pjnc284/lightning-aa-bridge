@@ -703,6 +703,30 @@ int main() {
         CHECK(c.log.chargeOpen());
     }
 
+    {   // ---- switched off at the end of a drive: the checkpoint says "stopped", the next boot ends the trip as power-off (no power-loss flag)
+        Sim s; s.go(driving(60, 15), 120); s.go(driving(0, 0.5), 8);
+        CHECK(s.log.tripStanding());
+        const std::string ck = s.log.checkpoint();
+        CHECK(ck.find("stopped=1\n") != std::string::npos);
+        TripLog::Cfg c2; c2.boot_id = "feedface00000000"; TripLog r(c2);
+        CHECK(r.restore(ck));
+        auto rec = r.drain();
+        CHECK(rec.size() == 1 && rec[0].end_reason == "power-off" && !(rec[0].flags & F_POWER_LOSS) && near(rec[0].dist_km, 2.0, 0.05));
+        // still rolling when the checkpoint was written: that is a power LOSS, as before
+        Sim m; m.go(driving(60, 15), 120);
+        CHECK(!m.log.tripStanding() && m.log.checkpoint().find("stopped=1") == std::string::npos);
+        TripLog r2(c2); CHECK(r2.restore(m.log.checkpoint()));
+        auto rec2 = r2.drain(); CHECK(rec2.size() == 1 && rec2[0].end_reason == "power-loss" && (rec2[0].flags & F_POWER_LOSS));
+    }
+    {   // ---- the driver's End drive button: the open trip is finished at once as "ended"; driving on starts a new one
+        Sim s; s.go(driving(60, 15), 120);
+        CHECK(s.log.endTrip(s.wall) && !s.log.tripOpen());
+        auto rec = s.log.drain();
+        CHECK(rec.size() == 1 && rec[0].end_reason == "ended" && rec[0].flags == 0 && near(rec[0].dist_km, 2.0, 0.05));
+        CHECK(!s.log.endTrip(s.wall));                                   // nothing open: nothing to end
+        s.go(driving(60, 15), 5);
+        CHECK(s.log.tripOpen());
+    }
     {
         // ---- Checkpoint / restore: serialize round trip, power-loss recovery
         setlocale(LC_ALL, "de_DE.UTF-8");

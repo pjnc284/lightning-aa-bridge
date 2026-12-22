@@ -83,7 +83,8 @@ public:
     void setEnergy(const obd::Snapshot& s);
     void setConsumption(const trip::Consumption::View& v) { std::lock_guard<std::mutex> l(m_); cons_ = v; }   // 1 Hz from main: the internal Wh/mi history (converted for the Energy tab)
     void setTripView(const trip::TripView& v) { std::lock_guard<std::mutex> l(m_); trip_view_ = v; }   // 1 Hz from main: the live trip/charge and the newest finished records (Trips tab)
-    void setTripCounterReset(std::function<void(int which)> f) { std::lock_guard<std::mutex> l(m_); trip_reset_ = std::move(f); }   // Trips tab > Trip A / B > Reset (0 = A, 1 = B). Runs under the UI lock: must only post the request
+    void setTripCounterReset(std::function<void(int which)> f) { std::lock_guard<std::mutex> l(m_); trip_reset_ = std::move(f); }
+    void setTripEnd(std::function<void()> f) { std::lock_guard<std::mutex> l(m_); trip_end_ = std::move(f); }   // Trips tab > the trip in progress > End drive. Runs under the UI lock: must only post the request   // Trips tab > Trip A / B > Reset (0 = A, 1 = B). Runs under the UI lock: must only post the request
     void setTrackLookup(std::function<bool(const std::string&, std::vector<trip::Point>&)> f) { std::lock_guard<std::mutex> l(m_); track_lookup_ = std::move(f); }   // GPS track of a record finished since boot (detail map)
     void pushToast(const std::string& text, int level = 0, int icon = 0);   // an event toast on the Android Auto screen: queued (max 4), de-duplicated, shown toast_ms (faults toast_fault_ms) with toast_gap_ms between them; never opens the pill
     void setVehicleSnapshot(const vehicle::Snapshot& s) { std::lock_guard<std::mutex> l(m_); veh_ = s; veh_have_ = true; }   // everything the truck sends on the sensor channel (Vehicle tab)
@@ -267,6 +268,7 @@ private:
     trip::Consumption::View cons_;
     trip::TripView trip_view_; int trip_page_ = 0; bool trip_sel_ = false; std::string trip_sel_id_;
     std::function<void(int)> trip_reset_;
+    std::function<void()> trip_end_;
     std::function<bool(const std::string&, std::vector<trip::Point>&)> track_lookup_;                    // the Vehicle tab: everything on the sensor channel
     bool energyTabTickLocked(int64_t now);
     // The gate / garage countdown prompt: `door <name> <seconds>` on the control FIFO (from aa-bridge-door watch) shows "Opening <name> in N s" with a Cancel button; Cancel sends

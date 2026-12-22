@@ -137,6 +137,7 @@ int main(int argc, char** argv) {
     }
     {   // Trip A / Trip B: pinned above everything, a detail with their totals, Reset needs two taps and asks main (the callback) to do it
         int resets[2] = {0, 0}; ui->setTripCounterReset([&resets](int w) { if (w == 0 || w == 1) ++resets[w]; });
+        int ends = 0; ui->setTripEnd([&ends] { ++ends; });
         trip::TripView cv = tv; cv.counters = true;
         for (int i = 0; i < 2; ++i) {
             trip::Record& c = cv.counter[i]; c.kind = trip::Record::TRIP; c.id = i == 0 ? "@A" : "@B"; c.end_reason = "counter";
@@ -168,6 +169,15 @@ int main(int argc, char** argv) {
         tap(*ui, ID_TRIP_RESET); tap(*ui, ID_TRIP_RESET); CHECK(resets[1] == 1 && resets[0] == 1);
         tap(*ui, ID_TRIP_BACK); tap(*ui, ID_TRIP_ROW0 + 2); m = ui->modelSnapshot();                                                          // an ordinary trip's detail has no Reset
         CHECK(m.trip_detail && m.trip_counter == -1 && ui->buttonRect(ID_TRIP_RESET).w == 0);
+        {   // the trip in progress has End drive where Reset sits; two taps end it and go back to the list
+            const Rect er = ui->buttonRect(ID_TRIP_END), bk = ui->buttonRect(ID_TRIP_BACK);
+            CHECK(m.trip_live_drive && er.w > 0 && er.x >= bk.x + bk.w && er.x + er.w <= 1280 - handleRect(1280, 720).w);
+            if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-live-1280.ppm", c); }
+            tap(*ui, ID_TRIP_END); CHECK(ends == 0 && ui->modelSnapshot().trip_detail);                                                  // the first tap only arms
+            tap(*ui, ID_TRIP_END); CHECK(ends == 1 && !ui->modelSnapshot().trip_detail);
+        }
+        tap(*ui, ID_TRIP_ROW0 + 3); m = ui->modelSnapshot();                                                                                   // a finished record: no End drive
+        CHECK(m.trip_detail && !m.trip_live_drive && ui->buttonRect(ID_TRIP_END).w == 0);
         tap(*ui, ID_TRIP_BACK);
     }
     ui->stop();
