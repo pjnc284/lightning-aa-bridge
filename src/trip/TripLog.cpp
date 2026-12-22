@@ -170,10 +170,15 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
         if (r.peak_kw > 20 && kw < 0.8 * r.peak_kw) { o.taper_ms += step ? dt : 0; if (o.taper_ms >= 30000) r.taper_soc = s.soc.v; }
         else o.taper_ms = 0;
     }
-    if (r.at_home < 0 && !std::isnan(cfg_.home_lat) && !std::isnan(cfg_.home_lon) && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) {
-        const double rad = M_PI / 180.0, dlat = (v->lat.v - cfg_.home_lat) * rad, dlon = (v->lon.v - cfg_.home_lon) * rad;
-        const double a = std::sin(dlat / 2) * std::sin(dlat / 2) + std::cos(cfg_.home_lat * rad) * std::cos(v->lat.v * rad) * std::sin(dlon / 2) * std::sin(dlon / 2);
-        r.at_home = 6371000.0 * 2 * std::atan2(std::sqrt(a), std::sqrt(1 - a)) <= cfg_.home_radius_m ? 1 : 0;   // decided once, from the first position: only the answer is kept
+    const bool home_set = !std::isnan(cfg_.home_lat) && !std::isnan(cfg_.home_lon), work_set = !std::isnan(cfg_.work_lat) && !std::isnan(cfg_.work_lon);
+    if (r.place < 0 && (home_set || work_set) && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) {   // decided once, from the first position: only the answer is kept
+        auto metres = [&](double lat, double lon) {
+            const double rad = M_PI / 180.0, dlat = (v->lat.v - lat) * rad, dlon = (v->lon.v - lon) * rad;
+            const double a = std::sin(dlat / 2) * std::sin(dlat / 2) + std::cos(lat * rad) * std::cos(v->lat.v * rad) * std::sin(dlon / 2) * std::sin(dlon / 2);
+            return 6371000.0 * 2 * std::atan2(std::sqrt(a), std::sqrt(1 - a)); };
+        const double dh = home_set ? metres(cfg_.home_lat, cfg_.home_lon) : INFINITY, dw = work_set ? metres(cfg_.work_lat, cfg_.work_lon) : INFINITY;
+        const bool h = dh <= cfg_.home_radius_m, w = dw <= cfg_.work_radius_m;
+        r.place = h && (!w || dh <= dw) ? 1 : w ? 2 : 0;                  // both in range (circles that overlap): the nearer one
     }
 }
 
@@ -308,7 +313,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.cell_v_min = lowest(a.cell_v_min, b.cell_v_min, 0); m.cell_delta_max_mv = std::max(a.cell_delta_max_mv, b.cell_delta_max_mv);
     m.soc_spread_end = known(b.soc_spread_end, a.soc_spread_end, -0.5); m.lv_v_min = lowest(a.lv_v_min, b.lv_v_min, 0);
     m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
-    m.at_home = known(a.at_home, b.at_home, -0.5);
+    m.place = known(a.place, b.place, -0.5);
     if (a.kind == Record::TRIP) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
         m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
@@ -348,7 +353,7 @@ static const XField XFIELDS[] = {
     {"soc_spread_end", &Record::soc_spread_end}, {"lv_v_min", &Record::lv_v_min}, {"range_start_km", &Record::range_start_km}, {"range_end_km", &Record::range_end_km},
     {"climb_m", &Record::climb_m}, {"descent_m", &Record::descent_m}, {"is_dc", &Record::is_dc}, {"chargers", &Record::chargers}, {"kwh_wall", &Record::kwh_wall},
     {"evse_a_avg", &Record::evse_a_avg}, {"evse_offer_a", &Record::evse_offer_a}, {"target_reached_s", &Record::target_reached_s}, {"taper_soc", &Record::taper_soc},
-    {"at_home", &Record::at_home},
+    {"place", &Record::place},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 

@@ -275,7 +275,7 @@ int main(int argc, char* argv[]) {
         tstore = std::make_unique<trip::TripStore>(config.trip_log_dir, config.telemetry_conf);   // queues records for upload only when the user created telemetry.conf
         tstore->setMergeGap(config.trip_merge_gap_s);
         if (!tstore->init()) std::cout << "[Trip] log directory " << config.trip_log_dir << " is not usable: trips are shown but not saved" << std::endl;
-        trip::TripLog::Cfg tc; tc.pack_sign = config.ev_pack_sign; tc.home_lat = config.home_lat; tc.home_lon = config.home_lon; tc.home_radius_m = config.home_radius_m;
+        trip::TripLog::Cfg tc; tc.pack_sign = config.ev_pack_sign; tc.home_lat = config.home_lat; tc.home_lon = config.home_lon; tc.home_radius_m = config.home_radius_m; tc.work_lat = config.work_lat; tc.work_lon = config.work_lon; tc.work_radius_m = config.work_radius_m;
         { std::ifstream bf("/proc/sys/kernel/random/boot_id"); std::string b; std::getline(bf, b); b.erase(std::remove(b.begin(), b.end(), '-'), b.end()); tc.boot_id = b.empty() ? "unknownboot" : b; }
         tlog = std::make_unique<trip::TripLog>(tc); boot_id = tc.boot_id;
         counters.parse(tstore->readCounters());

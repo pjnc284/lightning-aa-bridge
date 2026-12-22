@@ -90,9 +90,12 @@ struct Config {
     std::string trip_log_dir   = "/var/lib/aa-bridge";   // trips.db (trip and charge records, GPS tracks queued for upload, the in-progress checkpoint) lives here
     int  trip_park_s           = 120;     // a trip ends after this long without movement
     int  trip_merge_gap_s      = 14400;   // consecutive trips (or charge sessions) that start within this long of the previous one's end are ONE record ("from start", like a car's trip counter); 0 = off. Keep the uploader's hold_s at least this long (telemetry.conf)
-    double home_lat            = NAN;     // home, for the charge log's "home / away" (decimal degrees; unset = unknown). Only the answer is stored and uploaded, never a position
+    double home_lat            = NAN;     // home, for the charge log's "home / work / away" (decimal degrees; unset = unknown). Only the answer is stored and uploaded, never a position
     double home_lon            = NAN;
     double home_radius_m       = 150;     // a charge within this distance of home is "home"
+    double work_lat            = NAN;     // work, likewise ("home / work / away"); either may be left unset
+    double work_lon            = NAN;
+    double work_radius_m       = 150;
     std::string telemetry_conf = "/etc/aa-bridge/telemetry.conf";   // records are queued for upload only when this file exists (it holds the server URL and token; the uploader reads it, not the bridge)
     int  charge_switch_s       = 5;       // plugged in for this long -> the open Energy page switches to Charging (once per plug-in); not a file key
     int  unplug_clear_s        = 60;      // unplugged for this long -> the next plug-in may switch again (the charge-port sensor is only polled every 60 s while unplugged); not a file key
@@ -300,6 +303,9 @@ struct Config {
             else if (key == "home_lat") c.home_lat = std::stod(val);
             else if (key == "home_lon") c.home_lon = std::stod(val);
             else if (key == "home_radius_m") c.home_radius_m = std::max(10.0, std::stod(val));
+            else if (key == "work_lat") c.work_lat = std::stod(val);
+            else if (key == "work_lon") c.work_lon = std::stod(val);
+            else if (key == "work_radius_m") c.work_radius_m = std::max(10.0, std::stod(val));
             else if (key == "telemetry_conf") c.telemetry_conf = val;
             else if (key == "sensor_raw_log") c.sensor_raw_log = std::max(0, std::stoi(val));
             else if (key == "truck_silence_s") c.truck_silence_s = std::stoi(val);

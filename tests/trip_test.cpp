@@ -988,7 +988,7 @@ int main() {
             CHECK(near(r.range_start_km, 300, 1e-9) && near(r.range_end_km, 290, 1e-9));
             CHECK(near(r.climb_m, 60, 6) && near(r.descent_m, 50, 6));
             // the checkpoint keeps all of it
-            Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.moving_s, r.moving_s, 1e-6) && near(back.climb_m, r.climb_m, 1e-6) && near(back.lv_v_min, 13.2, 1e-9) && back.at_home == -1);
+            Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.moving_s, r.moving_s, 1e-6) && near(back.climb_m, r.climb_m, 1e-6) && near(back.lv_v_min, 13.2, 1e-9) && back.place == -1);
             // two parts merged: sums, the lowest, the first start and the last end
             Record m = mergeRecords(r, r);
             CHECK(near(m.moving_s, 2 * r.moving_s, 1e-6) && near(m.climb_m, 2 * r.climb_m, 1e-6) && near(m.kwh_stopped, 2 * r.kwh_stopped, 1e-9) && near(m.cell_v_min, 3.60, 1e-9) && near(m.range_end_km, 290, 1e-9));
@@ -1007,7 +1007,7 @@ int main() {
         CHECK(s.done.size() == 1);
         if (!s.done.empty()) {
             const Record& r = s.done[0];
-            CHECK(r.is_dc == 0 && r.chargers == 2 && r.at_home == 1);
+            CHECK(r.is_dc == 0 && r.chargers == 2 && r.place == 1);
             CHECK(near(r.kwh_wall, 240.0 * 80 * 600 / 3.6e6, 0.15) && near(r.evse_a_avg, 80, 0.01) && near(r.evse_offer_a, 48, 0.01));
             CHECK(near(r.target_reached_s, 400, 12) && r.taper_soc == -1 && near(r.evse_a_max, 80, 1e-9));
         }
@@ -1021,7 +1021,7 @@ int main() {
         CHECK(s.done.size() == 1);
         if (!s.done.empty()) {
             const Record& r = s.done[0];
-            CHECK(r.is_dc == 1 && r.at_home == 0 && r.kwh_wall == -1 && r.chargers == 0 && r.target_reached_s == -1);
+            CHECK(r.is_dc == 1 && r.place == 0 && r.kwh_wall == -1 && r.chargers == 0 && r.target_reached_s == -1);
             CHECK(near(r.taper_soc, 30 + 230 * 0.1, 0.25));                // 30 s after the drop at 200 s
         }
     }
@@ -1029,7 +1029,25 @@ int main() {
         Sim s; s.use_veh = true; s.veh.lat.set(37.0, s.t); s.veh.lon.set(-122.0, s.t);
         In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -7; for (int i = 0; i < 120; ++i) { s.veh.lat.set(37.0, s.t); s.veh.lon.set(-122.0, s.t); s.step(ch); }
         In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
-        CHECK(s.done.size() == 1 && s.done[0].at_home == -1);
+        CHECK(s.done.size() == 1 && s.done[0].place == -1);
+    }
+    {   // ---- home and work: a charge at work is work; where the two circles overlap, the nearer one; only work set and elsewhere = away
+        auto place = [](TripLog::Cfg c, double lat, double lon) {
+            Sim s(c); s.use_veh = true;
+            In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -7;
+            for (int i = 0; i < 120; ++i) { s.veh.lat.set(lat, s.t); s.veh.lon.set(lon, s.t); s.step(ch); }
+            In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
+            return s.done.size() == 1 ? s.done[0].place : -9.0;
+        };
+        TripLog::Cfg c; c.home_lat = 37.0; c.home_lon = -122.0; c.work_lat = 37.1; c.work_lon = -122.1; c.work_radius_m = 300;
+        CHECK(place(c, 37.1010, -122.1) == 2);                          // ~110 m from work
+        CHECK(place(c, 37.0002, -122.0) == 1);                          // ~22 m from home
+        CHECK(place(c, 37.5, -122.5) == 0);                             // neither
+        TripLog::Cfg o; o.home_lat = 37.0; o.home_lon = -122.0; o.home_radius_m = 500; o.work_lat = 37.004; o.work_lon = -122.0; o.work_radius_m = 500;   // ~445 m apart: they overlap
+        CHECK(place(o, 37.0035, -122.0) == 2 && place(o, 37.0010, -122.0) == 1);
+        TripLog::Cfg w; w.work_lat = 37.1; w.work_lon = -122.1;
+        CHECK(place(w, 37.1, -122.1) == 2 && place(w, 37.0, -122.0) == 0);
+        Record m1, m2; m1.kind = m2.kind = Record::CHARGE; m1.place = -1; m2.place = 2; CHECK(mergeRecords(m1, m2).place == 2);
     }
 
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :

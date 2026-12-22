@@ -83,7 +83,8 @@ label.rate input{width:64px;font:inherit;color:var(--text-primary);background:va
 <header><h1>F-150 Lightning: trips and charges</h1><span class="sub" id="asof"></span>
 <div class="controls"><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
 <label class="rate" title="Electricity price at home, per kWh">Home $<input id="rateHome" type="number" step="0.01" min="0" placeholder="0.13"></label>
-<label class="rate" title="Price away from home (public chargers), per kWh">Away $<input id="rateAway" type="number" step="0.01" min="0" placeholder="0.48"></label>
+<label class="rate" title="Electricity price at work, per kWh (0 if it is free)">Work $<input id="rateWork" type="number" step="0.01" min="0" placeholder="0.00"></label>
+<label class="rate" title="Price anywhere else (public chargers), per kWh">Away $<input id="rateAway" type="number" step="0.01" min="0" placeholder="0.48"></label>
 <button id="theme" title="Light / dark">Theme</button></div></header>
 <div id="app"></div>
 <div class="tip" id="tip"></div>
@@ -98,7 +99,7 @@ const tstr=s=>s?dt(s).toLocaleString(undefined,{month:'short',day:'numeric',hour
 const hm=s=>{if(!(s>0))return '\u2014';const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?h+' h '+String(m).padStart(2,'0')+' m':m+' min'};
 const temp=c=>c==null||c<=-100?null:c;   // the bridge writes -999 for "never read"
 const FLAGS=[[1,'power sign unsure'],[2,'power lost mid-record'],[4,'distance disagrees with odometer'],[8,'GPS track cut'],[16,'little power data']];
-const HASH=location.hash.slice(1).split(/[&,;]/).filter(Boolean);   // #light, #dark, #open (every detail row), #rates=0.13/0.48 (home/away) -- e.g. #dark&open
+const HASH=location.hash.slice(1).split(/[&,;]/).filter(Boolean);   // #light, #dark, #open (every detail row), #rates=0.13/0/0.48 (home/work/away) -- e.g. #dark&open
 for(const h of HASH)if(h==='light'||h==='dark')document.documentElement.dataset.theme=h;
 document.getElementById('theme').onclick=()=>{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark'};
 
@@ -110,13 +111,14 @@ function trip(d){const x=d.data||{};const odo=x.odo_end_km>=0&&x.odo_start_km>=0
     mph:mi>0&&d.duration_s>0?mi/(d.duration_s/3600):null,tAvg:ts!=null&&te!=null?F((ts+te)/2):ts!=null?F(ts):te!=null?F(te):null,
     distErr:odo>0.5&&mi>0?(mi-odo)/odo:null,energyErr:counter>0.3?(net-counter)/counter:null,soc:x.soc_start>=0&&x.soc_end>=0?x.soc_start-x.soc_end:null}}
 const num=v=>typeof v==='number'&&isFinite(v)?v:null;
-const RATES={home:()=>num(parseFloat(localStorage.getItem('rateHome'))),away:()=>num(parseFloat(localStorage.getItem('rateAway')))};
+const rate=k=>num(parseFloat(localStorage.getItem(k))),RATES={home:()=>rate('rateHome'),work:()=>rate('rateWork'),away:()=>rate('rateAway')};
 function charge(d){const x=d.data||{};const soc=x.soc_start>=0&&x.soc_end>=0?x.soc_end-x.soc_start:null;
-  const wall=num(x.kwh_wall),kwh=x.kwh_pack||0,home=num(x.at_home),dc=num(x.is_dc);
-  const billed=wall!=null&&wall>0?wall:kwh,rate=home===0?RATES.away():RATES.home();   // AC: what the station metered; DC: the pack's figure (the station bills a little more)
-  return {d,kwh,counter:x.kwh_by_counter,soc,wall,loss:wall>0.3&&kwh>0?(wall-kwh)/wall:null,home,dc,
+  const wall=num(x.kwh_wall),kwh=x.kwh_pack||0,dc=num(x.is_dc);
+  const place=num(x.place)!=null?num(x.place):num(x.at_home);   // 1 home, 2 work, 0 elsewhere (at_home: the first version, home / away only)
+  const billed=wall!=null&&wall>0?wall:kwh,r=place===2?RATES.work():place===0?RATES.away():RATES.home();   // AC: what the station metered; DC: the pack's figure (the station bills a little more)
+  return {d,kwh,counter:x.kwh_by_counter,soc,wall,loss:wall>0.3&&kwh>0?(wall-kwh)/wall:null,place,dc,
     type:dc===1?'DC fast':dc===0?(x.chargers>=2?'AC, 2 chargers':x.chargers===1?'AC, 1 charger':'AC'):'\u2014',
-    place:home===1?'Home':home===0?'Away':'\u2014',cost:rate!=null&&billed>0?billed*rate:null,costGuess:home==null}}
+    place:place===1?'Home':place===2?'Work':place===0?'Away':'\u2014',cost:r!=null&&billed>0?billed*r:null,costGuess:place==null}}
 function flags(d){const out=[];FLAGS.forEach(([b,t])=>{if(d.flags&b)out.push(t)});if(d.truncated&&!(d.flags&2))out.push('cut short');if(d.wall_est)out.push('start time estimated');return out}
 function flagCell(d){const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
 function pct(v){return v==null?'\u2014':(v>0?'+':'')+fmt(v*100,1)+'%'}
@@ -222,8 +224,8 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));const 
   app.querySelectorAll('tr.row').forEach(r=>r.onclick=()=>{const id=r.dataset.id,d=app.querySelector(`tr.detail[data-for="${id}"]`);
     if(OPEN.has(id)){OPEN.delete(id);d.hidden=true;r.classList.remove('open')}else{OPEN.add(id);d.hidden=false;r.classList.add('open')}});
   barChart($('#bars'),T,avg);scatter($('#scat'),T)}
-{const r=HASH.find(h=>h.startsWith('rates='));if(r){const[a,b]=r.slice(6).split('/');if(a)localStorage.setItem('rateHome',a);if(b)localStorage.setItem('rateAway',b)}}
-for(const k of['rateHome','rateAway']){const el=document.getElementById(k);el.value=localStorage.getItem(k)||'';el.oninput=()=>{if(el.value==='')localStorage.removeItem(k);else localStorage.setItem(k,el.value);render()}}
+{const r=HASH.find(h=>h.startsWith('rates='));if(r){const v=r.slice(6).split('/');['rateHome','rateWork','rateAway'].forEach((k,i)=>{if(v[i])localStorage.setItem(k,v[i])})}}
+for(const k of['rateHome','rateWork','rateAway']){const el=document.getElementById(k);el.value=localStorage.getItem(k)||'';el.oninput=()=>{if(el.value==='')localStorage.removeItem(k);else localStorage.setItem(k,el.value);render()}}
 async function refresh(){try{const r=await fetch('api/records',{cache:'no-store'});ALL=await r.json();$('#asof').textContent=`${ALL.length} records \u00b7 updated ${new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}`;render()}
   catch(e){$('#asof').textContent='could not load the data: '+e}}
 $('#range').onchange=render;addEventListener('resize',()=>{clearTimeout(window._rt);window._rt=setTimeout(render,150)});
