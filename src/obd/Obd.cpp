@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <initializer_list>
 #include <dirent.h>
 #include <fcntl.h>
 #include <iostream>
@@ -478,6 +479,7 @@ struct Poller::Impl {
                     snap.port = p; snap.port_present = true; snap.adapter_ok = true;
                 }
                 log("adapter ready on " + p);
+                if (!adapterCheck("connected", {"ATI", "STI", "STSLCS", "ATRV"})) { elm.close(); continue; }
                 last_any_reply_ms = nowMs();
             }
             if (!running) return;
@@ -515,9 +517,18 @@ struct Poller::Impl {
         awake = (last_any_reply_ms != 0) && (n - last_any_reply_ms < 10000);
         if (was_awake != awake) {
             log(awake ? "vehicle awake" : "vehicle asleep (no module answered for 10 s)");
+            if (!awake) {
+                log("last request before the silence: " + last_req + " -> '" + (last_reply.empty() ? std::string("(nothing)") : last_reply) + "'");
+                if (!adapterCheck("the truck went silent", {"ATRV", "STSLCS"})) return false;
+                next_volt_ms = n + 5 * 60 * 1000;
+            } else if (!adapterCheck("the truck answered again", {"ATRV"})) return false;
             if (awake) for (auto& rs : table) { rs.first_tried_ms = 0; if (rs.def.interval_s > 10) rs.next_due_ms = 0; }   // re-ask the slow DIDs now; restart the 48F9 fallback clock
             std::lock_guard<std::mutex> lk(mtx);
             snap.vehicle_awake = awake;
+        }
+        if (!awake && n >= next_volt_ms) {   // the voltage at the port while silent: ~14.7 V = the truck's 12 V supply still on (charging), ~12.x = off
+            next_volt_ms = n + 5 * 60 * 1000;
+            if (!adapterCheck("still silent", {"ATRV"})) return false;
         }
         if (!awake) {
             // slow single probe every 10 s, taking turns: the BCM, the BECM and the charger module. Asking only the BCM missed a BECM or charger
@@ -567,6 +578,20 @@ struct Poller::Impl {
 
     unsigned alt_toggle = 0;
     int64_t next_tester_ms = 0; bool tester_logged = false;
+    std::string last_req, last_reply;    // the most recent request and the adapter's reply to it, for the log line when the truck goes silent
+    int64_t next_volt_ms = INT64_MAX;
+
+    // Ask the adapter about itself and log the answers: identity (ATI, STI on an OBDLink/STN chip), its sleep triggers (STSLCS) and the voltage
+    // it sees at the port (ATRV). Read-only: nothing is sent to the truck. Did the adapter or the truck stop the replies ~14 min after lock?
+    // An ELM327 clone answers "?" to the ST commands. False only on a hard I/O error.
+    bool adapterCheck(const char* why, std::initializer_list<const char*> cmds) {
+        for (const char* c : cmds) {
+            std::string r;
+            if (!elm.command(c, r, 1500, opt.log_raw, opt.log_prefix)) return false;
+            log(std::string("adapter check (") + why + "): " + c + " -> '" + r + "'");
+        }
+        return true;
+    }
     int last_dc_status = -1;
 
     // UDS tester present to every OBD module at once (functional 7DF), positive reply suppressed (3E 80): nothing answers, so the ELM waits its
@@ -598,6 +623,7 @@ struct Poller::Impl {
         char reqbuf[16]; snprintf(reqbuf, sizeof reqbuf, "22%04X", did);
         std::string reply;
         if (!elm.command(reqbuf, reply, 1000, opt.log_raw, opt.log_prefix)) return false;
+        last_req = std::string(mod3) + " " + reqbuf; last_reply = reply.substr(0, 120);
         std::vector<uint8_t> payload;
         int r = parseReply(reply, did, payload);
         int64_t n = nowMs();
