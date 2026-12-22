@@ -91,6 +91,7 @@ struct Config {
     double ev_pack_sign        = 1.0;     // +1: pack_a positive = discharge (the assumed convention, still UNVERIFIED on a real truck); -1 flips it for trip/charge energy math
     std::string trip_log_dir   = "/var/lib/aa-bridge";   // trips.db (trip and charge records, GPS tracks queued for upload, the in-progress checkpoint) lives here
     int  trip_park_s           = 120;     // a trip ends after this long without movement
+    int  trip_resume_s         = 300;     // a trip or charge left open by a service restart within this long (same boot) carries on as the same record instead of ending as "power-loss"; 0 = off
     int  trip_merge_gap_s      = 14400;   // consecutive trips (or charge sessions) that start within this long of the previous one's end are ONE record ("from start", like a car's trip counter); 0 = off. Keep the uploader's hold_s at least this long (telemetry.conf)
     // Places for the charge log's "home / work / away": one line each, repeatable, "home=lat,lon" or "work=lat,lon" with an optional radius in metres as a third
     // value (default 150), e.g. home=34.33,-78.16 / home=35.67,-78.60,200 / work=35.82,-78.60. Only the answer (which place) is stored and uploaded, never a position.
@@ -299,6 +300,7 @@ struct Config {
             else if (key == "ev_pack_sign") c.ev_pack_sign = (std::stod(val) < 0 ? -1.0 : 1.0);
             else if (key == "trip_log_dir") c.trip_log_dir = val;
             else if (key == "trip_park_s") c.trip_park_s = std::max(10, std::stoi(val));
+            else if (key == "trip_resume_s") c.trip_resume_s = std::max(0, std::stoi(val));
             else if (key == "trip_merge_gap_s") c.trip_merge_gap_s = std::max(0, std::stoi(val));
             else if (key == "home" || key == "work") {
                 Place p; p.kind = key == "home" ? 1 : 2; char extra = 0;

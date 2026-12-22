@@ -91,7 +91,10 @@ public:
     Record currentCharge() const;
 
     std::string checkpoint() const;             // text form of whatever is open ("" if nothing)
-    bool restore(const std::string& text);      // an open record from before a power loss is finished as POWER_LOSS and queued for drain(); true if there was one
+    // An open record from before a power loss is finished as POWER_LOSS and queued for drain(); true if there was one. A record from THIS boot whose checkpoint is at
+    // most resume_ms old (now_ms: the same steady clock as the snapshots) was cut short by a service restart, not a power loss: it is opened again and carries on,
+    // the seconds in between simply not counted (coverage shows them). *resumed (if given) = how many records were reopened.
+    bool restore(const std::string& text, int64_t now_ms = 0, int64_t resume_ms = 0, int* resumed = nullptr);
     void flush(int64_t wall_s);                 // clean shutdown: finish what is open
 
 private:
@@ -111,6 +114,7 @@ private:
     int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0;
 
     Record live(const Open& o, bool with_track) const;          // the record as it stands now, derived fields filled in
+    Open reopen(const Record& r, int64_t now_ms) const;          // live() backwards: the running sums from a checkpointed record
     void startTrip(const obd::Snapshot& s, int64_t wall_s);
     void startCharge(const obd::Snapshot& s, int64_t wall_s);
     void feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt);

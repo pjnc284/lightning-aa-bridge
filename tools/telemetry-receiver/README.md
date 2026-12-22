@@ -40,3 +40,11 @@ The receiver never logs request bodies or the Authorization header (locations an
     python dashboard.py --data /srv/aa-bridge      # then open http://127.0.0.1:8098/
 
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
+
+## Importing a hand-kept charge log
+
+`import_charge_log.py` turns a charge log kept in a spreadsheet (pasted as tab-separated text) into charge records the dashboard shows next to the bridge's own:
+
+    python import_charge_log.py --log charge-log.tsv --data /srv/aa-bridge --home "Home A" --home "Home B" --work "Office" --clean
+
+Columns, in order: date, location, odometer (mi), start %, end %, % added, time (hours or h:mm), kWh billed, cost/kWh, cost, DC fast cost, kWh to battery. `--home` and `--work` name the places (the first `--home` is Home 1); any other location is a public DC fast charger unless named with `--ac`. The records are `charge/log-<date>-<n>.json` with `"source": "log"`: the dashboard shows the date only (the log has no time of day) and what was paid, in place of the rate boxes. Running it again with `--clean` replaces them.

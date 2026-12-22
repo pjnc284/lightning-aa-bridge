@@ -6,6 +6,7 @@
 #include <cstdio>
 #include "AnnexB.h"
 #include "../Trace.h"
+#include "../ExitHook.h"
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
 #include <fstream>
@@ -153,7 +154,7 @@ void MdSession::checkSilence() {
     // Last resort: if the reader is STILL stuck 8 s later (the unbind did not wake it), a process restart is the one thing that surely re-enumerates USB from scratch
     // (systemd Restart=always; startup tears the gadget down and rebuilds it). Never reached in tests (the reader returns at once there).
     for (int i = 0; i < 80 && !reader_done_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    if (!reader_done_ && config_.truck_silence_exit) { ERR("reader still blocked 8 s after the truck was declared dead: exiting so the service restarts and USB is re-enumerated"); std::cout.flush(); std::_Exit(3); }
+    if (!reader_done_ && config_.truck_silence_exit) { ERR("reader still blocked 8 s after the truck was declared dead: exiting so the service restarts and USB is re-enumerated"); std::cout.flush(); app::runBeforeExit(); std::cout.flush(); std::_Exit(3); }   // the hook saves what must survive (the open trip or charge)
 }
 
 void MdSession::endSession(const std::string& why) {

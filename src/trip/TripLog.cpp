@@ -413,11 +413,33 @@ std::string TripLog::checkpoint() const {
     return o;
 }
 
-bool TripLog::restore(const std::string& text) {
+TripLog::Open TripLog::reopen(const Record& r, int64_t now_ms) const {
+    Open o; o.active = true; o.r = r; o.r.end_reason.clear();
+    const int64_t elapsed = std::max<int64_t>(1, r.end_mono_ms - r.start_mono_ms);
+    o.covered_ms = (int64_t)std::llround(std::clamp(r.coverage, 0.0, 1.0) * (double)elapsed);
+    o.last_tick_ms = now_ms; o.last_point_ms = r.end_mono_ms;       // last_pack_at stays 0: the first new power sample after the gap starts a fresh integration
+    if (r.t_ext_avg_c > -900) { o.t_ext_ms = (double)elapsed; o.t_ext_sum = r.t_ext_avg_c * o.t_ext_ms; }
+    if (r.kind == Record::TRIP) o.dist_m = r.dist_km * 1000.0;
+    else {
+        o.net_kwh_in = r.kwh_pack; o.chg_ms = (int64_t)std::llround(r.charge_s * 1000.0); o.pre_ms = (int64_t)std::llround(r.precond_s * 1000.0);
+        if (r.evse_v_avg > 0) { o.evse_v_n = std::max<int64_t>(1, (int64_t)std::llround(elapsed / 1000.0)); o.evse_v_sum = r.evse_v_avg * (double)o.evse_v_n; }   // one reading a second
+        if (r.evse_a_avg > 0 && o.chg_ms > 0) { o.evse_a_ms = (double)o.chg_ms; o.evse_a_sum = r.evse_a_avg * o.evse_a_ms; }
+    }
+    return o;
+}
+
+bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms, int* resumed) {
     bool any = false; size_t pos = 0;
+    if (resumed) *resumed = 0;
     while ((pos = text.find("[record]\n", pos)) != std::string::npos) {
         pos += 9; const size_t end = text.find("[end]\n", pos); if (end == std::string::npos) break;
         Record r; if (parseRecord(text.substr(pos, end - pos), r)) {
+            Open& slot = r.kind == Record::TRIP ? trip_ : charge_;
+            if (resume_ms > 0 && now_ms > 0 && r.boot_id == cfg_.boot_id && now_ms >= r.end_mono_ms && now_ms - r.end_mono_ms <= resume_ms && !trip_.active && !charge_.active) {
+                slot = reopen(r, now_ms); last_now_ = 0;                // a service restart a moment ago: carry on with it
+                if (resumed) ++*resumed;
+                pos = end + 6; continue;
+            }
             r.end_reason = "power-loss"; r.flags |= F_POWER_LOSS;
             if (r.kind == Record::TRIP ? r.dist_km * 1000.0 >= cfg_.min_trip_m : r.charge_s >= 60) { done_.push_back(std::move(r)); any = true; }
         }

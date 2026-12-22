@@ -674,6 +674,7 @@ struct Poller::Impl {
         else v = std::min(99.9, (sum_dist_m / M_PER_MILE) / sum_energy_kwh);                   // tiny positive energy (coasting) -> capped, still a number
         { std::lock_guard<std::mutex> lk(mtx);
           snap.mi_per_kwh_30s.v = v; snap.mi_per_kwh_30s.at_ms = n; snap.mi_per_kwh_30s.ok = ok; }
+        if (last_summary_ms == 0) last_summary_ms = n - 40000;                                     // the first line after 20 s (at start it has nothing to say), then once a minute
         if (n - last_summary_ms >= 60000) {                                                     // one decoded line a minute (the raw log is ~80k lines a drive)
             last_summary_ms = n; Snapshot s; { std::lock_guard<std::mutex> lk(mtx); s = snap; }
             char b[320]; snprintf(b, sizeof b, "summary: kW %.1f (V %.0f A %.1f%s) soc %.1f%% kWh %.1f eff30 %.1f tpack %.0fC lv %.2fV %.0fA %.0f%% chg %d thm %d speed %.1f m/s%s replies %u",

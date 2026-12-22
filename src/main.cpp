@@ -24,6 +24,10 @@
 #include "trip/TripCounters.h"
 #include "trip/TripView.h"
 #include "trip/AsyncWriter.h"
+#include "ExitHook.h"
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <ctime>
 #include "ui/UiController.h"
 #include "ui/Image.h"
@@ -279,18 +283,35 @@ int main(int argc, char* argv[]) {
         { std::ifstream bf("/proc/sys/kernel/random/boot_id"); std::string b; std::getline(bf, b); b.erase(std::remove(b.begin(), b.end(), '-'), b.end()); tc.boot_id = b.empty() ? "unknownboot" : b; }
         tlog = std::make_unique<trip::TripLog>(tc); boot_id = tc.boot_id;
         counters.parse(tstore->readCounters());
-        if (tlog->restore(tstore->readCheckpoint())) {                  // a trip or charge was open when the power went: keep what we know of it
+        const int64_t mono_now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();   // the snapshots' clock
+        int resumed = 0;
+        if (tlog->restore(tstore->readCheckpoint(), mono_now, (int64_t)config.trip_resume_s * 1000, &resumed)) {   // a trip or charge was open when the power went: keep what we know of it
             bool counted = false;
             for (const trip::Record& r : tlog->drain()) { std::cout << "[Trip] recovered after a power loss: " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << std::endl; tstore->append(r); counted |= counters.add(r); }
             if (counted) tstore->writeCounters(counters.serialize());   // before the checkpoint goes: never counted twice, never lost
         }
-        tstore->writeCheckpoint("");
+        if (resumed) {                                                   // the service restarted a moment ago (same boot): the open trip or charge carries on
+            const trip::Record cur = tlog->tripOpen() ? tlog->currentTrip() : tlog->currentCharge();
+            std::cout << "[Trip] carrying on with " << (cur.kind == trip::Record::TRIP ? "trip " : "charge ") << cur.id << " after a restart (" << (mono_now - cur.end_mono_ms) / 1000 << " s gap)" << std::endl;
+        }
+        tstore->writeCheckpoint(tlog->checkpoint());                     // "" unless a record carries on
         uictl->setTripCounterReset([&counter_reset](int which) { if (which == 0 || which == 1) counter_reset.fetch_or(1u << which); });
         uictl->setTrackLookup([&tstore](const std::string& id, std::vector<trip::Point>& out) { return tstore && tstore->track(id, out); });
         std::cout << "[Trip] trip and charge log in " << config.trip_log_dir << std::endl;
     }
+    // A restart that leaves with std::_Exit (the truck-silence last resort) skips the shutdown below: save the open trip or charge first, so the next start carries on with it.
+    std::atomic<bool> ckpt_now{false}; std::mutex ckpt_m; std::condition_variable ckpt_cv; bool ckpt_done = false;
+    if (tlog) app::setBeforeExit([&] {
+        ckpt_now = true;
+        std::unique_lock<std::mutex> l(ckpt_m); ckpt_cv.wait_for(l, std::chrono::milliseconds(2500), [&] { return ckpt_done; });
+    });
     while (g_running) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (tlog && ckpt_now.exchange(false)) {                                  // the exit hook asked: write the checkpoint now (behind anything already queued) and say when it is on disk
+            trip::TripStore* st = tstore.get(); const std::string ck = tlog->checkpoint();
+            if (!ck.empty()) std::cout << "[Trip] saving the open " << (tlog->tripOpen() ? "trip" : "charge") << " before the restart" << std::endl;
+            writer.post([st, ck, &ckpt_m, &ckpt_cv, &ckpt_done] { st->writeCheckpoint(ck); { std::lock_guard<std::mutex> l(ckpt_m); ckpt_done = true; } ckpt_cv.notify_all(); });
+        }
         if (obdp && ++tick % 10 == 0) {                                          // 1 Hz: ONE snapshot feeds the Energy page and the event detector
             const obd::Snapshot snap = obdp->snapshot();
             uictl->setEnergy(snap);
@@ -392,6 +413,7 @@ int main(int argc, char* argv[]) {
             }
         }
     }
+    app::setBeforeExit(nullptr);                                         // its captures live in this scope
     if (tlog) {                                                          // clean shutdown: finish what is open and write it before the writer drains
         tlog->flush(wallNow());
         bool counted = false;

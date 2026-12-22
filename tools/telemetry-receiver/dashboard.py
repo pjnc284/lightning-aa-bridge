@@ -118,11 +118,13 @@ function charge(d){const x=d.data||{};const soc=x.soc_start>=0&&x.soc_end>=0?x.s
   const wall=num(x.kwh_wall),kwh=x.kwh_pack||0,dc=num(x.is_dc);
   const place=num(x.place)!=null?num(x.place):num(x.at_home),pn=num(x.place_n);   // 1 home, 2 work, 0 elsewhere (at_home: the first version, home / away only); place_n: which one
   const billed=wall!=null&&wall>0?wall:kwh,r=place===2?RATES.work():place===0?RATES.away():RATES.home(place===1?pn:1);   // AC: what the station metered; DC: the pack's figure (the station bills a little more)
-  return {d,kwh,counter:x.kwh_by_counter,soc,wall,loss:wall>0.3&&kwh>0?(wall-kwh)/wall:null,place,dc,
+  const paid=num(x.cost_usd),loss=wall>0.3&&kwh>0?(wall-kwh)/wall:null,log=d.source==='log';   // paid: what the charge log says it cost
+  return {d,kwh,counter:x.kwh_by_counter,soc,wall,loss:loss!=null&&loss>=0&&loss<0.6?loss:null,place,dc,log,
     type:dc===1?'DC fast':dc===0?(x.chargers>=2?'AC, 2 chargers':x.chargers===1?'AC, 1 charger':'AC'):'\u2014',
-    place:place===1?homeName(pn):place===2?(pn>1?'Work '+pn:'Work'):place===0?'Away':'\u2014',cost:r!=null&&billed>0?billed*r:null,costGuess:place==null}}
-function flags(d){const out=[];FLAGS.forEach(([b,t])=>{if(d.flags&b)out.push(t)});if(d.truncated&&!(d.flags&2))out.push('cut short');if(d.wall_est)out.push('start time estimated');return out}
-function flagCell(d){const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
+    place:place===1?homeName(pn):place===2?(pn>1?'Work '+pn:'Work'):place===0?(x.station?'Away \u00b7 '+x.station:'Away'):'\u2014',
+    cost:paid!=null?paid:r!=null&&billed>0?billed*r:null,costGuess:paid==null&&place==null}}
+function flags(d){const out=[];if(d.source==='log')return out;FLAGS.forEach(([b,t])=>{if(d.flags&b)out.push(t)});if(d.truncated&&!(d.flags&2))out.push('cut short');if(d.wall_est)out.push('start time estimated');return out}
+function flagCell(d){if(d.source==='log')return '<span class="muted" title="Entered from your charge log; the time of day is not known">charge log</span>';const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
 function pct(v){return v==null?'\u2014':(v>0?'+':'')+fmt(v*100,1)+'%'}
 
 function showTip(e,html){tip.innerHTML=html;tip.style.display='block';const w=tip.offsetWidth,h=tip.offsetHeight;
@@ -179,7 +181,12 @@ function tripDetail(t){const x=t.d.data,dur=t.d.duration_s||0,mv=num(x.moving_s)
     ['Truck range estimate'],['Start \u2192 end',rs==null?unk:`${fmt(mi(rs),0)} \u2192 ${fmt(mi(re),0)} mi`],['Estimate used vs driven',used==null?unk:`${fmt(used,0)} vs ${fmt(t.mi,0)} mi`],
     ['Driven per estimated mile',used>0.5?fmt(t.mi/used*100,0)+'%':unk],
     ['Weather'],['Outside, average',temp(x.t_ext_avg_c)!=null?fmt(F(x.t_ext_avg_c),0)+' \u00b0F':unk],['Outside, start \u2192 end',tempPair(x.t_ext_start_c,x.t_ext_end_c)]],!('moving_s' in x))}
-function chargeDetail(c){const x=c.d.data,unk=UNK,acOnly='<span class="muted">AC only</span>',isDc=c.dc===1,n=(v,d,u)=>v==null?unk:fmt(v,d)+(u?' '+u:'');
+function logDetail(c){const x=c.d.data,odo=x.odo_start_km>0?x.odo_start_km*KM:null,price=num(x.price_kwh)||(c.cost>0&&x.kwh_billed>0?c.cost/x.kwh_billed:null);
+  return kv([['From your charge log'],['Station',x.station||'\u2014'],['Odometer',odo!=null?fmt(odo,1)+' mi':'\u2014'],['Battery',`${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%`],
+    ['Energy'],['Billed by the station',fmt(x.kwh_billed,2)+' kWh'],['Into the pack',c.kwh>0?fmt(c.kwh,1)+' kWh':'\u2014'],['Lost in charging',c.loss!=null?fmt(c.loss*100,1)+'%':'\u2014'],
+    ['Time and cost'],['Charging',hm(x.charge_s)],['Average power',x.avg_kw>0?fmt(x.avg_kw,1)+' kW':'\u2014'],['Price',price!=null?'$'+fmt(price,2)+' / kWh':'\u2014'],
+    ['Paid',c.cost!=null?(c.cost>0?'$'+fmt(c.cost,2):'free'):'\u2014']])}
+function chargeDetail(c){if(c.log)return logDetail(c);const x=c.d.data,unk=UNK,acOnly='<span class="muted">AC only</span>',isDc=c.dc===1,n=(v,d,u)=>v==null?unk:fmt(v,d)+(u?' '+u:'');
   return kv([['Energy'],['Into the pack',fmt(c.kwh,2)+' kWh'],['From the station',c.wall!=null?fmt(c.wall,2)+' kWh':c.dc===1?'<span class="muted">not measured on DC</span>':unk],
     ['Lost in charging',c.loss!=null?fmt(c.loss*100,1)+'%':isDc?acOnly:unk],['Truck energy counter',fmt(x.kwh_by_counter,1)+' kWh'],
     ['Power'],['Average / peak',`${fmt(x.avg_kw,1)} / ${fmt(x.peak_kw,1)} kW`],['Station',x.evse_v_avg>0?fmt(x.evse_v_avg,0)+' V':isDc?'DC':'\u2014'],['Amps drawn, average / max',isDc?acOnly:num(x.evse_a_avg)?`${fmt(x.evse_a_avg,0)} / ${fmt(x.evse_a_max,0)} A`:x.evse_a_max>0?`\u2014 / ${fmt(x.evse_a_max,0)} A`:unk],
@@ -214,11 +221,11 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
     <td>${pct(t.distErr)}</td><td>${pct(t.energyErr)}</td><td class="muted">${t.d.end_reason||''}</td><td>${flagCell(t.d)}</td></tr>
     <tr class="detail" data-for="${id}"${open?'':' hidden'}><td colspan="15"><div class="dgrid">${tripDetail(t)}</div></td></tr>`});
   h+='</tbody></table></div></div>';
-  h+=`<div class="card"><h2>Charges</h2><div class="sub">Newest first; click a session for its detail. kWh is the energy into the pack; "from station" is what the onboard chargers drew (AC only).</div><div class="scroll"><table><thead><tr>
+  h+=`<div class="card"><h2>Charges</h2><div class="sub">Newest first; click a session for its detail. kWh is the energy into the pack; "from station" is what the onboard chargers drew (AC only). Sessions from your charge log show what you paid; the rate boxes price the rest.</div><div class="scroll"><table><thead><tr>
     <th>Start</th><th>Type</th><th>Place</th><th>Duration</th><th>kWh into pack</th><th>From station</th><th>Loss</th><th>Battery</th><th>Avg kW</th><th>Peak kW</th><th>Cost</th><th>Ended</th><th>Data</th></tr></thead><tbody>`;
   if(!C.length)h+='<tr><td colspan="13" class="muted" style="text-align:center">No charges in this range</td></tr>';
   [...C].reverse().forEach(c=>{const x=c.d.data,id=c.d.id,open=OPEN.has(id);
-    h+=`<tr class="row${open?' open':''}" data-id="${id}"><td>${tstr(c.d.wall_start)}</td><td>${c.type}</td><td>${c.place}</td><td>${hm(x.charge_s||c.d.duration_s)}</td><td><b>${fmt(c.kwh,1)}</b></td>
+    h+=`<tr class="row${open?' open':''}" data-id="${id}"><td>${c.log?dt(c.d.wall_start).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):tstr(c.d.wall_start)}</td><td>${c.type}</td><td>${c.place}</td><td>${hm(x.charge_s||c.d.duration_s)}</td><td><b>${fmt(c.kwh,1)}</b></td>
     <td>${c.wall!=null?fmt(c.wall,1):'\u2014'}</td><td>${c.loss!=null?fmt(c.loss*100,0)+'%':'\u2014'}</td><td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%${x.soc_target>0?' <span class="muted">/ '+fmt(x.soc_target,0)+'</span>':''}</td>
     <td>${fmt(x.avg_kw,1)}</td><td>${fmt(x.peak_kw,1)}</td><td>${c.cost!=null?'$'+fmt(c.cost,2)+(c.costGuess?'<span class="muted">?</span>':''):'\u2014'}</td>
     <td class="muted">${c.d.end_reason||''}</td><td>${flagCell(c.d)}</td></tr>

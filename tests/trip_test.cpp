@@ -780,6 +780,42 @@ int main() {
               cr[0].end_reason == "power-loss" &&
               cr[0].kwh_pack > 0.5);
 
+        {
+            // ---- A service restart (same boot, a moment ago) carries the charge on as the same record
+            Sim a;                                                       // the same boot id as chg
+            const int64_t gap = 40000;
+            a.t = chg.t + gap; a.wall = chg.wall + gap / 1000;
+            int n = -1;
+            CHECK(!a.log.restore(cck, a.t, 300000, &n) && n == 1 && a.log.chargeOpen() && a.log.drain().empty());
+            const Record before = chg.log.currentCharge();
+            CHECK(a.log.currentCharge().id == before.id && near(a.log.currentCharge().kwh_pack, before.kwh_pack, 1e-6) && near(a.log.currentCharge().charge_s, before.charge_s, 1e-3));
+            a.go(cc, 200);                                               // 200 s more at 20 kW
+            In unplug; unplug.chg = obd::CHG_NOT_READY;
+            a.go(unplug, 15);
+            CHECK(a.done.size() == 1);
+            if (a.done.size() == 1) {
+                const Record& m = a.done[0];
+                CHECK(m.id == before.id && m.start_mono_ms == before.start_mono_ms && m.end_reason == "unplugged" && !(m.flags & F_POWER_LOSS));
+                CHECK(near(m.charge_s, before.charge_s + 200, 3));       // the gap is not counted as charging
+                CHECK(near(m.kwh_pack, before.kwh_pack + 20.0 * 200 / 3600, 0.08));
+                CHECK(m.coverage < 0.95 && m.coverage > 0.8);           // ... and it shows as a gap in the coverage
+                CHECK(near(m.evse_v_avg, 240, 0.5) && near(m.evse_a_avg, before.evse_a_avg, 0.5));
+            }
+            // too long ago, or another boot: a power loss as before
+            Sim old; old.t = chg.t + 400000; int n2 = -1;
+            CHECK(old.log.restore(cck, old.t, 300000, &n2) && n2 == 0 && !old.log.chargeOpen());
+            auto od = old.log.drain(); CHECK(od.size() == 1 && od[0].end_reason == "power-loss");
+            TripLog other(c2); int n3 = -1;
+            CHECK(other.restore(cck, chg.t + gap, 300000, &n3) && n3 == 0 && !other.chargeOpen());
+            // a resumed trip keeps its distance and track and adds to them
+            Sim d1; d1.go(driving(72, 18.0), 120);
+            const std::string tck = d1.log.checkpoint(); const Record tb = d1.log.currentTrip();
+            Sim d2; d2.t = d1.t + 30000; d2.wall = d1.wall + 30; int n4 = -1;
+            CHECK(!d2.log.restore(tck, d2.t, 300000, &n4) && n4 == 1 && d2.log.tripOpen());
+            d2.go(driving(72, 18.0), 120);
+            CHECK(d2.log.currentTrip().id == tb.id && near(d2.log.currentTrip().dist_km, tb.dist_km + 2.4, 0.05) && d2.log.currentTrip().kwh_out > tb.kwh_out + 0.5);
+        }
+
         Sim idle;
         idle.go(In(), 10);
         CHECK(idle.log.checkpoint().empty());
