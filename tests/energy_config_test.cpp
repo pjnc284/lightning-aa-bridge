@@ -33,6 +33,16 @@ int main() {
         Config c = Config::load(f);                              // bad numbers keep their defaults; the other lines still apply
         CHECK(c.toast_ms == 6000 && c.ev_lv_low_v == 11.8 && c.ev_batt_levels == "25");
     }
+    put(f, "home=34.334733, -78.162087\nhome=35.678047,-78.601817,250\nwork=35.821625,-78.609702\nhome=91,0\nwork=35.8\nhome=1,2,3,4\n");
+    {   // places: repeatable lines, an optional radius; a bad line is skipped and the rest still apply
+        Config c = Config::load(f);
+        CHECK(c.places.size() == 3);
+        if (c.places.size() == 3) {
+            CHECK(c.places[0].kind == 1 && c.places[0].lat == 34.334733 && c.places[0].lon == -78.162087 && c.places[0].radius_m == 150);
+            CHECK(c.places[1].kind == 1 && c.places[1].radius_m == 250 && c.places[2].kind == 2 && c.places[2].lon == -78.609702);
+        }
+        CHECK(Config().places.empty());
+    }
     std::printf(fails ? "ENERGY CONFIG TEST FAILED (%d)\n" : "ENERGY CONFIG TEST PASSED (ALL PASSED)\n", fails);
     return fails ? 1 : 0;
 }

@@ -999,7 +999,7 @@ int main() {
         CHECK(s.done.size() == 1 && s.done[0].climb_m == -1 && s.done[0].range_start_km == -1 && s.done[0].cell_v_min == -1 && s.done[0].lv_v_min == -1);
     }
     {   // ---- AC charge on both onboard chargers at home: energy from the wall, average amps, the station's offer, time to the target
-        TripLog::Cfg c; c.home_lat = 37.0; c.home_lon = -122.0; c.home_radius_m = 150;
+        TripLog::Cfg c; c.places = {{1, 37.0, -122.0, 150}};
         Sim s(c); s.use_veh = true; s.veh.lat.set(37.0005, s.t); s.veh.lon.set(-122.0, s.t);        // ~55 m from home
         In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -17; ch.evse_v = 240; ch.evse_a = 40; ch.evse_a2 = 40; ch.pilot = 80; ch.soc = 79; ch.soc_target = 80;
         for (int i = 0; i < 600; ++i) { s.veh.lat.set(37.0005, s.t); s.veh.lon.set(-122.0, s.t); if (i == 400) ch.soc = 80; s.step(ch); }
@@ -1013,7 +1013,7 @@ int main() {
         }
     }
     {   // ---- DC fast charge away from home: DC, no wall energy, the SOC where the power tapered
-        TripLog::Cfg c; c.home_lat = 37.0; c.home_lon = -122.0;
+        TripLog::Cfg c; c.places = {{1, 37.0, -122.0, 150}};
         Sim s(c); s.use_veh = true;
         In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -150; ch.dc = 1; ch.evse_v = 0; ch.evse_a = 0; ch.soc = 30; ch.soc_target = 90;
         for (int i = 0; i < 300; ++i) { s.veh.lat.set(38.0, s.t); s.veh.lon.set(-121.0, s.t); ch.soc = 30 + i * 0.1; if (i >= 200) ch.kw = -100; s.step(ch); }
@@ -1037,17 +1037,18 @@ int main() {
             In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -7;
             for (int i = 0; i < 120; ++i) { s.veh.lat.set(lat, s.t); s.veh.lon.set(lon, s.t); s.step(ch); }
             In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
-            return s.done.size() == 1 ? s.done[0].place : -9.0;
+            return s.done.size() == 1 ? s.done[0].place * 10 + std::max(0.0, s.done[0].place_n) : -9.0;   // e.g. 12 = the second home, 21 = work
         };
-        TripLog::Cfg c; c.home_lat = 37.0; c.home_lon = -122.0; c.work_lat = 37.1; c.work_lon = -122.1; c.work_radius_m = 300;
-        CHECK(place(c, 37.1010, -122.1) == 2);                          // ~110 m from work
-        CHECK(place(c, 37.0002, -122.0) == 1);                          // ~22 m from home
+        TripLog::Cfg c; c.places = {{1, 37.0, -122.0, 150}, {2, 37.1, -122.1, 300}, {1, 36.0, -121.0, 150}};   // two homes and work
+        CHECK(place(c, 37.1010, -122.1) == 21);                          // ~110 m from work
+        CHECK(place(c, 37.0002, -122.0) == 11);
+        CHECK(place(c, 36.0003, -121.0) == 12);                         // the second home                          // ~22 m from home
         CHECK(place(c, 37.5, -122.5) == 0);                             // neither
-        TripLog::Cfg o; o.home_lat = 37.0; o.home_lon = -122.0; o.home_radius_m = 500; o.work_lat = 37.004; o.work_lon = -122.0; o.work_radius_m = 500;   // ~445 m apart: they overlap
-        CHECK(place(o, 37.0035, -122.0) == 2 && place(o, 37.0010, -122.0) == 1);
-        TripLog::Cfg w; w.work_lat = 37.1; w.work_lon = -122.1;
-        CHECK(place(w, 37.1, -122.1) == 2 && place(w, 37.0, -122.0) == 0);
-        Record m1, m2; m1.kind = m2.kind = Record::CHARGE; m1.place = -1; m2.place = 2; CHECK(mergeRecords(m1, m2).place == 2);
+        TripLog::Cfg o; o.places = {{1, 37.0, -122.0, 500}, {2, 37.004, -122.0, 500}};   // ~445 m apart: they overlap
+        CHECK(place(o, 37.0035, -122.0) == 21 && place(o, 37.0010, -122.0) == 11);
+        TripLog::Cfg w; w.places = {{2, 37.1, -122.1, 150}};
+        CHECK(place(w, 37.1, -122.1) == 21 && place(w, 37.0, -122.0) == 0);
+        Record m1, m2; m1.kind = m2.kind = Record::CHARGE; m1.place = -1; m2.place = 1; m2.place_n = 2; CHECK(mergeRecords(m1, m2).place == 1 && mergeRecords(m1, m2).place_n == 2);
     }
 
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :

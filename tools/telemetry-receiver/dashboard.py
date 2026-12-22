@@ -82,9 +82,7 @@ label.rate input{width:64px;font:inherit;color:var(--text-primary);background:va
 <body><div class="viz-root">
 <header><h1>F-150 Lightning: trips and charges</h1><span class="sub" id="asof"></span>
 <div class="controls"><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
-<label class="rate" title="Electricity price at home, per kWh">Home $<input id="rateHome" type="number" step="0.01" min="0" placeholder="0.13"></label>
-<label class="rate" title="Electricity price at work, per kWh (0 if it is free)">Work $<input id="rateWork" type="number" step="0.01" min="0" placeholder="0.00"></label>
-<label class="rate" title="Price anywhere else (public chargers), per kWh">Away $<input id="rateAway" type="number" step="0.01" min="0" placeholder="0.48"></label>
+<span id="rates" style="display:contents"></span>
 <button id="theme" title="Light / dark">Theme</button></div></header>
 <div id="app"></div>
 <div class="tip" id="tip"></div>
@@ -111,14 +109,18 @@ function trip(d){const x=d.data||{};const odo=x.odo_end_km>=0&&x.odo_start_km>=0
     mph:mi>0&&d.duration_s>0?mi/(d.duration_s/3600):null,tAvg:ts!=null&&te!=null?F((ts+te)/2):ts!=null?F(ts):te!=null?F(te):null,
     distErr:odo>0.5&&mi>0?(mi-odo)/odo:null,energyErr:counter>0.3?(net-counter)/counter:null,soc:x.soc_start>=0&&x.soc_end>=0?x.soc_start-x.soc_end:null}}
 const num=v=>typeof v==='number'&&isFinite(v)?v:null;
-const rate=k=>num(parseFloat(localStorage.getItem(k))),RATES={home:()=>rate('rateHome'),work:()=>rate('rateWork'),away:()=>rate('rateAway')};
+const rate=k=>num(parseFloat(localStorage.getItem(k)));
+const homeKey=n=>n>1?'rateHome'+n:'rateHome';   // home 1 keeps the plain key; a home without its own rate uses home 1's
+let HOMES=1;                                      // how many homes the records name (place_n), for the labels and the rate boxes
+const RATES={home:n=>rate(homeKey(n||1))??rate('rateHome'),work:()=>rate('rateWork'),away:()=>rate('rateAway')};
+const homeName=n=>HOMES>1?'Home '+(n||1):'Home';
 function charge(d){const x=d.data||{};const soc=x.soc_start>=0&&x.soc_end>=0?x.soc_end-x.soc_start:null;
   const wall=num(x.kwh_wall),kwh=x.kwh_pack||0,dc=num(x.is_dc);
-  const place=num(x.place)!=null?num(x.place):num(x.at_home);   // 1 home, 2 work, 0 elsewhere (at_home: the first version, home / away only)
-  const billed=wall!=null&&wall>0?wall:kwh,r=place===2?RATES.work():place===0?RATES.away():RATES.home();   // AC: what the station metered; DC: the pack's figure (the station bills a little more)
+  const place=num(x.place)!=null?num(x.place):num(x.at_home),pn=num(x.place_n);   // 1 home, 2 work, 0 elsewhere (at_home: the first version, home / away only); place_n: which one
+  const billed=wall!=null&&wall>0?wall:kwh,r=place===2?RATES.work():place===0?RATES.away():RATES.home(place===1?pn:1);   // AC: what the station metered; DC: the pack's figure (the station bills a little more)
   return {d,kwh,counter:x.kwh_by_counter,soc,wall,loss:wall>0.3&&kwh>0?(wall-kwh)/wall:null,place,dc,
     type:dc===1?'DC fast':dc===0?(x.chargers>=2?'AC, 2 chargers':x.chargers===1?'AC, 1 charger':'AC'):'\u2014',
-    place:place===1?'Home':place===2?'Work':place===0?'Away':'\u2014',cost:r!=null&&billed>0?billed*r:null,costGuess:place==null}}
+    place:place===1?homeName(pn):place===2?(pn>1?'Work '+pn:'Work'):place===0?'Away':'\u2014',cost:r!=null&&billed>0?billed*r:null,costGuess:place==null}}
 function flags(d){const out=[];FLAGS.forEach(([b,t])=>{if(d.flags&b)out.push(t)});if(d.truncated&&!(d.flags&2))out.push('cut short');if(d.wall_est)out.push('start time estimated');return out}
 function flagCell(d){const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
 function pct(v){return v==null?'\u2014':(v>0?'+':'')+fmt(v*100,1)+'%'}
@@ -187,7 +189,8 @@ function chargeDetail(c){const x=c.d.data,unk=UNK,acOnly='<span class="muted">AC
     ['Lowest module voltage',n(num(x.cell_v_min),3,'V')],['Module SOC spread at end',n(num(x.soc_spread_end),2,'%')],['Lowest 12 V',n(num(x.lv_v_min),1,'V')],
     ['Cost'],['Place',c.place],['Cost',c.cost!=null?'$'+fmt(c.cost,2)+(c.costGuess?' <span class="muted">(home rate: place unknown)</span>':''):'<span class="muted">set the rates at the top</span>']],!('is_dc' in x))}
 let ALL=[];
-function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0;
+function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
+  HOMES=Math.max(1,...ALL.filter(d=>d.kind==='charge'&&d.data&&d.data.place===1).map(d=>d.data.place_n||1));buildRates();const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0;
   const recs=ALL.filter(d=>!days||(d.wall_start||0)>=since),T=recs.filter(d=>d.kind==='trip').map(trip),C=recs.filter(d=>d.kind==='charge').map(charge);
   const app=$('#app');if(!recs.length){app.innerHTML='<div class="card empty">No trips or charges in this range yet.</div>';return}
   const miles=T.reduce((a,t)=>a+(t.mi||0),0),net=T.reduce((a,t)=>a+(t.net>0?t.net:0),0),regen=T.reduce((a,t)=>a+(t.d.data.kwh_regen||0),0),out=T.reduce((a,t)=>a+(t.d.data.kwh_out||0),0);
@@ -225,7 +228,13 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));const 
     if(OPEN.has(id)){OPEN.delete(id);d.hidden=true;r.classList.remove('open')}else{OPEN.add(id);d.hidden=false;r.classList.add('open')}});
   barChart($('#bars'),T,avg);scatter($('#scat'),T)}
 {const r=HASH.find(h=>h.startsWith('rates='));if(r){const v=r.slice(6).split('/');['rateHome','rateWork','rateAway'].forEach((k,i)=>{if(v[i])localStorage.setItem(k,v[i])})}}
-for(const k of['rateHome','rateWork','rateAway']){const el=document.getElementById(k);el.value=localStorage.getItem(k)||'';el.oninput=()=>{if(el.value==='')localStorage.removeItem(k);else localStorage.setItem(k,el.value);render()}}
+function buildRates(){   // Home (or Home 1, Home 2 ...), Work, Away; rebuilt only when the number of homes changes
+  const box=$('#rates'),want=String(HOMES);if(box.dataset.n===want)return;box.dataset.n=want;
+  const items=[];for(let n=1;n<=HOMES;n++)items.push([homeKey(n),homeName(n),'Electricity price at '+homeName(n).toLowerCase()+', per kWh'+(n>1?' (empty: the same as home 1)':''),'0.13']);
+  items.push(['rateWork','Work','Price at work, per kWh (0 if it is free)','0.00'],['rateAway','Away','Price anywhere else (public chargers), per kWh','0.48']);
+  box.innerHTML=items.map(([k,l,t,ph])=>`<label class="rate" title="${t}">${l} $<input id="${k}" type="number" step="0.01" min="0" placeholder="${ph}"></label>`).join('');
+  for(const [k] of items){const el=document.getElementById(k);el.value=localStorage.getItem(k)||'';el.oninput=()=>{if(el.value==='')localStorage.removeItem(k);else localStorage.setItem(k,el.value);render()}}}
+buildRates();
 async function refresh(){try{const r=await fetch('api/records',{cache:'no-store'});ALL=await r.json();$('#asof').textContent=`${ALL.length} records \u00b7 updated ${new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}`;render()}
   catch(e){$('#asof').textContent='could not load the data: '+e}}
 $('#range').onchange=render;addEventListener('resize',()=>{clearTimeout(window._rt);window._rt=setTimeout(render,150)});

@@ -19,6 +19,8 @@
 
 namespace trip {
 
+struct PlaceDef { int kind = 1; double lat = 0, lon = 0, radius_m = 150; };   // kind: 1 home, 2 work
+
 struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0; };
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16 };
@@ -55,7 +57,8 @@ struct Record {
     double evse_a_avg = 0, evse_offer_a = 0;      // AC: average amps drawn while charging; the most the station offered (pilot signal)
     double target_reached_s = -1;                 // charging time until the battery reached the target, -1 = never reached
     double taper_soc = -1;                        // DC: battery % where power fell below 80 % of the session's peak (for 30 s)
-    double place = -1;                            // where a charge happened: 1 home, 2 work (within their radius), 0 elsewhere, -1 unknown (neither set, or no position)
+    double place = -1;                            // where a charge happened: 1 home, 2 work (within its radius), 0 elsewhere, -1 unknown (no places set, or no position)
+    double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
     double coverage = 0;                          // fraction of the time with fresh pack power
     unsigned flags = 0;
     std::string end_reason;                       // trip: plugged | asleep | power-loss; charge: complete | unplugged | fault | power-loss
@@ -74,8 +77,7 @@ public:
         int max_gap_ms = 5000;          // longer gaps between power samples are not integrated
         size_t max_track_points = 20000;
         std::string boot_id;            // identifies this boot (record ids, and which checkpoint belongs to whom)
-        double home_lat = NAN, home_lon = NAN, home_radius_m = 150;   // where home and work are, for a charge's place (unset = not used)
-        double work_lat = NAN, work_lon = NAN, work_radius_m = 150;
+        std::vector<PlaceDef> places;   // home and work locations, for a charge's place (none = unknown)
     };
     explicit TripLog(Cfg c);
 
