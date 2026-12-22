@@ -63,6 +63,9 @@ public:
     // or stop() is called. Blocks. Returns when the session has ended.
     void run();
     std::function<void()> onTruckHeard;                                    // once per session, when the first bytes from the truck arrive: the USB link is really up
+    // Is a USB host there at all (it enabled our function)? Unset = assume yes. With no host (a power bank, a parked truck whose Sync is off) a never-heard session
+    // is not a dead truck: there is nothing to re-enumerate for, so the watchdog waits instead of ending it (and the process restart loop stops).
+    std::function<bool()> hostPresent;
     std::function<void()> onDead;                                          // called once from the watchdog thread when the truck is declared dead (Device: unbind the UDC to wake blocked I/O)
     void checkSilence();                                                   // truck-silence watchdog (called from the reader loop)
     void stop();
@@ -214,6 +217,8 @@ private:
     std::atomic<int> unacked_{0};
     std::atomic<bool> ended_by_silence_{false};
     int64_t session_start_ms_ = 0;
+    int64_t host_since_ms_ = 0; bool host_wait_logged_ = false;   // watchdog thread only: when a host was first seen while never heard from
+
     int clk_ping_n_ = 0, clk_gps_n_ = 0; long clk_ping_ms_ = 0, clk_gps_ms_ = 0; bool clk_ping_none_ = false, clk_gps_none_ = false;   // [Clock] diagnostics, per session
     std::thread watchdog_;
     std::atomic<bool> reader_done_{false};

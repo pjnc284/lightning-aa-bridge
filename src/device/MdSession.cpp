@@ -144,7 +144,15 @@ void MdSession::checkSilence() {
     if (config_.truck_silence_s <= 0) return;      // watchdog disabled by config: ALL limits off, including the early one
     if (heard && config_.truck_silence_early_s > 0 && now - session_start_ms_ < (int64_t)config_.truck_silence_early_window_s * 1000 && (limit_s <= 0 || config_.truck_silence_early_s < limit_s)) limit_s = config_.truck_silence_early_s;
     if (limit_s <= 0) return;
-    const int64_t silent = now - (heard ? (int64_t)last_rx_ms_ : session_start_ms_);
+    if (!heard && hostPresent) {                    // never heard from it: only count the silence while a host is actually there
+        if (!hostPresent()) {
+            host_since_ms_ = 0;
+            if (!host_wait_logged_) { host_wait_logged_ = true; LOG("no USB host has enabled the gadget: waiting for one (no truck-silence restart while nothing is attached)"); }
+            return;
+        }
+        if (!host_since_ms_) { host_since_ms_ = now; if (host_wait_logged_) LOG("a USB host enabled the gadget: the truck-silence limit runs from now"); }
+    }
+    const int64_t silent = now - (heard ? (int64_t)last_rx_ms_ : std::max(session_start_ms_, host_since_ms_));
     if (silent < (int64_t)limit_s * 1000) return;
     ERR("truck silent for " << silent / 1000 << " s" << (heard ? " (it was talking before)" : " (never heard from it this session)") << " -> ending the session so USB is re-attached");
     if (quiet_dumps_ < 2) dumpQuietForensics(silent);   // evidence at EVERY declared-dead event (the heartbeat dump only runs while video flows)

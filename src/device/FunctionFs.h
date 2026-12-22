@@ -201,6 +201,10 @@ inline std::vector<uint8_t> buildStrings(const std::string& iface_name) {
 
 class FunctionFsGadget {
 public:
+    // A host has enabled the function (set the configuration: Sync 4, or any PC) and not disabled it since. The Pi 4's UDC "state" file cannot tell (no VBUS
+    // sensing: it says "not attached" even while enumerated), the ep0 events can.
+    bool hostEnabled() const { return host_enabled_; }
+
     bool activate(const std::string& mount_point) {
         std::string ep0_path = mount_point + "/ep0";
         ep0_fd_ = ::open(ep0_path.c_str(), O_RDWR);
@@ -285,9 +289,9 @@ private:
         using namespace ffs_proto;
         switch (ev.type) {
             case FUNCTIONFS_BIND:    std::cout << "[FunctionFs] event: BIND" << std::endl; break;
-            case FUNCTIONFS_UNBIND:  std::cout << "[FunctionFs] event: UNBIND" << std::endl; break;
-            case FUNCTIONFS_ENABLE:  std::cout << "[FunctionFs] event: ENABLE" << std::endl; break;
-            case FUNCTIONFS_DISABLE: std::cout << "[FunctionFs] event: DISABLE" << std::endl; break;
+            case FUNCTIONFS_UNBIND:  host_enabled_ = false; std::cout << "[FunctionFs] event: UNBIND" << std::endl; break;
+            case FUNCTIONFS_ENABLE:  host_enabled_ = true; std::cout << "[FunctionFs] event: ENABLE" << std::endl; break;
+            case FUNCTIONFS_DISABLE: host_enabled_ = false; std::cout << "[FunctionFs] event: DISABLE" << std::endl; break;
             case FUNCTIONFS_SUSPEND: std::cout << "[FunctionFs] event: SUSPEND" << std::endl; break;
             case FUNCTIONFS_RESUME:  std::cout << "[FunctionFs] event: RESUME" << std::endl; break;
             case FUNCTIONFS_SETUP:   handleSetup(ev.u.setup); break;
@@ -350,4 +354,5 @@ private:
     std::function<void()> on_aoa_start_;
     std::thread event_thread_;
     std::atomic<bool> stop_event_loop_{false};
+    std::atomic<bool> host_enabled_{false};
 };

@@ -189,7 +189,7 @@ private:
                     continue;
                 }
                 std::cout << "[Device] Sync 4 connected (bulk endpoints open)" << std::endl;
-                const bool silent = runAaSession(out_fd, in_fd);
+                const bool silent = runAaSession(out_fd, in_fd, [&ffs] { return ffs.hostEnabled(); });
                 ::close(out_fd);
                 ::close(in_fd);
                 if (silent && running_) {
@@ -211,8 +211,9 @@ private:
     int reattach_count_ = 0;
 
     // Returns true when the session ended because the truck went silent (the caller then re-attaches USB).
-    bool runAaSession(int read_fd, int write_fd) {
+    bool runAaSession(int read_fd, int write_fd, std::function<bool()> host_present = nullptr) {
         auto session = std::make_shared<MdSession>(config_, read_fd, write_fd);
+        session->hostPresent = std::move(host_present);
         session->setTouchHandler(touch_cb_);
         session->setTouchFrameHandler(touch_frame_cb_);
         session->setKeyHandler(key_cb_);
