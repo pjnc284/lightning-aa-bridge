@@ -664,6 +664,19 @@ void UiController::fillTripsLocked(Model& m) const {
                     if ((pts.size() - 1) % step) m.trip_track.push_back({pts.back().lat, pts.back().lon});
                 }
                 if (m.trip_track.empty()) m.trip_map_note = live ? "Map appears when the trip ends" : "No GPS track for this trip";   // the map's place stays: the layout does not depend on it
+            } else {                                                                            // a charge: its curve in the map's place
+                std::vector<trip::CurvePoint> pts = r.curve;
+                if (pts.empty() && !live && curve_lookup_) curve_lookup_(r.id, pts);
+                const size_t step = std::max<size_t>(1, (pts.size() + 299) / 300);              // at most ~300 points: each drawn point averages the ones it stands for
+                for (size_t i = 0; i < pts.size(); i += step) {
+                    const size_t e = std::min(pts.size(), i + step); Model::CurvePt p; double kw = 0;
+                    for (size_t k = i; k < e; ++k) kw += pts[k].kw;
+                    p.t_s = pts[e - 1].t_s; p.kw = (float)(kw / (double)(e - i)); p.kwh = (float)pts[e - 1].kwh; p.est = pts[e - 1].est != 0;
+                    m.charge_curve.push_back(p);
+                }
+                m.charge_curve_avg = r.avg_kw; m.charge_curve_kwh = r.kwh_pack;
+                if (m.charge_curve.size() < 2)
+                    m.trip_map_note = live ? "The charge curve appears after the first minute" : r.coverage < 0.05 ? "No charge curve: the truck did not answer during this charge (it stops once locked)" : "No charge curve for this charge (recorded before the bridge kept one)";
             }
             return;
         }

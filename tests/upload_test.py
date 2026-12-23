@@ -207,6 +207,7 @@ class Upload(Base):
             self.assertEqual(len(got["data"]["track"]["points"]), 4)
             self.assertEqual(got["data"]["track"]["points"][1], [2, 37.00001, -122.0, 12.3, 50.5, 90])
             self.assertEqual(json.load(open(os.path.join(data, "charge", "c1.json")))["data"]["kwh_pack"], 31.2)
+            self.assertNotIn("curve", json.load(open(os.path.join(data, "charge", "c1.json")))["data"])   # a database without the curve table: no curve, no error
             self.assertEqual(self.pending(), [])
             c = sqlite3.connect(self.db)                        # a crash between the POST and the status update: the next run sends it again and the server says 409
             c.execute("UPDATE records SET up=0 WHERE id='b1-1'")
@@ -239,6 +240,8 @@ class Upload(Base):
             self.assertIsNone(json.load(open(os.path.join(data, "trip", "abcd1234-2.json")))["data"]["soc_start"])           # unknown stays null
             c1 = json.load(open(os.path.join(data, "charge", "abcd1234-c1.json")))
             self.assertEqual((c1["data"]["kwh_pack"], c1["data"]["soc_target"], c1["data"]["evse_v_avg"], c1["end_reason"]), (31.234, 80.0, 240.0, "complete"))
+            self.assertEqual(c1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est"])                     # the charge curve goes with the charge
+            self.assertEqual(c1["data"]["curve"]["points"], [[30, 41.0, 21.0, 0.3, 0], [60, 42.0, None, 0.6, 0], [90, 43.0, 23.0, 0.9, 1]])
         finally:
             srv.shutdown()
 

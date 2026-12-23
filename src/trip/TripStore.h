@@ -34,6 +34,7 @@ public:
     bool append(Record r);                                  // assigns r.seq; false on a write error (the record stays in the cache)
     std::vector<Record> recent(size_t n, bool with_tracks = false) const;   // newest first, trips and charges together
     bool track(const std::string& id, std::vector<Point>& out) const;       // the GPS track of a record: from memory, else from the queue in the database
+    bool curve(const std::string& id, std::vector<CurvePoint>& out) const;  // a charge's curve: from memory, else from the database (kept whether or not it was uploaded)
     bool appendPoint(const std::string& boot_id, const LivePoint& p);      // a position for scripts/aa-bridge-live.py; only while telemetry is on, not paused, include_track is on and live_url is set (the sender deletes rows it delivered)
     // Save the first trustworthy wall-clock reading for this boot and use it
     // to reconstruct timestamps for previously recorded trips and GPS points.
@@ -51,6 +52,7 @@ private:
     mutable std::mutex m_; std::vector<Record> cache_; int64_t seq_ = 0;
     bool open();
     bool trackLocked(const std::string& id, std::vector<Point>& out) const;   // track(): the caller holds m_
+    bool curveLocked(const std::string& id, std::vector<CurvePoint>& out) const;
     bool exec(const char* sql);
 };
 

@@ -85,7 +85,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 COMMON = ["coverage", "soc_start", "soc_end", "kwh_remaining_start", "kwh_remaining_end", "odo_start_km", "odo_end_km", "t_ext_start_c", "t_ext_end_c"]
-HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc_spread_end", "lv_v_min"]   # added later: older rows hold null
+HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc_spread_end", "lv_v_min",
+          "t_max_start_c", "t_max_end_c", "kwh_heater"]   # added later: older rows hold null
 FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points",
                             "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
                             "range_start_km", "range_end_km", "climb_m", "descent_m"] + HEALTH,
@@ -102,6 +103,14 @@ def document(db, r, device, with_track):
         if pts:
             data["track"] = {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"],
                              "points": [[p[0], round(p[1], 7), round(p[2], 7), round(p[3], 1), round(p[4], 1), round(p[5])] for p in pts]}
+    if r["kind"] == "charge":
+        try:                                                        # the charge curve (no location: sent whatever include_track says); a database from before it has no curve table
+            pts = db.execute("SELECT t_s,kw,soc,kwh,est FROM curve WHERE seq=? ORDER BY i", (r["seq"],)).fetchall()
+        except sqlite3.OperationalError:
+            pts = []
+        if pts:
+            data["curve"] = {"columns": ["t_s", "kw", "soc", "kwh", "est"],
+                             "points": [[p[0], round(p[1], 2), None if p[2] is None else round(p[2], 1), round(p[3], 3), p[4]] for p in pts]}
     return {"v": 1, "id": r["id"], "kind": r["kind"], "device": device, "boot_id": r["boot_id"], "seq": r["seq"], "units": "si",
             "start_mono_s": r["start_mono_ms"] // 1000, "duration_s": round((r["end_mono_ms"] - r["start_mono_ms"]) / 1000),
             "wall_start": r["wall_start"], "wall_end": r["wall_end"], "wall_est": bool(r["wall_est"]), "truncated": bool(r["flags"] & 2),

@@ -110,6 +110,11 @@ struct Model {
     bool trip_live_drive = false;         // the detail is the trip in progress: it has an End drive button
     std::string trip_map_note;            // a trip's detail has no map: why ("No GPS track for this trip", "Map appears when the trip ends"); the map's place is kept so the layout never jumps
     std::vector<std::pair<double, double>> trip_track;
+    // A charge's detail: its curve (at most ~300 points) in the map's place. t_s since the start, kw into the pack, kwh so far; est = estimated (the truck was quiet).
+    // charge_curve_note: why there is none ("Recorded before ...", "The curve starts after ..."); a curve with gaps says why under the chart.
+    struct CurvePt { int t_s = 0; float kw = 0, kwh = 0; bool est = false; };
+    std::vector<CurvePt> charge_curve;
+    double charge_curve_avg = 0, charge_curve_kwh = 0;   // the header: average charging power (kW) and the energy delivered into the pack (kWh)
     bool door_on = false; std::string door_text;   // the gate / garage countdown prompt ("Opening gate in 4 s") with its Cancel button: drawn in every layout
     bool door_strip = false;              // the Energy + Radio window has the door strip along its bottom (config door_widget)
     std::string door_auto;                // what the automatic part will do for the nearest door: "open" / "close" (pending), "skipped" (cancelled in advance), "armed" (re-enabled), or empty (nothing / not automatic)
@@ -225,6 +230,7 @@ public:
     void drawDoorStrip(Canvas& c, const Model& m, const Rect& r, int radius);   // the window's thin version: name and state at the left, the button (see build()) at the right       // the nearest gate / garage opener (combined Split pane)
     static bool combo(const Model& m) { return m.mode == Mode::Split && m.pane_energy && m.pane_radio; }
     void drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, int flat = 0, bool four = false);   // flat: 1 = square bottom corners, 2 = square top corners (the inner edge of a stacked pane)
+    void drawChargeCurve(Canvas& c, const Model& m, const Rect& box);   // a charge's detail: power into the pack over time, its average, the energy delivered; gaps and estimates marked
     int drawThermalBadge(Canvas& c, const Model& m, int x, int cy, int px, int maxw);   // the battery heating / cooling pill, left edge x, centred on cy; its width (0 = none, or no room)
     void drawRadioPane(Canvas& c, const Model& m0, const Rect& r, int radius, int flat = 0);
     bool winButtons(const Rect& cr, Rect b[4]) const;                          // the window / slim-bar layout's four button rects (the first and third unused when it has two); true = four

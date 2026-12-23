@@ -305,6 +305,7 @@ int main(int argc, char* argv[]) {
         tstore->writeCheckpoint(tlog->checkpoint());                     // "" unless a record carries on
         uictl->setTripCounterReset([&counter_reset](int which) { if (which == 0 || which == 1) counter_reset.fetch_or(1u << which); });
         uictl->setTripEnd([&trip_end_req] { trip_end_req = true; });
+        uictl->setCurveLookup([&tstore](const std::string& id, std::vector<trip::CurvePoint>& out) { return tstore && tstore->curve(id, out); });
         uictl->setTrackLookup([&tstore](const std::string& id, std::vector<trip::Point>& out) { return tstore && tstore->track(id, out); });
         std::cout << "[Trip] trip and charge log in " << config.trip_log_dir << std::endl;
     }

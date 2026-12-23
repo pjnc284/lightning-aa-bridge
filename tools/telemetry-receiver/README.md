@@ -29,13 +29,13 @@ Every document has `v` (1), `id` (unique, the idempotency key), `kind` (`trip` |
 Unknown values are `null`, never invented. The Pi has no clock battery, so `wall_start`/`wall_end` are `null` until its clock was believable; `wall_est: true`
 marks a start derived from the end. `truncated: true` means power was cut while the record was open; `sign_suspect: true` means the energy numbers look backwards
 (the sign convention of the pack current is not yet verified on a real truck). A `trip` carries its GPS track as `data.track` (`columns` = `t_s, lat, lon, alt_m, kph, heading` and `points`, about one every 2 s) unless the Pi has
-`include_track=0`. Files are stored as `<data>/<kind>/<id>.json`.
+`include_track=0`. A `charge` carries its charge curve as `data.curve` (`columns` = `t_s, kw, soc, kwh, est`: seconds since the start, average power into the pack over the interval before the point, battery %, energy into the pack so far, 1 = estimated over a stretch the truck was quiet; about one point every 30 s, sent whatever `include_track` says: it has no location). A stretch with no points means the truck did not answer (it stops about 15 minutes after it is locked). Files are stored as `<data>/<kind>/<id>.json`.
 
 The receiver never logs request bodies or the Authorization header (locations and the token stay out of its log).
 
 ## Dashboard
 
-`dashboard.py` shows what the receiver stored: totals, efficiency per trip, consumption against outside temperature, and tables of trips and charges, including checks against the truck's odometer and energy counter. Standard library only, and read-only.
+`dashboard.py` shows what the receiver stored: totals, efficiency per trip, consumption against outside temperature, and tables of trips and charges, including checks against the truck's odometer and energy counter. A charge's detail row shows its charge curve (kW over time, the average, kWh delivered; hover for the readings at any moment), or a note when there is none. Standard library only, and read-only.
 
     python dashboard.py --data /srv/aa-bridge      # then open http://127.0.0.1:8098/
 

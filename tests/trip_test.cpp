@@ -1223,6 +1223,14 @@ int main() {
                 CHECK(near(r.kwh_pack, before + 10.0 * 900 / 3600.0, 0.1));   // 900 s more at 10 kW (the stop: between the last 14.6 V and the first 12.7 V)
                 CHECK(near(r.charge_s, chg_before + 900, 5));
                 CHECK(near(r.kwh_wall, 240.0 * 32 / 1000 * (120 + 900) / 3600.0, 0.1));
+                // the curve: measured points at 10 kW every 30 s, then the quiet stretch as two estimated points at the same rate, ending at the full energy
+                int meas = 0, est = 0; for (const CurvePoint& p : r.curve) { if (p.est) ++est; else { ++meas; CHECK(near(p.kw, 10, 0.01)); } }
+                CHECK(meas >= 3 && meas <= 5 && est == 2);
+                if (r.curve.size() >= 2) {
+                    const CurvePoint& a = r.curve[r.curve.size() - 2], &b = r.curve.back();
+                    CHECK(a.est && b.est && near(b.t_s - a.t_s, 900, 5) && near(b.kw, 10, 0.01) && near(b.kwh, r.kwh_pack, 0.01) && near(a.kwh, before, 0.05));
+                    for (size_t i = 1; i < r.curve.size(); ++i) CHECK(r.curve[i].t_s > r.curve[i - 1].t_s && r.curve[i].kwh >= r.curve[i - 1].kwh);
+                }
             }
             // a restart while held keeps the rate (checkpoint): the same fill-in
             Sim t; t.go(charging(70), 120); t.go(hi, 900);
@@ -1231,6 +1239,7 @@ int main() {
             CHECK(u.log.chargeHeld());
             u.go(lo, 120); u.go(un, 3);
             CHECK(u.done.size() == 1 && near(u.done[0].kwh_pack, before + 10.0 * 900 / 3600.0, 0.15));
+            if (u.done.size() == 1) { int meas = 0, est = 0; for (const CurvePoint& p : u.done[0].curve) (p.est ? est : meas)++; CHECK(meas >= 3 && est == 2); }   // the measured points came through the checkpoint
         }
         {   // stopped from the app: the cable still in, nothing going in for 5 min; a short pause is no end
             Sim s; s.go(charging(70), 120);
@@ -1243,6 +1252,21 @@ int main() {
     {   // ---- merging two charges keeps the charger count and adds the energy from the wall
         Record a, b; a.kind = b.kind = Record::CHARGE; a.chargers = 2; b.chargers = 1; a.kwh_wall = 3; b.kwh_wall = 4;
         const Record m = mergeRecords(a, b); CHECK(m.chargers == 2 && near(m.kwh_wall, 7, 1e-9));
+        // the curves: b's after a's on the wall clock, its energy counted on from a's
+        Record c = a, d = b; c.start_wall_s = 1000; d.start_wall_s = 4600; c.kwh_pack = 5;
+        CurvePoint p; p.t_s = 30; p.kw = 7; p.kwh = 0.06; c.curve = {p}; p.kwh = 5; p.t_s = 2400; c.curve.push_back(p);
+        p.t_s = 30; p.kwh = 0.06; d.curve = {p};
+        const Record mc = mergeRecords(c, d);
+        CHECK(mc.curve.size() == 3 && mc.curve[2].t_s == 3630 && near(mc.curve[2].kwh, 5.06, 1e-9));
+    }
+    {   // ---- a long charge: the curve is thinned (two points become one) and the interval doubles, so it stays under the cap
+        TripLog::Cfg cf; cf.max_curve_points = 20; Sim s(cf);
+        In c; c.chg = obd::CHG_CHARGING; c.kw = -10; s.go(c, 30 * 60);   // 30 min at 30 s = 60 points without the cap
+        const Record r = s.log.currentCharge();
+        CHECK(r.curve.size() <= 21 && r.curve.size() >= 10);
+        for (size_t i = 1; i < r.curve.size(); ++i) CHECK(r.curve[i].t_s > r.curve[i - 1].t_s);
+        CHECK(near(r.curve.back().kwh, r.kwh_pack, 10.0 * 125 / 3600) && near(r.curve.back().kw, 10, 0.01));   // within one (doubled) interval
+        const std::string ck = serializeRecord(r); Record back; CHECK(parseRecord(ck, back) && back.curve.size() == r.curve.size() && back.curve.back().t_s == r.curve.back().t_s);
     }
 
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :

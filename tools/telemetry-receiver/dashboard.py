@@ -76,6 +76,10 @@ tr.detail td{background:var(--surface-0);text-align:left;white-space:normal;padd
 .dgrid div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--border);padding:3px 0}
 .dgrid span:first-child{color:var(--text-secondary)}
 .dgrid h3{grid-column:1/-1;font-size:12px;font-weight:620;margin:8px 0 2px;color:var(--text-primary);border:0}
+.curve{grid-column:1/-1;margin:2px 0 10px;max-width:980px}
+.curve .head{display:flex;gap:22px;flex-wrap:wrap;align-items:baseline;margin-bottom:4px}
+.curve .head b{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums} .curve .head span{color:var(--text-secondary);font-size:12.5px}
+.curve .note{color:var(--text-secondary);font-size:12px;margin-top:4px}
 label.rate{display:inline-flex;align-items:center;gap:5px;color:var(--text-secondary);font-size:13px}
 label.rate input{width:64px;font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:4px 7px}
 </style></head>
@@ -94,7 +98,7 @@ const fmt=(v,d=1)=>v==null||!isFinite(v)?'\u2014':v.toLocaleString(undefined,{mi
 const dt=s=>s?new Date(s*1000):null;
 const dstr=s=>s?dt(s).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'?';
 const tstr=s=>s?dt(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'unknown';
-const hm=s=>{if(!(s>0))return '\u2014';const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?h+' h '+String(m).padStart(2,'0')+' m':m+' min'};
+const hm=s=>{if(!(s>0))return '\u2014';const mn=Math.round(s/60),h=Math.floor(mn/60),m=mn%60;return h?h+' h '+String(m).padStart(2,'0')+' m':m+' min'};   // whole minutes first: 3 h 59.5 m is 4 h 00 m, not 3 h 60 m
 const temp=c=>c==null||c<=-100?null:c;   // the bridge writes -999 for "never read"
 const FLAGS=[[1,'power sign unsure'],[2,'power lost mid-record'],[4,'distance disagrees with odometer'],[8,'GPS track cut'],[16,'little power data']];
 const HASH=location.hash.slice(1).split(/[&,;]/).filter(Boolean);   // #light, #dark, #open (every detail row), #rates=0.13/0/0.48 (home/work/away) -- e.g. #dark&open
@@ -186,6 +190,50 @@ function logDetail(c){const x=c.d.data,odo=x.odo_start_km>0?x.odo_start_km*KM:nu
     ['Energy'],['Billed by the station',fmt(x.kwh_billed,2)+' kWh'],['Into the pack',c.kwh>0?fmt(c.kwh,1)+' kWh':'\u2014'],['Lost in charging',c.loss!=null?fmt(c.loss*100,1)+'%':'\u2014'],
     ['Time and cost'],['Charging',hm(x.charge_s)],['Average power',x.avg_kw>0?fmt(x.avg_kw,1)+' kW':'\u2014'],['Price',price!=null?'$'+fmt(price,2)+' / kWh':'\u2014'],
     ['Paid',c.cost!=null?(c.cost>0?'$'+fmt(c.cost,2):'free'):'\u2014']])}
+// The charge curve: power into the pack over the session (one axis, kW), its average dashed, the energy delivered in the header and in the hover readout.
+// A stretch without data (the truck stops answering once it is locked) is a shaded band; a stretch estimated at the rate before it went quiet is dashed.
+function curveHtml(c){const x=c.d.data,cv=x.curve;
+  if(!cv||!cv.points||cv.points.length<2)return `<div class="curve"><div class="note">${(x.coverage||0)<0.05?'No charge curve: the truck did not answer during this charge (it stops once the truck is locked).':'No charge curve for this charge: recorded before the bridge kept one.'}</div></div>`;
+  return `<div class="curve" data-curve="${c.d.id}"><div class="head"><div><b>${fmt(c.kwh,1)}</b> <span>kWh delivered</span></div><div><b>${fmt(x.avg_kw,1)}</b> <span>kW average</span></div><div><b>${fmt(x.peak_kw,1)}</b> <span>kW peak</span></div></div><div class="svg"></div><div class="note"></div></div>`}
+function drawCurve(el,d){const x=d.data,cols=x.curve.columns,ix=k=>cols.indexOf(k);
+  const P=x.curve.points.map(p=>({t:p[ix('t_s')],kw:p[ix('kw')],soc:p[ix('soc')],kwh:p[ix('kwh')],est:!!p[ix('est')]}));
+  const box=el.querySelector('.svg'),W=box.clientWidth||700,H=240,m={l:44,r:14,t:10,b:30},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  const gaps=P.slice(1).map((p,i)=>p.t-P[i].t).sort((a,b)=>a-b),gapmin=Math.max(150,3*(gaps[Math.floor(gaps.length/2)]||30));
+  const isGap=i=>!(P[i].est&&P[i-1].est)&&P[i].t-P[i-1].t>gapmin,isEst=i=>P[i].est&&P[i-1].est;
+  const kmax=Math.max(1,x.avg_kw||0,...P.map(p=>p.kw)),kmin=Math.min(0,...P.map(p=>p.kw)),ymax=niceMax(kmax*1.08),ymin=kmin<0?-niceMax(-kmin*1.1):0,tmax=Math.max(60,P[P.length-1].t);
+  const X=t=>m.l+t/tmax*pw,Y=v=>m.t+(ymax-v)/(ymax-ymin)*ph;
+  const step=[300,600,900,1800,3600,7200,10800,14400,21600,28800].find(s=>tmax/s<=6)||28800;
+  const tl=s=>{const mn=Math.round(s/60);return mn<60?mn+' min':mn%60?Math.floor(mn/60)+' h '+mn%60:mn/60+' h'};
+  let s=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Charge curve: kW into the pack over time">`;
+  ticks(ymin,ymax).forEach(v=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end">${fmt(v,0)}</text>`});
+  s+=`<text x="${m.l+6}" y="${m.t+14}">kW</text>`;
+  for(let t=0;t<=tmax;t+=step)s+=`<text x="${Math.min(X(t),W-m.r-20)}" y="${H-m.b+18}" text-anchor="${t?'middle':'start'}">${t?tl(t):'0'}</text>`;
+  let anyGap=false,anyEst=false;
+  for(let i=1;i<P.length;i++)if(isGap(i)){anyGap=true;const x0=X(P[i-1].t),x1=X(P[i].t);
+    s+=`<rect x="${x0}" y="${m.t}" width="${Math.max(1,x1-x0)}" height="${ph}" fill="var(--text-secondary)" fill-opacity=".14"/>`;
+    if(x1-x0>56)s+=`<text x="${(x0+x1)/2}" y="${m.t+16}" text-anchor="middle">no data</text>`}
+  // the measured stretches as filled areas with a 2px line; estimated stretches dashed, no fill
+  let seg=[];const flush=()=>{if(seg.length>1){const line=seg.map((p,k)=>(k?'L':'M')+X(p.t).toFixed(1)+','+Y(p.kw).toFixed(1)).join('');
+      s+=`<path d="${line}L${X(seg[seg.length-1].t).toFixed(1)},${Y(0)}L${X(seg[0].t).toFixed(1)},${Y(0)}Z" fill="var(--series-1)" fill-opacity=".16"/><path d="${line}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`}seg=[]};
+  seg=[P[0]];
+  for(let i=1;i<P.length;i++){
+    if(isGap(i)||isEst(i)){flush();
+      if(isEst(i)){anyEst=true;s+=`<line x1="${X(P[i-1].t)}" y1="${Y(P[i-1].kw)}" x2="${X(P[i].t)}" y2="${Y(P[i].kw)}" stroke="var(--series-1)" stroke-width="2" stroke-dasharray="6 5"/>`}
+      seg=[P[i]]}
+    else seg.push(P[i])}
+  flush();
+  if(x.avg_kw>0){const y=Y(x.avg_kw);s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${W-m.r}" y="${y-6}" text-anchor="end" style="fill:var(--text-primary)">average ${fmt(x.avg_kw,1)} kW</text>`}
+  s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--text-secondary)"/><line class="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t+ph}" stroke="var(--text-secondary)" visibility="hidden"/>
+    <circle class="dot" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/><rect class="hit" x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="transparent"/></svg>`;
+  box.innerHTML=s;
+  el.querySelector('.note').textContent=[anyGap?'Shaded: no data, the truck stopped answering (it does about 15 minutes after it is locked).':'',anyEst?'Dashed: estimated at the rate measured before the truck went quiet.':''].filter(Boolean).join(' ');
+  const svg=box.querySelector('svg'),xh=svg.querySelector('.xh'),dot=svg.querySelector('.dot'),hit=svg.querySelector('.hit');
+  hit.onmousemove=e=>{const r=svg.getBoundingClientRect(),t=((e.clientX-r.left)*W/r.width-m.l)/pw*tmax;let k=0;for(let i=1;i<P.length;i++)if(Math.abs(P[i].t-t)<Math.abs(P[k].t-t))k=i;const p=P[k];
+    xh.setAttribute('x1',X(p.t));xh.setAttribute('x2',X(p.t));xh.setAttribute('visibility','visible');dot.setAttribute('cx',X(p.t));dot.setAttribute('cy',Y(p.kw));dot.setAttribute('visibility','visible');
+    const when=d.wall_start?dt(d.wall_start+p.t).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})+' \u00b7 ':'';
+    showTip(e,`<b>${when}${tl(p.t)} in</b><br>${fmt(p.kw,1)} kW${p.est?' <span class="muted">(estimated)</span>':''}<br>${fmt(p.kwh,2)} kWh delivered so far${p.soc!=null?'<br>battery '+fmt(p.soc,0)+'%':''}`)};
+  hit.onmouseleave=()=>{hideTip();xh.setAttribute('visibility','hidden');dot.setAttribute('visibility','hidden')}}
+function drawCurves(root){root.querySelectorAll('tr.detail:not([hidden]) .curve[data-curve]').forEach(el=>{const d=ALL.find(r=>r.id===el.dataset.curve);if(d)drawCurve(el,d)})}
 function chargeDetail(c){if(c.log)return logDetail(c);const x=c.d.data,unk=UNK,acOnly='<span class="muted">AC only</span>',isDc=c.dc===1,n=(v,d,u)=>v==null?unk:fmt(v,d)+(u?' '+u:'');
   return kv([['Energy'],['Into the pack',fmt(c.kwh,2)+' kWh'],['From the station',c.wall!=null?fmt(c.wall,2)+' kWh':c.dc===1?'<span class="muted">not measured on DC</span>':unk],
     ['Lost in charging',c.loss!=null?fmt(c.loss*100,1)+'%':isDc?acOnly:unk],['Truck energy counter',fmt(x.kwh_by_counter,1)+' kWh'],
@@ -229,11 +277,11 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
     <td>${c.wall!=null?fmt(c.wall,1):'\u2014'}</td><td>${c.loss!=null?fmt(c.loss*100,0)+'%':'\u2014'}</td><td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%${x.soc_target>0?' <span class="muted">/ '+fmt(x.soc_target,0)+'</span>':''}</td>
     <td>${fmt(x.avg_kw,1)}</td><td>${fmt(x.peak_kw,1)}</td><td>${c.cost!=null?'$'+fmt(c.cost,2)+(c.costGuess?'<span class="muted">?</span>':''):'\u2014'}</td>
     <td class="muted">${c.d.end_reason||''}</td><td>${flagCell(c.d)}</td></tr>
-    <tr class="detail" data-for="${id}"${open?'':' hidden'}><td colspan="13"><div class="dgrid">${chargeDetail(c)}</div></td></tr>`});
+    <tr class="detail" data-for="${id}"${open?'':' hidden'}><td colspan="13">${c.log?'':curveHtml(c)}<div class="dgrid">${chargeDetail(c)}</div></td></tr>`});
   app.innerHTML=h+'</tbody></table></div></div>';
   app.querySelectorAll('tr.row').forEach(r=>r.onclick=()=>{const id=r.dataset.id,d=app.querySelector(`tr.detail[data-for="${id}"]`);
-    if(OPEN.has(id)){OPEN.delete(id);d.hidden=true;r.classList.remove('open')}else{OPEN.add(id);d.hidden=false;r.classList.add('open')}});
-  barChart($('#bars'),T,avg);scatter($('#scat'),T)}
+    if(OPEN.has(id)){OPEN.delete(id);d.hidden=true;r.classList.remove('open')}else{OPEN.add(id);d.hidden=false;r.classList.add('open');drawCurves(d.parentNode)}});
+  barChart($('#bars'),T,avg);scatter($('#scat'),T);drawCurves(app)}
 {const r=HASH.find(h=>h.startsWith('rates='));if(r){const v=r.slice(6).split('/');['rateHome','rateWork','rateAway'].forEach((k,i)=>{if(v[i])localStorage.setItem(k,v[i])})}}
 function buildRates(){   // Home (or Home 1, Home 2 ...), Work, Away; rebuilt only when the number of homes changes
   const box=$('#rates'),want=String(HOMES);if(box.dataset.n===want)return;box.dataset.n=want;

@@ -37,6 +37,7 @@ static Record mkCharge(int i) {
     Record r; r.kind = Record::CHARGE; r.id = "abcd1234-c" + std::to_string(i); r.boot_id = "abcd1234ffff0000";
     r.start_mono_ms = 5000; r.end_mono_ms = 5000 + 3600000; r.kwh_pack = 31.234; r.kwh_by_soc = 30.9; r.peak_kw = 48.2; r.avg_kw = 31.2; r.charge_s = 3600; r.soc_start = 20; r.soc_end = 80;
     r.soc_target = 80; r.evse_v_avg = 240; r.evse_a_max = 32; r.t_pack_start_c = 20; r.t_pack_end_c = 27; r.coverage = 1; r.end_reason = "complete";
+    for (int k = 1; k <= 3; ++k) { CurvePoint p; p.t_s = 30 * k; p.kw = 40 + k; p.soc = k == 2 ? -1 : 20 + k; p.kwh = 0.3 * k; p.est = k == 3; r.curve.push_back(p); }
     return r;
 }
 
@@ -58,6 +59,11 @@ int main(int argc, char** argv) {
         const Record& u = v[1]; CHECK(u.id == "abcd1234-2" && u.soc_start == -1 && u.t_ext_start_c == -999 && u.start_wall_s == 0 && u.flags == (F_POWER_LOSS | F_SIGN_SUSPECT));   // unknown stays unknown
         CHECK(q(d + "/trips.db", "SELECT soc_start FROM records WHERE id='abcd1234-2'") == "NULL" && q(d + "/trips.db", "SELECT wall_start FROM records WHERE id='abcd1234-2'") == "NULL");
         const Record& c = v[2]; CHECK(c.kind == Record::CHARGE && near(c.kwh_pack, 31.234, 1e-9) && near(c.soc_target, 80, 1e-9) && near(c.evse_v_avg, 240, 1e-9) && c.end_reason == "complete");
+        {   // the charge's curve: stored (no telemetry needed: it has no location), read back from the database after the reopen; recent() carries none
+            std::vector<CurvePoint> cv; CHECK(c.curve.empty() && s.curve("abcd1234-c1", cv) && cv.size() == 3);
+            if (cv.size() == 3) CHECK(cv[0].t_s == 30 && near(cv[0].kw, 41, 1e-9) && near(cv[0].soc, 21, 1e-9) && cv[1].soc == -1 && near(cv[2].kwh, 0.9, 1e-9) && cv[2].est == 1 && cv[0].est == 0);
+            CHECK(!s.curve("abcd1234-1", cv));
+        }
         s.append(mkTrip(9)); CHECK(s.recent(1)[0].seq == 5);                                                                 // seq continues across the reopen
         CHECK(!s.append(mkTrip(9)) && s.recent(1)[0].seq == 6);                                                              // a duplicate id is refused by the database, the record is still shown
     }

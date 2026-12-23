@@ -34,6 +34,14 @@ static trip::Record mkCharge(int n) {
     trip::Record r; r.kind = trip::Record::CHARGE; r.seq = n; r.id = "c" + std::to_string(n); r.boot_id = "b";
     r.start_mono_ms = 2000000; r.end_mono_ms = r.start_mono_ms + 3700000; r.start_wall_s = 1764000000 + n * 7200; r.kwh_pack = 31.2; r.kwh_by_soc = 30.9; r.peak_kw = 48.2; r.avg_kw = 30.5;
     r.charge_s = 3700; r.soc_start = 20; r.soc_end = 80; r.soc_target = 80; r.evse_v_avg = 241; r.evse_a_max = 48; r.t_pack_start_c = 18; r.t_pack_end_c = 29.5; r.coverage = 0.99; r.end_reason = "complete";
+    // a DC-style curve: up to ~48 kW, tapering; no data 1200..1500 s (the truck quiet), an estimated stretch 2400..3000 s
+    double kwh = 0;
+    for (int t = 30; t <= 3690; t += 30) {
+        if (t > 1200 && t < 1500) continue;
+        const bool est = t >= 2400 && t <= 3000; trip::CurvePoint p; p.t_s = t;
+        p.kw = est ? 22.0 : t < 300 ? 48.0 * t / 300 : t < 1500 ? 48.0 - (t - 300) / 200.0 : std::max(8.0, 42.0 - (t - 1500) / 90.0);
+        kwh += p.kw * 30 / 3600.0; p.kwh = kwh; p.soc = 20 + 60.0 * t / 3700; p.est = est; r.curve.push_back(p);
+    }
     return r;
 }
 
@@ -116,6 +124,9 @@ int main(int argc, char** argv) {
         tap(*ui, ID_TRIP_ROW0 + 1); m = ui->modelSnapshot();                                                // the live charge
         CHECK(m.trip_detail && m.energy_big_a.find("+31.2 kWh") == 0 && row(m, "Avg / peak power") && row(m, "Avg / peak power")->value == "30.5 / 48.2" && row(m, "By pack counter") && row(m, "Target") && row(m, "Charger") && row(m, "Charger")->value == "241 V, up to 48 A");
         CHECK(row(m, "Ended") && row(m, "Ended")->value.find("in progress") == 0 && m.trip_track.empty());
+        CHECK(m.charge_curve.size() >= 100 && m.charge_curve.size() <= 300 && std::fabs(m.charge_curve_avg - 30.5) < 1e-9 && std::fabs(m.charge_curve_kwh - 31.2) < 1e-9);   // the curve in the map's place
+        if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-1280-dark.ppm", c); }
+        if (shots) { Model sm = m; sm.build = "aa-bridge test"; sm.light = 1; Menu mn(700, 720); Canvas c(700, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-narrow.ppm", c); }
         if (shots) for (int light = 0; light < 2; ++light) { Model sm = m; sm.light = light; sm.build = "aa-bridge test"; Menu mn(1920, 1080); Canvas c(1920, 1080); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-1920" + (light ? "-light" : "-dark") + ".ppm", c); }
         tap(*ui, ID_TRIP_BACK);
         tap(*ui, ID_TRIP_ROW0); m = ui->modelSnapshot();                                                    // the live trip

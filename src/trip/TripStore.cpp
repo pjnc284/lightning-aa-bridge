@@ -31,6 +31,7 @@ const DCol DCOLS[] = {
     {"t_max_start_c", &Record::t_max_start_c, -900}, {"t_max_end_c", &Record::t_max_end_c, -900}, {"kwh_heater", &Record::kwh_heater, -0.5},
 };
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
+constexpr int MAX_CURVE_POINTS = 300000;                       // charge curves (no location: kept like the record): ~300 long charges; past this the oldest curves are dropped
 constexpr int MAX_TRACK_POINTS = 500000;                       // ~25 MB of stored GPS points (the trips' maps); past this the oldest tracks are dropped
 
 const std::string& fixedCols() { static const std::string s = "id,kind,boot_id,start_mono_ms,end_mono_ms,wall_start,wall_end,wall_est,flags,end_reason,track_points"; return s; }
@@ -76,6 +77,7 @@ bool TripStore::open() {
     for (const DCol& c : DCOLS) schema += std::string(", ") + c.name + " REAL";
     schema += ", up INTEGER);"                                // NULL: not queued for upload, 0: waiting, 1: sent, 2: rejected by the server
               "CREATE TABLE IF NOT EXISTS track(seq INTEGER NOT NULL, i INTEGER NOT NULL, t_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, heading REAL, PRIMARY KEY(seq, i)) WITHOUT ROWID;"
+              "CREATE TABLE IF NOT EXISTS curve(seq INTEGER NOT NULL, i INTEGER NOT NULL, t_s INTEGER, kw REAL, soc REAL, kwh REAL, est INTEGER, PRIMARY KEY(seq, i)) WITHOUT ROWID;"   // charges' curves
               "CREATE TABLE IF NOT EXISTS points(seq INTEGER PRIMARY KEY AUTOINCREMENT, boot_id TEXT, mono_ms INTEGER, wall_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, bearing REAL, soc REAL, kwh REAL);"
               "CREATE TABLE IF NOT EXISTS ckpt(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"
               "CREATE TABLE IF NOT EXISTS counters(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"   // Trip A / Trip B (TripCounters::serialize)
@@ -262,6 +264,7 @@ bool TripStore::append(Record r) {
         if (!sent) {
             Record prev = std::move(cache_.back()); cache_.pop_back();
             if (prev.kind == Record::TRIP && prev.track.empty()) trackLocked(prev.id, prev.track);   // after a restart the cache has no tracks: the queued ones are in the database
+            if (prev.kind == Record::CHARGE && prev.curve.empty()) curveLocked(prev.id, prev.curve);   // ... nor curves
             merged_seq = prev.seq; r = mergeRecords(prev, r);
         }
     }
@@ -269,7 +272,7 @@ bool TripStore::append(Record r) {
     const bool queue = f.enabled && !f.paused, with_track = f.include_track && r.kind == Record::TRIP && !r.track.empty();   // the track is kept for the trip's map whether or not it is uploaded (include_track=0 turns location off altogether)
     bool ok = false;
     if (db_ && exec("BEGIN IMMEDIATE")) {
-        if (merged_seq) { exec(("DELETE FROM track WHERE seq = " + std::to_string(merged_seq)).c_str()); exec(("DELETE FROM records WHERE seq = " + std::to_string(merged_seq)).c_str()); }
+        if (merged_seq) { exec(("DELETE FROM curve WHERE seq = " + std::to_string(merged_seq)).c_str()); exec(("DELETE FROM track WHERE seq = " + std::to_string(merged_seq)).c_str()); exec(("DELETE FROM records WHERE seq = " + std::to_string(merged_seq)).c_str()); }
         const std::string cols = fixedCols() + dcolList() + ",up";
         std::string qs = "?"; for (size_t n = std::count(cols.begin(), cols.end(), ','); n > 0; --n) qs += ",?";
         {
@@ -297,6 +300,17 @@ bool TripStore::append(Record r) {
                 ok = sqlite3_step(tp) == SQLITE_DONE;
             }
         }
+        if (ok && r.kind == Record::CHARGE && !r.curve.empty()) {
+            Stmt cp(db_, "INSERT INTO curve(seq,i,t_s,kw,soc,kwh,est) VALUES(?,?,?,?,?,?,?)");
+            ok = cp != nullptr;
+            for (size_t k = 0; ok && k < r.curve.size(); ++k) {
+                const CurvePoint& p = r.curve[k]; sqlite3_reset(cp);
+                sqlite3_bind_int64(cp, 1, r.seq); sqlite3_bind_int64(cp, 2, (int64_t)k); sqlite3_bind_int(cp, 3, p.t_s); sqlite3_bind_double(cp, 4, p.kw);
+                if (p.soc >= 0) sqlite3_bind_double(cp, 5, p.soc); else sqlite3_bind_null(cp, 5);
+                sqlite3_bind_double(cp, 6, p.kwh); sqlite3_bind_int(cp, 7, p.est);
+                ok = sqlite3_step(cp) == SQLITE_DONE;
+            }
+        }
         ok = ok && exec("COMMIT");
         if (!ok) exec("ROLLBACK");
     }
@@ -305,6 +319,11 @@ bool TripStore::append(Record r) {
             Stmt c(db_, "SELECT count(*) FROM track");
             if (!c || sqlite3_step(c) != SQLITE_ROW || sqlite3_column_int(c, 0) <= MAX_TRACK_POINTS) break;
             if (!exec("DELETE FROM track WHERE seq = (SELECT min(seq) FROM track)")) break;
+        }
+        for (;;) {
+            Stmt c(db_, "SELECT count(*) FROM curve");
+            if (!c || sqlite3_step(c) != SQLITE_ROW || sqlite3_column_int(c, 0) <= MAX_CURVE_POINTS) break;
+            if (!exec("DELETE FROM curve WHERE seq = (SELECT min(seq) FROM curve)")) break;
         }
     }
     r.seq = ok ? r.seq : ++seq_;
@@ -317,7 +336,7 @@ bool TripStore::append(Record r) {
 std::vector<Record> TripStore::recent(size_t n, bool with_tracks) const {
     std::lock_guard<std::mutex> l(m_);
     std::vector<Record> v; v.reserve(std::min(n, cache_.size()));
-    for (auto it = cache_.rbegin(); it != cache_.rend() && v.size() < n; ++it) { v.push_back(*it); if (!with_tracks) v.back().track.clear(); }
+    for (auto it = cache_.rbegin(); it != cache_.rend() && v.size() < n; ++it) { v.push_back(*it); if (!with_tracks) { v.back().track.clear(); v.back().curve.clear(); } }
     return v;
 }
 
@@ -331,6 +350,23 @@ bool TripStore::trackLocked(const std::string& id, std::vector<Point>& out) cons
     sqlite3_bind_text(st, 1, id.c_str(), -1, SQLITE_TRANSIENT);
     out.clear();
     while (sqlite3_step(st) == SQLITE_ROW) { Point p; p.t_s = sqlite3_column_int(st, 0); p.lat = sqlite3_column_double(st, 1); p.lon = sqlite3_column_double(st, 2); p.alt_m = sqlite3_column_double(st, 3); p.kph = sqlite3_column_double(st, 4); p.hdg = sqlite3_column_double(st, 5); out.push_back(p); }
+    return !out.empty();
+}
+
+bool TripStore::curve(const std::string& id, std::vector<CurvePoint>& out) const { std::lock_guard<std::mutex> l(m_); return curveLocked(id, out); }
+
+bool TripStore::curveLocked(const std::string& id, std::vector<CurvePoint>& out) const {
+    for (const Record& r : cache_) if (r.id == id && !r.curve.empty()) { out = r.curve; return true; }
+    if (!db_) return false;
+    Stmt st(db_, "SELECT t_s,kw,soc,kwh,est FROM curve WHERE seq = (SELECT seq FROM records WHERE id = ?) ORDER BY i");
+    if (!st) return false;
+    sqlite3_bind_text(st, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+    out.clear();
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        CurvePoint p; p.t_s = sqlite3_column_int(st, 0); p.kw = sqlite3_column_double(st, 1);
+        p.soc = sqlite3_column_type(st, 2) == SQLITE_NULL ? -1 : sqlite3_column_double(st, 2); p.kwh = sqlite3_column_double(st, 3); p.est = sqlite3_column_int(st, 4);
+        out.push_back(p);
+    }
     return !out.empty();
 }
 

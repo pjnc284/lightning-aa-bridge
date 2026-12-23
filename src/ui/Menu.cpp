@@ -720,11 +720,12 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     }
     // GPS track mini-map (trip detail): the polyline fitted into a box on the right, start and end marked
     int rows_cw = cw;
-    if (m.trip_detail && (m.trip_track.size() >= 2 || !m.trip_map_note.empty())) {      // a trip's detail always has the map's place (a note says why when there is none)
+    if (m.trip_detail && (m.trip_track.size() >= 2 || m.charge_curve.size() >= 2 || !m.trip_map_note.empty())) {      // a trip's detail always has the map's place (a note says why when there is none); a charge's has its curve there
         rows_cw = cw * 55 / 100;
         const Rect box{mg + rows_cw + S(24), y, cw - rows_cw - S(24), H_ - S(130) - y};
         c.fillRoundRect(box, S(18), kPaneBg); c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
-        if (m.trip_track.size() < 2) {                                                   // the note wraps at spaces to the box (a narrow window is far narrower than the sentence)
+        if (m.charge_curve.size() >= 2) drawChargeCurve(c, m, box);
+        else if (m.trip_track.size() < 2) {                                              // the note wraps at spaces to the box (a narrow window is far narrower than the sentence)
             std::vector<std::string> lines; std::string cur; const int maxw = box.w - S(32), px = S(22);
             for (size_t i = 0; i < m.trip_map_note.size();) {
                 size_t j = m.trip_map_note.find(' ', i); if (j == std::string::npos) j = m.trip_map_note.size();
@@ -998,6 +999,104 @@ static void fillPaneBg(Canvas& c, const Rect& r, int radius, int flat, Color bg)
     c.fillRoundRect(r, radius, bg);
     if ((flat & 1) && radius > 0) c.fillRoundRect({r.x, r.y + r.h - radius, r.w, radius}, 0, bg);      // square bottom corners
     if ((flat & 2) && radius > 0) c.fillRoundRect({r.x, r.y, r.w, radius}, 0, bg);                         // square top corners
+}
+
+// A charge's curve, in the box the trip map uses: the energy delivered and the average power on top, then the power into the pack over time (a filled line,
+// the average dashed across it). A stretch without data (the truck stops answering once it is locked) is a shaded gap; a stretch filled in at the rate before
+// the truck went quiet is dashed. One axis (kW); the time along the bottom.
+void Menu::drawChargeCurve(Canvas& c, const Model& m, const Rect& box) {
+    const auto& P = m.charge_curve;
+    auto fmt = [](const char* f, double v) { char b[32]; snprintf(b, sizeof b, f, v); return std::string(b); };
+    auto mixc = [](Color a, Color b, double f) { Color o; o.r = (uint8_t)(a.r + (b.r - a.r) * f); o.g = (uint8_t)(a.g + (b.g - a.g) * f); o.b = (uint8_t)(a.b + (b.b - a.b) * f); o.a = 255; return o; };
+    const Color pbg = [&] { Color b = kPaneBg; b.a = 255; return b; }();
+    const int pad = S(18), inner = box.w - 2 * pad;
+    // header: "31.2 kWh delivered" and "avg 30.5 kW" (one line when it fits, else two)
+    const std::string kv = fmt(m.charge_curve_kwh >= 10 ? "%.1f" : "%.2f", m.charge_curve_kwh), av = fmt("%.1f", m.charge_curve_avg);
+    const int vpx = S(24), upx = S(16);
+    const int w1 = c.textWidth(kv, vpx) + S(5) + c.textWidth("kWh delivered", upx, Font::Regular);
+    const int w2 = c.textWidth("avg", upx, Font::Regular) + S(5) + c.textWidth(av, vpx) + S(5) + c.textWidth("kW", upx, Font::Regular);
+    const bool one = w1 + S(20) + w2 <= inner;
+    int hy = box.y + S(30), x = box.x + pad;
+    c.text(x, hy, kv, vpx, kText); x += c.textWidth(kv, vpx) + S(5); c.text(x, hy + S(2), "kWh delivered", upx, kDim, Font::Regular);
+    int ay = one ? hy : hy + S(30); x = one ? box.x + box.w - pad - w2 : box.x + pad;
+    c.text(x, ay + S(2), "avg", upx, kDim, Font::Regular); x += c.textWidth("avg", upx, Font::Regular) + S(5);
+    c.text(x, ay, av, vpx, kText); x += c.textWidth(av, vpx) + S(5); c.text(x, ay + S(2), "kW", upx, kDim, Font::Regular);
+    // gaps (no data) and estimated stretches
+    std::vector<int> d; for (size_t i = 1; i < P.size(); ++i) d.push_back(P[i].t_s - P[i - 1].t_s);
+    std::vector<int> ds = d; std::nth_element(ds.begin(), ds.begin() + ds.size() / 2, ds.end());
+    const int gapmin = std::max(150, 3 * ds[ds.size() / 2]);
+    auto isGap = [&](size_t i) { return !(P[i].est && P[i - 1].est) && P[i].t_s - P[i - 1].t_s > gapmin; };
+    bool anyGap = false, anyEst = false; for (size_t i = 1; i < P.size(); ++i) { anyGap |= isGap(i); anyEst |= P[i].est && P[i - 1].est; }
+    std::vector<std::string> notes;
+    const int npx = S(15), nlh = S(20);
+    auto note = [&](const char* lng, const char* shrt) { notes.push_back(c.textWidth(lng, npx, Font::Regular) <= inner ? lng : shrt); };
+    if (anyGap) note("Shaded: no data, the truck stopped answering (locked)", "Shaded: no data (locked)");
+    if (anyEst) note("Dashed: estimated at the rate before it went quiet", "Dashed: estimated");
+    // plot area
+    double kmax = 1, kmin = 0; for (const auto& p : P) { kmax = std::max(kmax, (double)p.kw); kmin = std::min(kmin, (double)p.kw); }
+    kmax = std::max(kmax, m.charge_curve_avg);
+    auto nice = [](double v) { const double e = std::pow(10.0, std::floor(std::log10(v))); for (double k : {1.0, 2.0, 2.5, 5.0, 10.0}) if (k * e >= v) return k * e; return 10 * e; };
+    const double ystep = nice(kmax * 1.08 / 3.0), ytop = std::ceil(kmax * 1.08 / ystep) * ystep, ybot = kmin < 0 ? -std::ceil(-kmin * 1.1 / ystep) * ystep : 0;
+    const int lpx = S(14), lw = std::max(c.textWidth(fmt("%.0f", ytop), lpx, Font::Regular), c.textWidth(fmt("%.0f", ybot), lpx, Font::Regular)) + S(8);
+    const int top = (one ? hy : ay) + S(30), bottom = box.y + box.h - S(14) - (int)notes.size() * nlh - S(26);
+    if (bottom - top < S(60)) return;
+    const Rect pl{box.x + pad + lw, top, inner - lw, bottom - top};
+    const double tmax = std::max(60, P.back().t_s);
+    auto X = [&](double t) { return pl.x + t / tmax * pl.w; };
+    auto Y = [&](double kw) { return pl.y + (ytop - kw) / (ytop - ybot) * pl.h; };
+    for (double v = ybot; v <= ytop + 1e-9; v += ystep) {
+        const int yy = (int)Y(v); c.fillRoundRect({pl.x, yy, pl.w, std::max(1, S(1))}, 0, v == 0 ? kDim : kPillBorder);
+        const std::string t = fmt("%.0f", v); c.text(pl.x - S(6) - c.textWidth(t, lpx, Font::Regular), yy, t, lpx, kDim, Font::Regular);
+        if (v + ystep > ytop + 1e-9) c.text(pl.x + S(6), yy + S(11), "kW", lpx, kDim, Font::Regular);   // the unit, under the top line inside the chart
+    }
+    {   // time along the bottom: 0 and a few round steps
+        static const int steps[] = {300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800};
+        int st = steps[0]; for (int s : steps) { st = s; if (tmax / s <= 4) break; }
+        auto tl = [](int s) { const int mn = s / 60; return mn < 60 ? std::to_string(mn) + " min" : mn % 60 ? std::to_string(mn / 60) + " h " + std::to_string(mn % 60) : std::to_string(mn / 60) + " h"; };
+        int lastr = -100000;
+        for (int t = 0; t <= tmax; t += st) {
+            const std::string s = t == 0 ? std::string("0") : tl(t); const int tw = c.textWidth(s, lpx, Font::Regular);
+            int tx = (int)X(t) - tw / 2; tx = std::min(tx, pl.x + pl.w - tw); if (tx < lastr + S(10)) continue;
+            c.text(tx, pl.y + pl.h + S(16), s, lpx, kDim, Font::Regular); lastr = tx + tw;
+        }
+    }
+    // gaps: shaded bands
+    const Color band = mixc(pbg, kDim, 0.16), area = mixc(pbg, kAccent, 0.22), estc = mixc(pbg, kAccent, 0.6);
+    for (size_t i = 1; i < P.size(); ++i) if (isGap(i)) {
+        const int x0 = (int)X(P[i - 1].t_s), x1 = (int)X(P[i].t_s); c.fillRoundRect({x0, pl.y, std::max(1, x1 - x0), pl.h}, 0, band);
+        if (x1 - x0 > c.textWidth("no data", lpx, Font::Regular) + S(8)) c.textCentered({x0, pl.y + S(4), x1 - x0, S(20)}, "no data", lpx, kDim, Font::Regular);
+    }
+    // the area under the measured line, then the line; estimated stretches dashed
+    const double y0 = Y(0);
+    for (size_t i = 1; i < P.size(); ++i) {
+        if (isGap(i)) continue;
+        const double xa = X(P[i - 1].t_s), xb = X(P[i].t_s), ya = Y(P[i - 1].kw), yb = Y(P[i].kw);
+        if (P[i].est && P[i - 1].est) continue;
+        for (int px = (int)std::floor(xa); px < (int)std::ceil(xb); ++px) {          // one column at a time (two triangles left seams between them)
+            const double f = std::clamp((px + 0.5 - xa) / std::max(1e-6, xb - xa), 0.0, 1.0), yv = ya + (yb - ya) * f;
+            const int y1 = (int)std::lround(std::min(yv, y0)), y2 = (int)std::lround(std::max(yv, y0));
+            if (y2 > y1) c.fillRoundRect({px, y1, 1, y2 - y1}, 0, area);
+        }
+    }
+    double dash_phase = 0;
+    for (size_t i = 1; i < P.size(); ++i) {
+        if (isGap(i)) { dash_phase = 0; continue; }
+        const double xa = X(P[i - 1].t_s), xb = X(P[i].t_s), ya = Y(P[i - 1].kw), yb = Y(P[i].kw);
+        if (P[i].est && P[i - 1].est) {                     // dashed; the pattern runs on across the short segments of one stretch (each restarting it drew a solid line)
+            const double L = std::hypot(xb - xa, yb - ya), dl = S(7), gl = S(10), per = dl + gl;   // (round caps eat into the gaps)
+            for (double s = -dash_phase; s < L; s += per) {
+                const double a0 = std::max(0.0, s), e = std::min(L, s + dl);
+                if (e > a0 && L > 0) c.line(xa + (xb - xa) * a0 / L, ya + (yb - ya) * a0 / L, xa + (xb - xa) * e / L, ya + (yb - ya) * e / L, std::max(2.0, (double)S(3)), estc);
+            }
+            dash_phase = std::fmod(dash_phase + L, per);
+        } else { c.line(xa, ya, xb, yb, std::max(2.0, (double)S(3)), kAccent); dash_phase = 0; }
+    }
+    {   // the average, dashed across the chart
+        const double ya = Y(m.charge_curve_avg);
+        for (double s = pl.x; s < pl.x + pl.w; s += S(14)) c.line(s, ya, std::min<double>(pl.x + pl.w, s + S(8)), ya, std::max(1.5, (double)S(2)), kText);
+    }
+    for (size_t k = 0; k < notes.size(); ++k)
+        c.text(box.x + pad, pl.y + pl.h + S(26) + S(14) + (int)k * nlh, clipText(c, notes[k], npx, inner, Font::Regular), npx, kDim, Font::Regular);
 }
 
 // The battery's thermal mode as a pill: a coloured dot and the words on a tint of the same colour (warm for heating, blue for cooling).
