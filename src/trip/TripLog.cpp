@@ -191,6 +191,14 @@ int TripLog::wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awak
     if (!o.wake_since_ms) o.wake_since_ms = now;
     o.wake_move_ticks = moving ? o.wake_move_ticks + 1 : 0;
     auto newer = [&](const obd::Field& f, int max_age) { return f.fresh(now, max_age) && f.at_ms > o.held_mark_ms; };
+    if (s.odo_km.fresh(now, 60000) && r.odo_end_km >= 0 && s.odo_km.v - r.odo_end_km >= 1.0) {
+        // driven since (the Pi off over a drive): these readings are not the charge's end. Finish it with what was known before the gap, as before.
+        o.held = false; asleep_since_ = 0; unplug_since_ = done_since_ = fault_since_ = stop_since_ = 0;
+        const char* why = o.held_other_boot ? "power-loss" : "asleep";
+        if (o.held_other_boot) r.flags |= F_POWER_LOSS;
+        finish(o, nullptr, 0, why, r.end_mono_ms);
+        return 2;
+    }
     const bool soc_new = newer(s.soc, 10000), kwh_new = newer(s.energy_kwh, 60000);
     const bool waited = now - o.wake_since_ms >= 60000;                 // a reading that never comes does not hold the log up for ever
     const bool clock_ok = !o.held_other_boot || wall_s > 0;              // across a power loss the end is placed by the wall clock (set from the truck within seconds)
@@ -221,7 +229,9 @@ bool TripLog::endTrip(int64_t wall_s) {
 
 void TripLog::flush(int64_t wall_s) {
     if (trip_.active) finish(trip_, nullptr, wall_s, "shutdown", last_now_);
-    if (charge_.active && !charge_.held) finish(charge_, nullptr, wall_s, "shutdown", last_now_);   // a held charge stays in the checkpoint: the next answer finishes it
+    // An open charge is NOT finished: it stays in the checkpoint, and the next start carries on with it (a quick restart) or waits for the truck's next answer to
+    // finish it (a reboot, or the Pi off for a while). A reboot during a charge used to end it as "shutdown" with the readings of that moment.
+    (void)charge_;
 }
 
 // ---- the 1 Hz tick -----------------------------------------------------------------------------------------------------------------------------------
@@ -494,8 +504,10 @@ bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms
         Record r; if (parseRecord(block, r)) {
             Open& slot = r.kind == Record::TRIP ? trip_ : charge_;
             const size_t hp = ("\n" + block).find("\nheld=");
-            if (r.kind == Record::CHARGE && hp != std::string::npos && !charge_.active) {     // a charge the truck had gone quiet on: still waiting for its next answer
-                const int64_t mark = std::strtoll(block.c_str() + hp + 5, nullptr, 10);
+            const bool resumable = resume_ms > 0 && now_ms > 0 && r.boot_id == cfg_.boot_id && now_ms >= r.end_mono_ms && now_ms - r.end_mono_ms <= resume_ms;
+            if (r.kind == Record::CHARGE && !charge_.active && (hp != std::string::npos || !resumable)) {
+                // a charge the truck had gone quiet on, or one cut by a reboot or a power loss: it waits for the truck's next answer, which carries it on or finishes it
+                const int64_t mark = hp != std::string::npos ? std::strtoll(block.c_str() + hp + 5, nullptr, 10) : (r.boot_id == cfg_.boot_id ? r.end_mono_ms : 0);
                 slot = reopen(r, now_ms); slot.held = true; last_now_ = 0;
                 slot.held_other_boot = r.boot_id != cfg_.boot_id || mark <= 0;
                 slot.held_mark_ms = slot.held_other_boot ? 0 : mark;

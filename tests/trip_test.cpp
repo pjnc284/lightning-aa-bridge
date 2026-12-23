@@ -795,14 +795,21 @@ int main() {
         chg.go(cc, 200);
 
         const std::string cck = chg.log.checkpoint();
-        TripLog r2(c2);
-        CHECK(r2.restore(cck));
-
-        auto cr = r2.drain();
-        CHECK(cr.size() == 1 &&
-              cr[0].kind == Record::CHARGE &&
-              cr[0].end_reason == "power-loss" &&
-              cr[0].kwh_pack > 0.5);
+        {   // another boot: the charge waits for the truck; driven in between (the odometer moved), it ends as a power loss with what was known before
+            Sim r2(c2); r2.t = 20000; r2.wall = chg.wall + 7200; int k = -1;
+            CHECK(!r2.log.restore(cck, r2.t, 300000, &k) && k == 1 && r2.log.chargeHeld());
+            In moved; moved.odo = 1030; moved.pack_fresh = false; moved.kwh = 40; moved.soc = 30; r2.go(moved, 3);
+            CHECK(r2.done.size() == 1);
+            if (r2.done.size() == 1) {
+                const Record& cr = r2.done[0];
+                CHECK(cr.kind == Record::CHARGE && cr.end_reason == "power-loss" && (cr.flags & F_POWER_LOSS) && !(cr.flags & F_FILLED) && cr.kwh_pack > 0.5);
+                CHECK(cr.soc_end == chg.log.currentCharge().soc_end && cr.end_wall_s == chg.log.currentCharge().end_wall_s);   // not the readings after the drive
+            }
+        }
+        {   // a clean shutdown keeps an open charge open: flush finishes nothing, the checkpoint still holds it
+            Sim f; f.go(cc, 200); f.log.flush(f.wall);
+            CHECK(f.log.drain().empty() && f.log.chargeOpen() && f.log.checkpoint().find("kind=charge") != std::string::npos);
+        }
 
         {
             // ---- A service restart (same boot, a moment ago) carries the charge on as the same record
@@ -825,12 +832,13 @@ int main() {
                 CHECK(m.coverage < 0.95 && m.coverage > 0.8);           // ... and it shows as a gap in the coverage
                 CHECK(near(m.evse_v_avg, 240, 0.5) && near(m.evse_a_avg, before.evse_a_avg, 0.5));
             }
-            // too long ago, or another boot: a power loss as before
-            Sim old; old.t = chg.t + 400000; int n2 = -1;
-            CHECK(old.log.restore(cck, old.t, 300000, &n2) && n2 == 0 && !old.log.chargeOpen());
-            auto od = old.log.drain(); CHECK(od.size() == 1 && od[0].end_reason == "power-loss");
+            // too long ago (the service was down a while): it waits for the truck, then ends with the readings of that answer
+            Sim old; old.t = chg.t + 400000; old.wall = chg.wall + 400; int n2 = -1;
+            CHECK(!old.log.restore(cck, old.t, 300000, &n2) && n2 == 1 && old.log.chargeHeld());
+            In un2; un2.pack_fresh = false; un2.kwh = 75; un2.soc = 66; old.go(un2, 3);
+            CHECK(old.done.size() == 1 && old.done[0].end_reason == "unplugged" && (old.done[0].flags & F_FILLED) && old.done[0].soc_end == 66);
             TripLog other(c2); int n3 = -1;
-            CHECK(other.restore(cck, chg.t + gap, 300000, &n3) && n3 == 0 && !other.chargeOpen());
+            CHECK(!other.restore(cck, chg.t + gap, 300000, &n3) && n3 == 1 && other.chargeHeld());
             // a resumed trip keeps its distance and track and adds to them
             Sim d1; d1.go(driving(72, 18.0), 120);
             const std::string tck = d1.log.checkpoint(); const Record tb = d1.log.currentTrip();
@@ -946,18 +954,18 @@ int main() {
 
         In off;
         cs.go(chg, 400);
-        cs.log.flush(cs.wall);
+        cs.go(off, 15);                                                  // unplugged (a clean shutdown no longer ends a charge)
 
         {
             auto d1 = cs.log.drain();
             cs.done.insert(cs.done.end(), d1.begin(), d1.end());
         }
 
-        cs.go(In(), 20);
+        cs.go(In(), 5);
         chg.soc = 55;
         chg.kwh = 74;
         cs.go(chg, 400);
-        cs.log.flush(cs.wall);
+        cs.go(off, 15);
 
         {
             auto d2 = cs.log.drain();
