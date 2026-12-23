@@ -542,7 +542,7 @@ private:
                 if (r) { LOG("pair-initiate: ConnectDevice ok (attempt " << attempt << ")"); g_variant_unref(r); }
                 else { LOG("pair-initiate: ConnectDevice failed: " << (e ? e->message : "?")); if (e) g_error_free(e); }
                 if (!devFlag(dev, "Paired")) {
-                    const std::string cmd = "timeout 45 btmgmt -i " + std::to_string(idx) + " pair -c " + std::to_string(ioCapCode(cfg_.bt_io_cap)) + " -t 0 " + car + " 2>&1";
+                    const std::string cmd = ": | timeout 45 btmgmt -i " + std::to_string(idx) + " pair -c " + std::to_string(ioCapCode(cfg_.bt_io_cap)) + " -t 0 " + car + " 2>&1";
                     LOG("pair-initiate: trying '" << cmd << "'");
                     const auto t0 = std::chrono::steady_clock::now(); int lines = 0, rc = -1;
                     if (FILE* f = popen(cmd.c_str(), "r")) { char line[300]; while (fgets(line, sizeof line, f)) { ++lines; std::string s = line; while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back(); if (!s.empty()) LOG("pair-initiate: btmgmt: " << s); } rc = pclose(f); }
@@ -657,7 +657,10 @@ private:
         setProp(d, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean(disc ? TRUE : FALSE));
         setProp(d, "org.bluez.Adapter1", "DiscoverableTimeout", g_variant_new_uint32(0));
         const std::string idx = dongle_.substr(dongle_.rfind("hci") + 3);
-        std::string cmd = "btmgmt --index " + idx + " class 2 3 >/dev/null 2>&1"; int rc = ::system(cmd.c_str());        // look like a smartphone to the vehicle
+        // Look like a smartphone to the vehicle. btmgmt (BlueZ 5.82) never exits when its stdin is /dev/null, as it is under systemd: this call
+        // hung until something killed it, and the hands-free profiles below were not registered until then. An empty pipe lets it exit after the reply.
+        // The minor argument is the raw class byte (its two low bits must be 0): smartphone is minor 3, sent as 3 << 2 = 12 (class 0x..020c).
+        std::string cmd = ": | timeout 10 btmgmt --index " + idx + " class 2 12 >/dev/null 2>&1"; int rc = ::system(cmd.c_str());
         LOG("call bridge: dongle " << dongle_ << " (" << va << ") named '" << cfg_.bt_call_name << "', " << paired << " paired vehicle(s), " << (disc ? "VISIBLE for pairing" : "hidden") << ", class cmd rc=" << rc << "; phone adapter " << ad_ << " (" << pa << ")");
         if (cfg_.bt_call_sco_route) for (const std::string& p : {ad_, dongle_}) { std::string why; int id = atoi(p.substr(p.rfind("hci") + 3).c_str()); bool ok = btcall::routeScoToHci(id, &why); LOG("call bridge: SCO routing " << p << ": " << why << (ok ? "" : " (call audio may be silent)")); }
         registerHfp("/aabridge/hfphf", kHfpHf, "Hands-Free unit");
