@@ -130,7 +130,7 @@ private:
 };
 
 // Consecutive records of one kind that are close in time are one record ("from start", like a car's trip counter): canMerge says whether `b` (the newer) continues `a`
-// when its start is at most gap_s after the end of `a` on the wall clock (both must be known); mergeRecords sums the energies and distances, keeps a's start and b's end,
+// when its start is at most gap_s after the end of `a` on the wall clock (both must be known), and for charges only if the odometer did not move in between and they are not one AC and one DC; mergeRecords sums the energies and distances, keeps a's start and b's end,
 // shifts b's GPS track onto a's timeline, and recomputes the flags that depend on the totals.
 bool canMerge(const Record& a, const Record& b, int gap_s);
 Record mergeRecords(const Record& a, const Record& b);

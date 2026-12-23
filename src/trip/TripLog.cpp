@@ -299,7 +299,13 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
 bool canMerge(const Record& a, const Record& b, int gap_s) {
     if (gap_s <= 0 || a.kind != b.kind || a.start_wall_s <= 0 || a.end_wall_s <= 0 || b.start_wall_s <= 0) return false;
     const int64_t gap = b.start_wall_s - a.end_wall_s;
-    return gap >= 0 && gap <= gap_s;
+    if (gap < 0 || gap > gap_s) return false;
+    // Charges: one session only if the truck was not driven in between. A recorded drive already sits between them (only the newest record merges); the odometer
+    // also catches a drive the bridge did not record (the Pi off, or not yet answering). Unknown readings do not block.
+    if (a.kind == Record::CHARGE && a.odo_end_km >= 0 && b.odo_start_km >= 0 && std::fabs(b.odo_start_km - a.odo_end_km) >= 1.0) return false;
+    // An AC charge and a DC fast charge are separate sessions, never one record. A part whose type is not known yet does not block (the merge keeps the known one).
+    if (a.kind == Record::CHARGE && a.is_dc >= 0 && b.is_dc >= 0 && a.is_dc != b.is_dc) return false;
+    return true;
 }
 
 Record mergeRecords(const Record& a, const Record& b) {
@@ -334,7 +340,7 @@ Record mergeRecords(const Record& a, const Record& b) {
         m.evse_v_avg = m.charge_s > 0 ? (a.evse_v_avg * a.charge_s + b.evse_v_avg * b.charge_s) / m.charge_s : a.evse_v_avg;
         m.avg_kw = m.charge_s > 0 ? m.kwh_pack / (m.charge_s / 3600.0) : 0;
         m.soc_target = b.soc_target > 0 ? b.soc_target : a.soc_target;
-        m.is_dc = std::max(a.is_dc, b.is_dc); m.chargers = std::max(a.chargers, b.chargers); m.kwh_wall = sum(a.kwh_wall, b.kwh_wall);
+        m.is_dc = std::max(a.is_dc, b.is_dc);   // equal, or one unknown (-1): canMerge never joins AC with DC m.chargers = std::max(a.chargers, b.chargers); m.kwh_wall = sum(a.kwh_wall, b.kwh_wall);
         m.evse_a_avg = m.charge_s > 0 ? (a.evse_a_avg * a.charge_s + b.evse_a_avg * b.charge_s) / m.charge_s : a.evse_a_avg;
         m.evse_offer_a = std::max(a.evse_offer_a, b.evse_offer_a);
         m.target_reached_s = a.target_reached_s >= 0 ? a.target_reached_s : b.target_reached_s >= 0 ? a.charge_s + b.target_reached_s : -1;

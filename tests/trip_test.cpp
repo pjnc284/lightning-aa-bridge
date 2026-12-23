@@ -967,6 +967,30 @@ int main() {
         CHECK(cs.done.size() == 2 &&
               canMerge(cs.done[0], cs.done[1], 14400));
 
+        {   // a drive between the two plug-ins (seen on the odometer, even if not recorded) keeps them apart; an unknown reading does not
+            Record c0 = cs.done[0], c1 = cs.done[1];
+            c0.odo_end_km = 55030; c1.odo_start_km = 55030;
+            CHECK(canMerge(c0, c1, 14400));
+            c1.odo_start_km = 55042;
+            CHECK(!canMerge(c0, c1, 14400));
+            c1.odo_start_km = -1;
+            CHECK(canMerge(c0, c1, 14400));
+        }
+        {   // AC and DC are never one charge, in either order; a part of unknown type merges and the known type is kept
+            Record ac = cs.done[0], dc = cs.done[1];
+            ac.is_dc = 0; dc.is_dc = 1;
+            CHECK(!canMerge(ac, dc, 14400));
+            Record ac2 = cs.done[1]; ac2.is_dc = 0;
+            Record dc0 = cs.done[0]; dc0.is_dc = 1;
+            CHECK(!canMerge(dc0, ac2, 14400));
+            CHECK(canMerge(ac, ac2, 14400));
+            Record dc2 = cs.done[1]; dc2.is_dc = 1;
+            CHECK(canMerge(dc0, dc2, 14400));
+            Record unk = cs.done[1]; unk.is_dc = -1;
+            CHECK(canMerge(ac, unk, 14400) && mergeRecords(ac, unk).is_dc == 0);
+            CHECK(canMerge(dc0, unk, 14400) && mergeRecords(dc0, unk).is_dc == 1);
+        }
+
         const Record cm = mergeRecords(cs.done[0], cs.done[1]);
 
         CHECK(near(cm.kwh_pack,
