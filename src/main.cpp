@@ -199,6 +199,11 @@ int main(int argc, char* argv[]) {
     if (config.obd_enable) {                                   // vehicle data over the OBD-II port (own thread, own USB device; Energy page)
         obd::Poller::Options oo; oo.port = config.obd_port; oo.baud = config.obd_baud; oo.log_raw = config.obd_log_raw;
         oo.truck_clock = config.truck_clock; oo.truck_clock_epoch_file = config.trip_log_dir + "/truck_clock_epoch"; oo.tester_present_ms = std::max(0, config.obd_tester_present_s) * 1000;
+        { std::stringstream ks(config.obd_keep_session); for (std::string m; std::getline(ks, m, ',');) { m.erase(std::remove_if(m.begin(), m.end(), ::isspace), m.end());
+            const unsigned long v = m.empty() ? 0 : std::strtoul(m.c_str(), nullptr, 16); if (v >= 0x700 && v <= 0x7F7) oo.keep_session_modules.push_back((uint16_t)v);
+            else if (!m.empty()) std::cerr << "[Config] obd_keep_session: '" << m << "' is not a module address (700-7F7), ignored" << std::endl; }
+          oo.keep_session_ms = config.obd_keep_session_s * 1000;
+          if (!oo.keep_session_modules.empty()) std::cout << "[Obd] EXPERIMENT on: extended diagnostic session kept open while charging on " << config.obd_keep_session << " (every " << config.obd_keep_session_s << " s)" << std::endl; }
         obdp = std::make_shared<obd::Poller>(oo); obdp->start();
         uictl->setObdPairer(std::make_shared<BtObdPairer>());                                       // Settings > OBD adapter: scan and pair a Bluetooth ELM327 from the screen
         uictl->setObdAdapterHandler([obdp](const std::string& port) { obdp->setPort(port); });      // the saved choice now, and whenever it changes

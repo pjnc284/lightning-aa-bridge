@@ -4,6 +4,7 @@
 #include "obd/Obd.h"
 #include "obd/TruckClock.h"
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -364,6 +365,7 @@ struct Poller::Impl {
     explicit Impl(Options o) : opt(std::move(o)) {
         table.reserve(kTableN);
         for (auto& d : kTable) table.push_back(ReqState{d, 0, 0, 0, false});
+        for (uint16_t m : opt.keep_session_modules) { char b[8]; snprintf(b, sizeof b, "%03X", m); KeepSession k; k.mod = b; keep.push_back(k); }
         if (!opt.truck_clock_epoch_file.empty()) {
             std::ifstream f(opt.truck_clock_epoch_file); double e = 0;
             if (f >> e && TruckClock::plausibleEpoch(e)) tclock.epoch = e;
@@ -403,6 +405,7 @@ struct Poller::Impl {
         const char* seq[] = {"ATE0", "ATL0", "ATS0", "ATH1", "ATSP6", "ATCAF1", "ATAT1", "ATST32"};
         for (const char* c : seq) if (!elm.command(c, r, 500, opt.log_raw, opt.log_prefix)) return false;
         cur_module.clear();
+        for (auto& k : keep) k.open = false;                             // a fresh adapter: no session is known to be open
         return true;
     }
 
@@ -528,6 +531,7 @@ struct Poller::Impl {
         awake = (last_any_reply_ms != 0) && (n - last_any_reply_ms < 10000);
         if (was_awake != awake) {
             log(awake ? "vehicle awake" : "vehicle asleep (no module answered for 10 s)");
+            if (!awake) for (auto& k : keep) if (k.open) { k.open = false; k.next_ms = 0; log("session keep-alive: " + k.mod + " counted as closed (the truck went silent after " + std::to_string(k.ok_count) + " answered keep-alives)"); }
             if (!awake) {
                 log("last request before the silence: " + last_req + " -> '" + (last_reply.empty() ? std::string("(nothing)") : last_reply) + "'");
                 if (!adapterCheck("the truck went silent", {"ATRV"})) return false;
@@ -550,6 +554,13 @@ struct Poller::Impl {
             next_probe = n + 10000;
             const ReqDef& pr = kProbes[probe_i++ % (sizeof kProbes / sizeof kProbes[0])];
             return doOneRequest(pr.module, pr.did);
+        }
+        if (!keep.empty()) {                                             // the extended-session experiment (Options::keep_session_modules)
+            const bool want = pluggedNow() && chargingNow();
+            for (auto& k : keep) {
+                if (want && n >= k.next_ms) { k.next_ms = n + std::max(500, opt.keep_session_ms); return keepSession(k); }
+                if (!want && k.open) return closeSession(k);
+            }
         }
         if (opt.tester_present_ms > 0 && n >= next_tester_ms && pluggedNow()) {
             next_tester_ms = n + opt.tester_present_ms;
@@ -589,6 +600,45 @@ struct Poller::Impl {
 
     unsigned alt_toggle = 0;
     int64_t next_tester_ms = 0; bool tester_logged = false;
+
+    // ---- the extended-session experiment
+    struct KeepSession { std::string mod; bool open = false; int64_t next_ms = 0; unsigned ok_count = 0; std::string last_fail; };
+    std::vector<KeepSession> keep;
+    bool chargingNow() { std::lock_guard<std::mutex> lk(mtx); return snap.charging(); }
+    // The UDS service byte of each reply line ("7EC065003003201F4": header 7EC, length 06, service 50): what the module answered, "" = nothing
+    static std::vector<std::string> services(const std::string& reply) {
+        std::vector<std::string> v; std::istringstream in(reply); std::string t;
+        while (in >> t) if (t.size() >= 7 && std::all_of(t.begin(), t.end(), ::isxdigit)) v.push_back(t.substr(5));
+        return v;
+    }
+    bool keepSession(KeepSession& k) {
+        if (!selectModule(k.mod)) return false;
+        std::string reply;
+        if (!k.open) {
+            if (!elm.command("1003", reply, 1000, opt.log_raw, opt.log_prefix)) return false;
+            bool ok = false; for (const std::string& sv : services(reply)) if (sv.rfind("5003", 0) == 0) ok = true;
+            if (ok) { k.open = true; k.ok_count = 0; k.last_fail.clear(); last_any_reply_ms = nowMs(); log("session keep-alive: " + k.mod + " extended session open (10 03 -> '" + reply + "')"); }
+            else {
+                k.next_ms = nowMs() + 30000;                             // refused or no answer: try again in 30 s, not every 2 s
+                if (reply != k.last_fail) log("session keep-alive: " + k.mod + " extended session NOT opened (10 03 -> '" + reply + "'), trying again every 30 s");
+                k.last_fail = reply;
+            }
+            return true;
+        }
+        if (!elm.command("3E00", reply, 1000, opt.log_raw, opt.log_prefix)) return false;
+        bool ok = false; for (const std::string& sv : services(reply)) if (sv.rfind("7E00", 0) == 0) ok = true;
+        if (ok) { ++k.ok_count; last_any_reply_ms = nowMs(); if (k.ok_count == 1 || k.ok_count % 300 == 0) log("session keep-alive: " + k.mod + " answered " + std::to_string(k.ok_count) + " tester presents"); }
+        else { log("session keep-alive: " + k.mod + " session dropped after " + std::to_string(k.ok_count) + " (3E 00 -> '" + reply + "'), opening it again"); k.open = false; k.next_ms = 0; }
+        return true;
+    }
+    bool closeSession(KeepSession& k) {
+        if (!selectModule(k.mod)) return false;
+        std::string reply;
+        if (!elm.command("1001", reply, 1000, opt.log_raw, opt.log_prefix)) return false;
+        log("session keep-alive: " + k.mod + " not charging any more: back to the default session (10 01 -> '" + reply + "') after " + std::to_string(k.ok_count) + " tester presents");
+        k.open = false; k.next_ms = 0;
+        return true;
+    }
     std::string last_req, last_reply;    // the most recent request and the adapter's reply to it, for the log line when the truck goes silent
     int64_t next_volt_ms = INT64_MAX;
 

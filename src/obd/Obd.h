@@ -113,6 +113,11 @@ public:
         std::string truck_clock_epoch_file;   // where a re-measured epoch is kept ("" = not kept)
         int tester_present_ms = 2000;     // while awake and plugged in: UDS tester present (3E 80) to the OBD functional address 7DF this often, 0 = never.
                                           // An experiment: the truck went silent ~15-25 min after lock while still charging, and a phone scan app kept it talking.
+        // EXPERIMENT, off unless modules are listed: while plugged in and charging, open a UDS extended diagnostic session (10 03) on each of these modules and keep it
+        // open with tester present (3E 00, answered, so a dropped session shows) every keep_session_ms; back to the default session (10 01) when the charge ends. Does an
+        // open session keep the truck answering past the ~15 min after lock (2026-12-23: plain reads and 3E 80 to 7DF did not)? Every change is logged.
+        std::vector<uint16_t> keep_session_modules;
+        int keep_session_ms = 2000;
     };
     explicit Poller(Options o);
     ~Poller();
