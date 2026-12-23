@@ -29,6 +29,7 @@ static obd::Snapshot snap(bool plugged) {
     set(s.soc, 54.0); set(s.energy_kwh, 62.0); set(s.t_pack, 24.0); set(s.lv_v, 13.9); set(s.pack_v, 395.0);
     if (plugged) { set(s.chg_state, obd::CHG_CHARGING); set(s.pack_a, -60.0); set(s.pack_kw, -23.7); set(s.soc_target, 80.0); set(s.evse_v, 240.0); set(s.evse_a, 48.0); set(s.pilot_duty, 80.0); set(s.chg_power_limit_kw, 150.0); set(s.chg_out_a, 58.0); }
     if (!plugged) { set(s.chg_state, obd::CHG_NOT_READY); set(s.prox_status, 0); }                // a real adapter answers "not plugged in"
+    if (const char* tm = getenv("ENERGY_TABS_THERMAL")) set(s.thermal_mode, atof(tm));          // screenshots with the battery heating (15) / cooling (4) badge
     return s;
 }
 static void feed(UiController& ui, bool plugged, int ms) { for (int t = 0; t < ms; t += 250) { ui.setEnergy(snap(plugged)); wait(250); } }
@@ -196,6 +197,13 @@ int main(int argc, char** argv) {
         ui->command("mode energy"); wait(400);
         CHECK(ui->energyTab() == 0);                                             // not pulled to Charging: that plug-in's one switch was spent while the page was closed
         Model m = ui->modelSnapshot(); CHECK(m.energy_dot_tab == 1);             // the Charging tab carries a dot instead
+    }
+    {   // the battery's thermal mode as a badge: heating, any of the coolant modes = cooling; equalizing and off = none
+        for (const auto& [mode, badge] : std::initializer_list<std::pair<double, int>>{{15, 1}, {4, 2}, {2, 2}, {5, 2}, {1, 0}, {0, 0}}) {
+            obd::Snapshot q = snap(false); q.thermal_mode.v = mode; q.thermal_mode.at_ms = q.now_ms; q.thermal_mode.ok = true;
+            ui->setEnergy(q); wait(150); CHECK(ui->modelSnapshot().thermal == badge);
+        }
+        ui->setEnergy(snap(false)); wait(150);
     }
     ui->stop();
     if (shots) {   // the Drive tab as the controller builds it, in the truck's frame and window: full page (drive-full.ppm) and the split view's slim pane (drive-split-*.ppm)

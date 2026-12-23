@@ -93,6 +93,7 @@ struct Model {
     std::string charge_status_title, charge_status_sub;
     std::vector<EnergyRow> energy_rows;   // the rest, in priority order (full page shows all)
     std::string energy_link;              // adapter / link status line
+    int thermal = 0;                      // the battery's thermal mode, as a badge: 0 none (off, equalizing or unknown), 1 heating, 2 cooling
     bool truck_on = false;                // Drive page: the overhead drawing; states are -1 unknown, else as noted
     int truck_gear = -1;                  // 100 drive, 101 park, 102 reverse, 0 neutral
     int truck_brake = -1;                 // parking brake: 0 off, 1 on
@@ -224,6 +225,7 @@ public:
     void drawDoorStrip(Canvas& c, const Model& m, const Rect& r, int radius);   // the window's thin version: name and state at the left, the button (see build()) at the right       // the nearest gate / garage opener (combined Split pane)
     static bool combo(const Model& m) { return m.mode == Mode::Split && m.pane_energy && m.pane_radio; }
     void drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, int flat = 0, bool four = false);   // flat: 1 = square bottom corners, 2 = square top corners (the inner edge of a stacked pane)
+    int drawThermalBadge(Canvas& c, const Model& m, int x, int cy, int px, int maxw);   // the battery heating / cooling pill, left edge x, centred on cy; its width (0 = none, or no room)
     void drawRadioPane(Canvas& c, const Model& m0, const Rect& r, int radius, int flat = 0);
     bool winButtons(const Rect& cr, Rect b[4]) const;                          // the window / slim-bar layout's four button rects (the first and third unused when it has two); true = four
     int vizWidth(const Model& m, int areaW) const;                              // the visualiser's width at the far right of a pane area areaW wide (0 = none: not enabled or too narrow)

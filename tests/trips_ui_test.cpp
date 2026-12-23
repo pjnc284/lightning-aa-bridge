@@ -26,6 +26,7 @@ static trip::Record mkTrip(int n, bool flagged = false) {
     r.start_mono_ms = 1000000 + n * 100; r.end_mono_ms = r.start_mono_ms + 1560000; r.start_wall_s = 1764000000 + n * 7200; r.end_wall_s = r.start_wall_s + 1560;   // late Nov 2025
     r.dist_km = 12.0 + n; r.kwh_out = 4.6 + 0.1 * n; r.kwh_regen = 0.9; r.soc_start = 80 - n; r.soc_end = 74 - n; r.kwh_rem_start = 100.5; r.kwh_rem_end = 94.5;
     r.max_kph = 105; r.odo_start_km = 12000; r.odo_end_km = 12000 + r.dist_km; r.t_ext_start_c = 5; r.t_ext_end_c = 8; r.t_pack_max_c = 31; r.coverage = 0.97; r.end_reason = "parked";
+    r.t_max_start_c = 4; r.t_max_end_c = 21; r.kwh_heater = 1.37;   // a winter drive: the coolant heater ran
     if (flagged) { r.flags = trip::F_SIGN_SUSPECT | trip::F_LOW_COVERAGE; r.coverage = 0.4; }
     return r;
 }
@@ -93,9 +94,10 @@ int main(int argc, char** argv) {
         m = ui->modelSnapshot(); CHECK(m.trip_detail && m.energy_big_b_label == "Efficiency" && m.energy_big_a == "14.9 mi");
         CHECK(row(m, "Driving time") && row(m, "Driving time")->value == "26 min");
         CHECK(row(m, "Used / regen") && row(m, "Used / regen")->value == "5.80 / 0.90" && row(m, "Avg / top speed") && row(m, "Avg / top speed")->value == "34 / 65");
-        CHECK(row(m, "Battery") && row(m, "Battery")->value == "68 \xe2\x86\x92 62" && row(m, "Remaining") && row(m, "Pack max"));
+        CHECK(row(m, "Battery") && row(m, "Battery")->value == "68 \xe2\x86\x92 62" && row(m, "Remaining") && row(m, "Pack max") && row(m, "Pack max")->value == "39 \xe2\x86\x92 70");
+        CHECK(row(m, "Coolant heater") && row(m, "Coolant heater")->value == "1.37");
         CHECK(row(m, "Outside") && row(m, "Outside")->value == "41 \xe2\x86\x92 46" && row(m, "Ended") && row(m, "Ended")->value == "parked  \xc2\xb7  data 97%" && row(m, "Notes") == nullptr);
-        CHECK(m.energy_rows.size() <= 9);                                                                  // all of them fit beside the map
+        CHECK(m.energy_rows.size() <= 10);                                                                 // all of them fit beside the map
         CHECK(m.trip_track.size() >= 100 && m.trip_track.size() <= 310);                                    // thinned to ~300 points for drawing
         if (shots) for (int W : {1920, 1280}) for (int light = 0; light < 2; ++light) { Model sm = m; sm.light = light; sm.build = "aa-bridge test"; const int H = W * 9 / 16; Menu mn(W, H); Canvas c(W, H); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-detail-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c); }
         if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(700, 720); Canvas c(700, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-detail-narrow.ppm", c); }   // the Sync 4 window: labels and values must not overlap

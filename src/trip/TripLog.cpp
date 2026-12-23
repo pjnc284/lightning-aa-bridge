@@ -58,6 +58,7 @@ void TripLog::startTrip(const obd::Snapshot& s, int64_t wall_s) {
     r.odo_start_km = r.odo_end_km = valOr(s.odo_km, now, 60000, -1);
     r.t_ext_start_c = r.t_ext_end_c = valOr(s.t_ext, now, 300000, -999);
     r.t_pack_start_c = r.t_pack_end_c = r.t_pack_max_c = r.t_pack_min_c = valOr(s.t_pack, now, 60000, -999);
+    r.t_max_start_c = r.t_max_end_c = valOr(s.t_max, now, 60000, -999);
     o.last_tick_ms = now; o.last_point_ms = now - 1000LL * cfg_.track_interval_s;
     o.dist_m = 3.0 * (s.speed_mps.fresh(now, 5000) ? s.speed_mps.v : 0.0);
     trip_ = o; asleep_since_ = plug_since_ = 0;
@@ -74,6 +75,7 @@ void TripLog::startCharge(const obd::Snapshot& s, int64_t wall_s) {
     r.t_pack_start_c = cand_tpack_; r.t_pack_end_c = valOr(s.t_pack, now, 60000, cand_tpack_); r.t_pack_max_c = std::max(cand_tpack_, r.t_pack_end_c);
     r.t_pack_min_c = cand_tpack_ > -900 ? (r.t_pack_end_c > -900 ? std::min(cand_tpack_, r.t_pack_end_c) : cand_tpack_) : r.t_pack_end_c;
     r.t_ext_start_c = r.t_ext_end_c = valOr(s.t_ext, now, 300000, -999);
+    r.t_max_start_c = r.t_max_end_c = valOr(s.t_max, now, 60000, -999);
     r.odo_start_km = r.odo_end_km = valOr(s.odo_km, now, 60000, -1);
     o.last_tick_ms = now; o.chg_ms = now - chg_cand_since_;             // the 10 s that held count as charging
     charge_ = o; unplug_since_ = done_since_ = fault_since_ = asleep_since_ = 0;
@@ -88,6 +90,10 @@ void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt) {
     if (s.t_pack.fresh(now, 60000)) { r.t_pack_end_c = s.t_pack.v; r.t_pack_max_c = std::max(r.t_pack_max_c, s.t_pack.v); r.t_pack_min_c = r.t_pack_min_c > -900 ? std::min(r.t_pack_min_c, s.t_pack.v) : s.t_pack.v; }
     const bool step = dt > 0 && dt <= cfg_.max_gap_ms;
     if (step && s.t_ext.fresh(now, 300000)) { o.t_ext_sum += s.t_ext.v * (double)dt; o.t_ext_ms += (double)dt; }
+    // the warmest module: the first reading is the start (the truck may answer a little after the trip began), the latest the end
+    if (s.t_max.fresh(now, 60000)) { r.t_max_end_c = s.t_max.v; if (r.t_max_start_c <= -900) r.t_max_start_c = s.t_max.v; }
+    // the coolant heater's energy: its power held over the step, only while it is read (every 5 s)
+    if (step && s.heater_kw.fresh(now, 15000)) r.kwh_heater = std::max(0.0, r.kwh_heater) + std::max(0.0, s.heater_kw.v) * (double)dt / 3600000.0;
     // the pack's health: the worst seen, the spread at the end
     if (s.mod_v_min.fresh(now, 40000) && s.mod_v_min.v > 1) {
         r.cell_v_min = r.cell_v_min > 0 ? std::min(r.cell_v_min, s.mod_v_min.v) : s.mod_v_min.v;
@@ -392,6 +398,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.end_wall_s = b.end_wall_s; m.end_reason = b.end_reason; m.flags = a.flags | b.flags;
     m.soc_end = later(a.soc_end, b.soc_end, -0.5); m.kwh_rem_end = later(a.kwh_rem_end, b.kwh_rem_end, -0.5); m.odo_end_km = later(a.odo_end_km, b.odo_end_km, -0.5);
     m.t_ext_end_c = later(a.t_ext_end_c, b.t_ext_end_c, -900); m.t_pack_end_c = later(a.t_pack_end_c, b.t_pack_end_c, -900); m.t_pack_max_c = std::max(a.t_pack_max_c, b.t_pack_max_c);
+    m.t_max_end_c = later(a.t_max_end_c, b.t_max_end_c, -900); if (m.t_max_start_c <= -900) m.t_max_start_c = b.t_max_start_c;
     m.max_kph = std::max(a.max_kph, b.max_kph); m.peak_kw = std::max(a.peak_kw, b.peak_kw); m.evse_a_max = std::max(a.evse_a_max, b.evse_a_max);
     m.coverage = da + db > 0 ? (a.coverage * da + b.coverage * db) / (da + db) : a.coverage;   // of the time spent on the two parts, not the parked gap
     // the detail: worst / best of the two, sums, or the later value; "unknown" (negative) never wins over a measurement
@@ -405,6 +412,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.soc_spread_end = known(b.soc_spread_end, a.soc_spread_end, -0.5); m.lv_v_min = lowest(a.lv_v_min, b.lv_v_min, 0);
     m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
     m.place_n = a.place > -0.5 ? a.place_n : b.place_n; m.place = known(a.place, b.place, -0.5);
+    m.kwh_heater = sum(a.kwh_heater, b.kwh_heater);
     if (a.kind == Record::TRIP) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
         m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
@@ -446,6 +454,7 @@ static const XField XFIELDS[] = {
     {"climb_m", &Record::climb_m}, {"descent_m", &Record::descent_m}, {"is_dc", &Record::is_dc}, {"chargers", &Record::chargers}, {"kwh_wall", &Record::kwh_wall},
     {"evse_a_avg", &Record::evse_a_avg}, {"evse_offer_a", &Record::evse_offer_a}, {"target_reached_s", &Record::target_reached_s}, {"taper_soc", &Record::taper_soc},
     {"place", &Record::place}, {"place_n", &Record::place_n},
+    {"t_max_start_c", &Record::t_max_start_c}, {"t_max_end_c", &Record::t_max_end_c}, {"kwh_heater", &Record::kwh_heater},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 

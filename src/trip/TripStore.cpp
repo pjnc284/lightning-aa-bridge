@@ -28,6 +28,7 @@ const DCol DCOLS[] = {
     {"climb_m", &Record::climb_m, -0.5}, {"descent_m", &Record::descent_m, -0.5}, {"is_dc", &Record::is_dc, -0.5}, {"chargers", &Record::chargers, 0}, {"kwh_wall", &Record::kwh_wall, -0.5},
     {"evse_a_avg", &Record::evse_a_avg, 0}, {"evse_offer_a", &Record::evse_offer_a, 0}, {"target_reached_s", &Record::target_reached_s, -0.5}, {"taper_soc", &Record::taper_soc, -0.5},
     {"place", &Record::place, -0.5}, {"place_n", &Record::place_n, -0.5},   // (a database from the first version of this also has an at_home column: never written, left NULL)
+    {"t_max_start_c", &Record::t_max_start_c, -900}, {"t_max_end_c", &Record::t_max_end_c, -900}, {"kwh_heater", &Record::kwh_heater, -0.5},
 };
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
 constexpr int MAX_TRACK_POINTS = 500000;                       // ~25 MB of stored GPS points (the trips' maps); past this the oldest tracks are dropped

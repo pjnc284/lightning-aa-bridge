@@ -62,6 +62,9 @@ struct Record {
     double target_reached_s = -1;                 // charging time until the battery reached the target, -1 = never reached
     double taper_soc = -1;                        // DC: battery % where power fell below 80 % of the session's peak (for 30 s)
     double place = -1;                            // where a charge happened: 1 home, 2 work (within its radius), 0 elsewhere, -1 unknown (no places set, or no position)
+    // Winter detail (trips and charges)
+    double t_max_start_c = -999, t_max_end_c = -999;   // the warmest battery module (4808, the "Pack max" reading) at the start and the end
+    double kwh_heater = -1;                            // energy the coolant heater drew (48DE), -1 = never read
     double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
     double coverage = 0;                          // fraction of the time with fresh pack power
     unsigned flags = 0;

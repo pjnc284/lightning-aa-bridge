@@ -714,6 +714,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         if (m.trip_rows.empty()) c.text(mg, y + S(30), "No trips or charges recorded yet", S(26), kDim, Font::Regular);
         if (m.trip_pages > 1) { const std::string pg = "Page " + std::to_string(m.trip_page + 1) + " / " + std::to_string(m.trip_pages); c.text(mg, H_ - S(120) + S(26), pg, S(22), kDim, Font::Regular); }
         c.text(mg, H_ - S(28), m.energy_link, S(18), kDim, Font::Regular);
+        drawThermalBadge(c, m, mg + c.textWidth(m.energy_link, S(18), Font::Regular) + S(16), H_ - S(28), S(17), cw / 2);
         if (!m.build.empty()) { const int bw = c.textWidth(m.build, S(18), Font::Regular); c.text(mg + cw - bw, H_ - S(28), m.build, S(18), kDim, Font::Regular); }
         return;
     }
@@ -902,6 +903,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         if (++col >= cols) { col = 0; rowy += rh + rgap; }
     }
     c.text(mg, H_ - S(28), m.energy_link, S(18), kDim, Font::Regular);
+    drawThermalBadge(c, m, mg + c.textWidth(m.energy_link, S(18), Font::Regular) + S(16), H_ - S(28), S(17), cw / 2);
     if (!m.build.empty()) { const int bw = c.textWidth(m.build, S(18), Font::Regular); c.text(mg + cw - bw, H_ - S(28), m.build, S(18), kDim, Font::Regular); }
 }
 
@@ -998,6 +1000,23 @@ static void fillPaneBg(Canvas& c, const Rect& r, int radius, int flat, Color bg)
     if ((flat & 2) && radius > 0) c.fillRoundRect({r.x, r.y, r.w, radius}, 0, bg);                         // square top corners
 }
 
+// The battery's thermal mode as a pill: a coloured dot and the words on a tint of the same colour (warm for heating, blue for cooling).
+// The short word when the long one does not fit in maxw; nothing when neither does.
+int Menu::drawThermalBadge(Canvas& c, const Model& m, int x, int cy, int px, int maxw) {
+    if (m.thermal <= 0) return 0;
+    const Color col = m.thermal == 1 ? kWarm : kAccent;
+    const char* longt = m.thermal == 1 ? "Battery heating" : "Battery cooling";
+    const char* shortt = m.thermal == 1 ? "Heating" : "Cooling";
+    const int padx = px * 6 / 10, dot = std::max(S(6), px * 45 / 100), h = px * 16 / 10;
+    std::string t = longt; int tw = c.textWidth(t, px, Font::Regular), w = padx + dot + S(6) + tw + padx;
+    if (w > maxw) { t = shortt; tw = c.textWidth(t, px, Font::Regular); w = padx + dot + S(6) + tw + padx; }
+    if (w > maxw) return 0;
+    c.fillRoundRect({x, cy - h / 2, w, h}, h / 2, col.withAlpha(0.22));
+    c.fillRoundRect({x + padx, cy - dot / 2, dot, dot}, dot / 2, col);
+    c.text(x + padx + dot + S(6), cy, t, px, kText, Font::Regular);
+    return w;
+}
+
 void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, int flat, bool four) {
     Color bg = kPaneBg; bg.a = 255;                              // opaque: live Android Auto must not show through the numbers
     fillPaneBg(c, r, radius, flat, bg);
@@ -1030,6 +1049,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
             for (int i = 0; i < (int)g.size(); ++i) {
                 const int x = r.x + pad + (i % ncol) * cw, y = r.y + pad + (i / ncol) * (ch + gy);
                 c.text(x + S(4), y + ch * 28 / 100, clipText(c, g[i].label, lpx, cw - S(10), Font::Regular), lpx, kDim, Font::Regular);
+                if (i == 0) { const int lw = c.textWidth(g[i].label, lpx, Font::Regular) + S(14); drawThermalBadge(c, m, x + S(4) + lw, y + ch * 28 / 100, std::max(S(13), lpx - S(2)), cw - S(14) - lw); }
                 const int upx = std::max(S(12), lpx); std::string u = g[i].unit;
                 int px = maxv; auto uw = [&] { return u.empty() ? 0 : c.textWidth(u, upx, Font::Regular) + S(4); };
                 while (px > maxv * 3 / 4 && c.textWidth(g[i].value, px) + uw() > cw - S(12)) px -= S(2);   // a little smaller to keep the unit beside it...
@@ -1065,6 +1085,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
         for (int i = 0; i < (int)cs.size() && i < cols * nr; ++i) {
             const int x = r.x + pad + (i % cols) * cw, y = r.y + pad + (i / cols) * (ch + gy);
             c.text(x + S(4), y + ch * 28 / 100, clipText(c, cs[i].label, lpx, cw - S(10), Font::Regular), lpx, kDim, Font::Regular);
+            if (i == 0) { const int lw = c.textWidth(cs[i].label, lpx, Font::Regular) + S(14); drawThermalBadge(c, m, x + S(4) + lw, y + ch * 28 / 100, std::max(S(13), lpx - S(2)), cw - S(14) - lw); }
             const int upx = std::max(S(12), lpx), uw = cs[i].unit.empty() ? 0 : c.textWidth(cs[i].unit, upx, Font::Regular) + S(4);
             int px = maxv; while (px > S(14) && c.textWidth(cs[i].value, px) + uw > cw - S(12)) px -= S(2);
             c.text(x + S(4), y + ch * 72 / 100, cs[i].value, px, cs[i].col);
@@ -1082,6 +1103,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
         c.text(x + pad / 2, r.y + pad + tileh * 62 / 100, big, px, accent ? kAccent : kText);
     };
     tile(r.x + pad, m.energy_big_a, m.energy_big_a_label, false);
+    { const int lw = c.textWidth(m.energy_big_a_label, lpx, Font::Regular) + S(14); drawThermalBadge(c, m, r.x + pad + pad / 2 + lw, r.y + pad + lpx / 2 + S(2), std::max(S(13), lpx - S(2)), tw - pad - lw); }
     tile(r.x + pad + tw + gap, m.energy_big_b, m.energy_big_b_label, m.energy_big_b == "regen");
     if (r.h < S(260)) return;
     const int rh = S(36), rpx = S(20), vpx = S(22);

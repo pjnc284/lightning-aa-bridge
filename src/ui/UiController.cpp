@@ -241,6 +241,10 @@ void UiController::fillEnergyLocked(Model& m) const {
     const int tab = pane ? (s.plugged() ? 1 : 0) : std::clamp(energy_tab_, 0, (int)kTabs.size() - 1);
     if (!pane) { m.energy_tabs = kTabs; m.energy_tab = tab; }
     m.energy_dot_tab = s.plugged() ? 1 : -1;
+    if (s.thermal_mode.fresh(now, 20000)) {                              // the battery's thermal mode (48E0): the badge by the Battery reading and in the footers
+        const int tm = (int)s.thermal_mode.v;
+        m.thermal = tm == obd::THM_HEAT ? 1 : tm >= obd::THM_COOLANT_FLOW && tm <= obd::THM_COOLANT_MAX ? 2 : 0;   // equalizing (EQ) is frequent and routine: no badge
+    }
     if (tab == 2) { fillTripsLocked(m); return; }
     if (tab == 1 && !s.plugged()) {                                        // Charging tab, nothing plugged in
         const bool plug_known = s.chg_state.fresh(now, 130000) || s.prox_status.fresh(now, 130000);   // without OBD data nobody knows: do not claim "not plugged in"
@@ -638,7 +642,9 @@ void UiController::fillTripsLocked(Model& m) const {
                 row("Battery", fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end), "%");
                 if (r.kwh_rem_start >= 0) row("Remaining", fmtd("%.1f", r.kwh_rem_start) + " \xe2\x86\x92 " + fmtd("%.1f", r.kwh_rem_end), "kWh");
                 if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", r.t_ext_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_ext_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
-                if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", r.t_pack_max_c * 9 / 5 + 32), "\xc2\xb0" "F");
+                if (r.t_max_start_c > -900) row("Pack max", fmtd("%.0f", r.t_max_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", (r.t_max_end_c > -900 ? r.t_max_end_c : r.t_max_start_c) * 9 / 5 + 32), "\xc2\xb0" "F");   // the warmest module, start and end
+                else if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", r.t_pack_max_c * 9 / 5 + 32), "\xc2\xb0" "F");                  // records from before: the highest pack reading
+                if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");                                          // only when it ran (winter)
             } else {
                 m.energy_big_a = "+" + fmtd("%.1f", r.kwh_pack) + " kWh"; m.energy_big_b_label = "Battery"; m.energy_big_b = fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
                 row("Duration", durText(r.charge_s));
@@ -648,6 +654,7 @@ void UiController::fillTripsLocked(Model& m) const {
                 if (r.evse_v_avg > 0) row("Charger", fmtd("%.0f", r.evse_v_avg) + " V, up to " + fmtd("%.0f", r.evse_a_max) + " A");
                 if (r.t_pack_start_c > -900) row("Pack temp", fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
                 if (r.precond_s > 30) row("Preconditioning", durText(r.precond_s));
+                if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");
             }
             row("Ended", (live ? std::string("in progress") : r.end_reason.empty() ? std::string(dash) : r.end_reason) + "  \xc2\xb7  data " + fmtd("%.0f", r.coverage * 100) + "%", "", r.coverage < 0.5 ? 2 : 0);
             if (r.kind == trip::Record::TRIP) {
