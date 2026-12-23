@@ -270,6 +270,17 @@ public:
     // (echo, SEARCHING..., \r stripped) in `out`; returns false on a hard I/O error (caller should close+rediscover).
     bool command(const std::string& cmd, std::string& out, int timeout_ms, bool log_raw, const std::string& log_prefix) {
         out.clear();
+        // Drop anything still waiting from an earlier reply first. A reply cut short (one that contains a '>' of its own, as the STN's STSLCS
+        // sleep report does, or one that came after its timeout) otherwise became the answer to this command, and every later command then read
+        // the one before it: the replies no longer matched their requests and the truck looked asleep while it was running.
+        {
+            pollfd dp{fd_, POLLIN, 0}; char db[256];
+            for (int k = 0; k < 64 && ::poll(&dp, 1, 0) > 0 && (dp.revents & POLLIN); ++k) {
+                ssize_t r = ::read(fd_, db, sizeof db);
+                if (r <= 0) break;
+                if (log_raw) std::cout << (log_prefix + " (dropped " + std::to_string(r) + " stale bytes)\n") << std::flush;
+            }
+        }
         if (log_raw) std::cout << (log_prefix + " > " + cmd + "\n") << std::flush;
         std::string line = cmd + "\r";
         ssize_t n = is_socket_ ? ::send(fd_, line.data(), line.size(), MSG_NOSIGNAL) : ::write(fd_, line.data(), line.size());
@@ -519,7 +530,7 @@ struct Poller::Impl {
             log(awake ? "vehicle awake" : "vehicle asleep (no module answered for 10 s)");
             if (!awake) {
                 log("last request before the silence: " + last_req + " -> '" + (last_reply.empty() ? std::string("(nothing)") : last_reply) + "'");
-                if (!adapterCheck("the truck went silent", {"ATRV", "STSLCS"})) return false;
+                if (!adapterCheck("the truck went silent", {"ATRV"})) return false;
                 next_volt_ms = n + 5 * 60 * 1000;
             } else if (!adapterCheck("the truck answered again", {"ATRV"})) return false;
             if (awake) for (auto& rs : table) { rs.first_tried_ms = 0; if (rs.def.interval_s > 10) rs.next_due_ms = 0; }   // re-ask the slow DIDs now; restart the 48F9 fallback clock
@@ -589,6 +600,8 @@ struct Poller::Impl {
             std::string r;
             if (!elm.command(c, r, 1500, opt.log_raw, opt.log_prefix)) return false;
             log(std::string("adapter check (") + why + "): " + c + " -> '" + r + "'");
+            // its report holds a '>' of its own, so the read above stops early: let the rest arrive, for the next command to drop
+            if (std::string(c) == "STSLCS") std::this_thread::sleep_for(std::chrono::milliseconds(400));
         }
         return true;
     }
