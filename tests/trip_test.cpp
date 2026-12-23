@@ -1136,6 +1136,84 @@ int main() {
         Record m1, m2; m1.kind = m2.kind = Record::CHARGE; m1.place = -1; m2.place = 1; m2.place_n = 2; CHECK(mergeRecords(m1, m2).place == 1 && mergeRecords(m1, m2).place_n == 2);
     }
 
+    {   // ---- the truck goes quiet during a charge (about 15 min after lock): the charge is held, then carried on or finished from the next readings
+        auto charging = [](double kwh) { In c; c.chg = obd::CHG_CHARGING; c.kw = -10; c.kwh = kwh; c.soc = 60; return c; };
+        auto quiet = [](double kwh) { In q; q.awake = false; q.pack_fresh = false; q.cable = true; q.kwh = kwh; q.soc = 60; return q; };   // (the sim still hands in readings: the last ones; no "charging")
+        {   // still charging when it answers: one charge, the quiet stretch from the energy reading
+            Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
+            CHECK(s.done.empty() && s.log.chargeOpen() && s.log.chargeHeld());
+            CHECK(s.log.checkpoint().find("held=") != std::string::npos);
+            s.log.flush(s.wall); CHECK(s.log.drain().empty() && s.log.chargeHeld());          // a clean restart keeps it waiting
+            In w = charging(75); w.soc = 64; s.go(w, 30);
+            CHECK(s.done.empty() && s.log.chargeOpen() && !s.log.chargeHeld());
+            In un; un.pack_fresh = false; un.kwh = 75.3; s.go(un, 15);
+            CHECK(s.done.size() == 1);
+            if (s.done.size() == 1) {
+                const Record& r = s.done[0];
+                CHECK(r.end_reason == "unplugged" && (r.flags & F_FILLED));
+                CHECK(near(r.kwh_pack, 10.0 * 150 / 3600.0 + 5.0, 0.15));                     // measured on both sides of the gap, plus the 5 kWh the reading rose by
+                CHECK(near(r.charge_s, 150, 3));                                               // the quiet stretch is not counted as measured charging time
+                CHECK(r.kwh_rem_end > 75.0);
+            }
+        }
+        {   // finished while quiet: ended at the first answer, with the end values read then
+            Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
+            const int64_t wake_wall = s.wall + 1;
+            In un; un.pack_fresh = false; un.kwh = 78; un.soc = 70; s.go(un, 3);
+            CHECK(s.done.size() == 1);
+            if (s.done.size() == 1) {
+                const Record& r = s.done[0];
+                CHECK(r.end_reason == "unplugged" && (r.flags & F_FILLED));
+                CHECK(near(r.kwh_pack, 10.0 * 120 / 3600.0 + 8.0, 0.15) && r.soc_end == 70 && r.kwh_rem_end == 78);
+                CHECK(r.end_wall_s == wake_wall);
+            }
+        }
+        {   // the target reached while quiet: "complete"
+            Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
+            In d; d.chg = obd::CHG_DONE; d.pack_fresh = false; d.kwh = 90; d.soc = 80; s.go(d, 3);
+            CHECK(s.done.size() == 1 && s.done[0].end_reason == "complete");
+        }
+        {   // the Pi lost power while the truck was quiet: the next boot waits for the truck's answer, then finishes it on the wall clock
+            Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
+            const std::string ck = s.log.checkpoint();
+            const int64_t start_wall = s.log.currentCharge().start_wall_s;
+            TripLog::Cfg c2; c2.boot_id = "fedcba9876543210"; Sim n(c2); n.wall = s.wall + 3600; n.t = 20000;
+            int k = 0;
+            CHECK(!n.log.restore(ck, n.t, 300000, &k) && k == 1 && n.log.chargeHeld() && n.log.drain().empty());
+            In q = quiet(70); n.go(q, 30); CHECK(n.done.empty());                              // asleep after the boot: still waiting
+            In un; un.pack_fresh = false; un.kwh = 82; un.soc = 72; n.go(un, 3);
+            CHECK(n.done.size() == 1);
+            if (n.done.size() == 1) {
+                const Record& r = n.done[0];
+                CHECK(r.end_reason == "unplugged" && (r.flags & F_FILLED) && !(r.flags & F_POWER_LOSS));
+                CHECK(near(r.kwh_pack, 10.0 * 120 / 3600.0 + 12.0, 0.15) && r.soc_end == 72);
+                CHECK(r.end_wall_s > s.wall + 3600 && near(r.duration_s(), (double)(r.end_wall_s - start_wall), 1.0));
+                CHECK(r.id == s.log.currentCharge().id);
+            }
+        }
+        {   // nothing new when it answers (no fresh reading within 60 s): the old end, as before
+            Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
+            In w; w.awake = true; w.pack_fresh = false; w.chg = obd::CHG_CHARGING; w.kwh = 70;
+            // the sim always hands in fresh readings, so this case is the old-boot one without a clock: it waits, then gives up after 60 s
+            const std::string ck = s.log.checkpoint();
+            TripLog::Cfg c2; c2.boot_id = "fedcba9876543210"; Sim n(c2); n.wall = 0; n.t = 20000;
+            int k = 0; n.log.restore(ck, n.t, 300000, &k);
+            n.go(w, 59); CHECK(n.done.empty());
+            n.go(w, 3); CHECK(n.done.size() == 1 && n.done[0].end_reason == "power-loss" && (n.done[0].flags & F_POWER_LOSS));
+        }
+        {   // stopped from the app: the cable still in, nothing going in for 5 min; a short pause is no end
+            Sim s; s.go(charging(70), 120);
+            In p; p.chg = obd::CHG_READY; p.kw = 0; s.go(p, 100); s.go(charging(71), 60);
+            CHECK(s.done.empty() && s.log.chargeOpen());
+            const int64_t stop_wall = s.wall + 1; s.go(p, 305);
+            CHECK(s.done.size() == 1 && s.done[0].end_reason == "stopped" && near((double)s.done[0].end_wall_s, (double)stop_wall, 1.0));
+        }
+    }
+    {   // ---- merging two charges keeps the charger count and adds the energy from the wall
+        Record a, b; a.kind = b.kind = Record::CHARGE; a.chargers = 2; b.chargers = 1; a.kwh_wall = 3; b.kwh_wall = 4;
+        const Record m = mergeRecords(a, b); CHECK(m.chargers == 2 && near(m.kwh_wall, 7, 1e-9));
+    }
+
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :
                         "TRIP TEST PASSED (ALL PASSED)\n", fails);
 

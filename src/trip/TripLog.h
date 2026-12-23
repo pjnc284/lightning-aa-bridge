@@ -6,7 +6,10 @@
 // timestamps and are saved even when wall_s is 0. Wall timestamps are optional
 // and can be reconstructed only when a trustworthy clock anchor exists for that boot.
 // Trip: starts after a few seconds of movement while not plugged in, ends when plugged in or after the truck goes to sleep.
-// Charge: starts when charging has held for 10 s, ends when unplugged, done or faulted. The two never overlap.
+// Charge: starts when charging has held for 10 s, ends when unplugged, done, faulted, or stopped (plugged in, not charging, for 5 min). The two never overlap.
+// The truck stops answering about 15 min after it is locked, even while it charges (2026-12-23, two adapters). After 10 min of silence an open charge is HELD, not
+// finished: when the truck next answers (in this boot or after a power loss) the charge carries on if it still charges, or is finished with the end values read then.
+// Either way the energy over the quiet stretch is the rise of the truck's energy reading, and the record is flagged F_FILLED.
 // Energy is the integral of pack power over NEW samples only (Field::at_ms advances), split into discharge and regen; an OBD dropout is a gap, not a guess.
 // Distance is the integral of speed (the odometer is whole km and is only a cross-check). The pack-power sign is the unverified one: ev_pack_sign flips it and a
 // session whose numbers look backwards is flagged F_SIGN_SUSPECT instead of being trusted.
@@ -23,7 +26,8 @@ struct PlaceDef { int kind = 1; double lat = 0, lon = 0, radius_m = 150; };   //
 
 struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0; };
 
-enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16 };
+enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
+                      F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered
 
 struct Record {
     enum Kind { TRIP = 0, CHARGE = 1 } kind = TRIP;
@@ -61,7 +65,7 @@ struct Record {
     double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
     double coverage = 0;                          // fraction of the time with fresh pack power
     unsigned flags = 0;
-    std::string end_reason;                       // trip: plugged | asleep | power-loss; charge: complete | unplugged | fault | power-loss
+    std::string end_reason;                       // trip: plugged | asleep | power-off | ended | power-loss; charge: complete | unplugged | stopped | fault | power-loss
     std::vector<Point> track;                     // trips: about one point per track_interval_s
     double duration_s() const { return (end_mono_ms - start_mono_ms) / 1000.0; }
     double net_kwh() const { return kwh_out - kwh_regen; }
@@ -100,6 +104,7 @@ public:
     void flush(int64_t wall_s);                 // clean shutdown: finish what is open
     bool endTrip(int64_t wall_s);               // the driver's "End drive": finish the open trip now ("ended"); false if none was open
     bool tripStanding() const { return trip_.active && trip_.standing; }   // a trip is open and the truck is stopped: checkpoint more often
+    bool chargeHeld() const { return charge_.active && charge_.held; }      // a charge waits for the quiet truck to answer again: flush() keeps it, checkpoint() carries it
 
 private:
     struct Open {
@@ -107,6 +112,8 @@ private:
         int64_t last_pack_at = 0, last_tick_ms = 0, covered_ms = 0, last_point_ms = 0, chg_ms = 0, pre_ms = 0;
         double last_kw = 0, dist_m = 0, net_kwh_in = 0, evse_v_sum = 0; int64_t evse_v_n = 0;
         double t_ext_sum = 0, t_ext_ms = 0, alt_ref = NAN, evse_a_sum = 0, evse_a_ms = 0; int64_t taper_ms = 0; bool standing = false;
+        // held: the truck went quiet on this charge. mark = when the silence began (this boot's clock; 0 = before a power loss: any reading of this boot is newer)
+        bool held = false, held_other_boot = false; int64_t held_mark_ms = 0, wake_since_ms = 0; int wake_move_ticks = 0;
     };
     Cfg cfg_;
     Open trip_, charge_;
@@ -115,7 +122,9 @@ private:
     // start candidates (debounce)
     int move_ticks_ = 0; int64_t chg_cand_since_ = 0; bool chg_cand_ = false;
     double cand_soc_ = -1, cand_kwh_ = -1, cand_tpack_ = -999, cand_odo_ = -1, cand_text_ = -999; int64_t cand_wall_ = 0;
-    int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0;
+    int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0, stop_since_ = 0;
+    // a held charge and the truck answers: 0 = keep waiting, 1 = it charges again (carry on with this tick), 2 = finished
+    int wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awake, bool plugged, bool charging, bool moving, bool state_ok);
 
     Record live(const Open& o, bool with_track) const;          // the record as it stands now, derived fields filled in
     Open reopen(const Record& r, int64_t now_ms) const;          // live() backwards: the running sums from a checkpointed record

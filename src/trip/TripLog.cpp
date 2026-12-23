@@ -184,6 +184,34 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
     }
 }
 
+// A held charge, once a second. Waits for the truck's first readings of this wake (a reading newer than the silence), then carries on or finishes.
+int TripLog::wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awake, bool plugged, bool charging, bool moving, bool state_ok) {
+    const int64_t now = s.now_ms; Record& r = o.r;
+    if (!awake) { o.wake_since_ms = 0; o.wake_move_ticks = 0; return 0; }
+    if (!o.wake_since_ms) o.wake_since_ms = now;
+    o.wake_move_ticks = moving ? o.wake_move_ticks + 1 : 0;
+    auto newer = [&](const obd::Field& f, int max_age) { return f.fresh(now, max_age) && f.at_ms > o.held_mark_ms; };
+    const bool soc_new = newer(s.soc, 10000), kwh_new = newer(s.energy_kwh, 60000);
+    const bool waited = now - o.wake_since_ms >= 60000;                 // a reading that never comes does not hold the log up for ever
+    const bool clock_ok = !o.held_other_boot || wall_s > 0;              // across a power loss the end is placed by the wall clock (set from the truck within seconds)
+    if (o.wake_move_ticks < 3 && !waited && (!soc_new || !kwh_new || !state_ok || !clock_ok)) return 0;
+    // the quiet stretch: the rise of the truck's energy reading (the last one before the silence is still kwh_rem_end)
+    const bool filled = kwh_new && r.kwh_rem_end >= 0;
+    if (filled) { o.net_kwh_in += std::max(0.0, s.energy_kwh.v - r.kwh_rem_end); r.flags |= F_FILLED; }
+    feed(o, s, true, 0);                                                 // the end values as read now (the pack power is not integrated across the gap)
+    o.held = false; asleep_since_ = 0; unplug_since_ = done_since_ = fault_since_ = stop_since_ = 0;
+    if (plugged && charging && !o.held_other_boot) { r.end_mono_ms = now; if (wall_s > 0) r.end_wall_s = wall_s; return 1; }   // still charging: carry on
+    const bool done = state_ok && (int)s.chg_state.v == obd::CHG_DONE, fault = state_ok && (int)s.chg_state.v == obd::CHG_FAULT;
+    const char* why = !plugged ? "unplugged" : done ? "complete" : fault ? "fault" : charging ? "power-loss" : "stopped";
+    if (!filled && !soc_new) why = o.held_other_boot ? "power-loss" : "asleep";   // nothing new was read: the old end, as before
+    if (o.held_other_boot) {                                             // another boot's steady clock: the end is the wall time now, the duration follows from the wall times
+        if (wall_s > 0 && r.start_wall_s > 0 && wall_s >= r.start_wall_s) { r.end_wall_s = wall_s; r.end_mono_ms = r.start_mono_ms + (wall_s - r.start_wall_s) * 1000; }
+        if (!strcmp(why, "power-loss")) r.flags |= F_POWER_LOSS;
+        finish(o, nullptr, 0, why, r.end_mono_ms);
+    } else finish(o, &s, wall_s, why, (filled || soc_new) ? now : o.held_mark_ms);
+    return 2;
+}
+
 bool TripLog::endTrip(int64_t wall_s) {
     if (!trip_.active) return false;
     finish(trip_, nullptr, wall_s, "ended", last_now_);
@@ -193,7 +221,7 @@ bool TripLog::endTrip(int64_t wall_s) {
 
 void TripLog::flush(int64_t wall_s) {
     if (trip_.active) finish(trip_, nullptr, wall_s, "shutdown", last_now_);
-    if (charge_.active) finish(charge_, nullptr, wall_s, "shutdown", last_now_);
+    if (charge_.active && !charge_.held) finish(charge_, nullptr, wall_s, "shutdown", last_now_);   // a held charge stays in the checkpoint: the next answer finishes it
 }
 
 // ---- the 1 Hz tick -----------------------------------------------------------------------------------------------------------------------------------
@@ -274,6 +302,10 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     }
 
     // ---- an open charge session
+    if (charge_.active && charge_.held) {
+        const int w = wakeHeld(charge_, s, wall_s, awake, plugged, charging, moving, state_ok);
+        if (w != 1) return;
+    }
     if (charge_.active) {
         Open& o = charge_;
         feed(o, s, true, dt);
@@ -288,10 +320,20 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         done_since_ = done ? (done_since_ ? done_since_ : now) : 0;
         fault_since_ = fault ? (fault_since_ ? fault_since_ : now) : 0;
         asleep_since_ = awake ? 0 : (asleep_since_ ? asleep_since_ : now);
+        // stopped: the cable still in, nothing going in, not done, not a fault, not warming the pack, for 5 min (the app's "stop", a station that ended the session).
+        // A short pause (a station changing its limit) is not an end; a charge that starts again later is a new one, joined to this by the merge.
+        const bool stopped = awake && state_ok && plugged && !charging && !done && !fault && !s.preconditioning();
+        stop_since_ = stopped ? (stop_since_ ? stop_since_ : now) : 0;
         if (unplug_since_ && now - unplug_since_ >= 10000) finish(o, &s, wall_s, "unplugged", unplug_since_);
         else if (done_since_ && now - done_since_ >= 20000) finish(o, &s, wall_s, "complete", done_since_);
         else if (fault_since_ && now - fault_since_ >= 30000) finish(o, &s, wall_s, "fault", fault_since_);
-        else if (asleep_since_ && now - asleep_since_ >= 600000) finish(o, nullptr, wall_s, "asleep", asleep_since_);
+        else if (stop_since_ && now - stop_since_ >= 300000) finish(o, &s, wall_s, "stopped", stop_since_);
+        else if (asleep_since_ && now - asleep_since_ >= 600000) {
+            // the truck went quiet: hold the charge until it answers again (no end yet: it may still be charging)
+            o.held = true; o.held_other_boot = false; o.held_mark_ms = asleep_since_; o.wake_since_ms = 0; o.wake_move_ticks = 0;
+            if (wall_s > 0) o.r.end_wall_s = wall_s - (now - asleep_since_) / 1000;
+            o.r.end_mono_ms = asleep_since_;
+        }
     }
 }
 
@@ -340,7 +382,8 @@ Record mergeRecords(const Record& a, const Record& b) {
         m.evse_v_avg = m.charge_s > 0 ? (a.evse_v_avg * a.charge_s + b.evse_v_avg * b.charge_s) / m.charge_s : a.evse_v_avg;
         m.avg_kw = m.charge_s > 0 ? m.kwh_pack / (m.charge_s / 3600.0) : 0;
         m.soc_target = b.soc_target > 0 ? b.soc_target : a.soc_target;
-        m.is_dc = std::max(a.is_dc, b.is_dc);   // equal, or one unknown (-1): canMerge never joins AC with DC m.chargers = std::max(a.chargers, b.chargers); m.kwh_wall = sum(a.kwh_wall, b.kwh_wall);
+        m.is_dc = std::max(a.is_dc, b.is_dc);   // equal, or one unknown (-1): canMerge never joins AC with DC
+        m.chargers = std::max(a.chargers, b.chargers); m.kwh_wall = sum(a.kwh_wall, b.kwh_wall);
         m.evse_a_avg = m.charge_s > 0 ? (a.evse_a_avg * a.charge_s + b.evse_a_avg * b.charge_s) / m.charge_s : a.evse_a_avg;
         m.evse_offer_a = std::max(a.evse_offer_a, b.evse_offer_a);
         m.target_reached_s = a.target_reached_s >= 0 ? a.target_reached_s : b.target_reached_s >= 0 ? a.charge_s + b.target_reached_s : -1;
@@ -423,7 +466,7 @@ bool parseRecord(const std::string& text, Record& r) {
 std::string TripLog::checkpoint() const {
     std::string o;
     if (trip_.active) o += "[record]\n" + serializeRecord(live(trip_, true)) + (trip_.standing ? "stopped=1\n" : "") + "[end]\n";   // stopped: read by restore() only
-    if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + "[end]\n";
+    if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + (charge_.held ? "held=" + std::to_string(charge_.held_other_boot ? 0 : charge_.held_mark_ms) + "\n" : "") + "[end]\n";   // held: read by restore() only
     return o;
 }
 
@@ -450,6 +493,15 @@ bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms
         const std::string block = text.substr(pos, end - pos);
         Record r; if (parseRecord(block, r)) {
             Open& slot = r.kind == Record::TRIP ? trip_ : charge_;
+            const size_t hp = ("\n" + block).find("\nheld=");
+            if (r.kind == Record::CHARGE && hp != std::string::npos && !charge_.active) {     // a charge the truck had gone quiet on: still waiting for its next answer
+                const int64_t mark = std::strtoll(block.c_str() + hp + 5, nullptr, 10);
+                slot = reopen(r, now_ms); slot.held = true; last_now_ = 0;
+                slot.held_other_boot = r.boot_id != cfg_.boot_id || mark <= 0;
+                slot.held_mark_ms = slot.held_other_boot ? 0 : mark;
+                if (resumed) ++*resumed;
+                pos = end + 6; continue;
+            }
             if (resume_ms > 0 && now_ms > 0 && r.boot_id == cfg_.boot_id && now_ms >= r.end_mono_ms && now_ms - r.end_mono_ms <= resume_ms && !trip_.active && !charge_.active) {
                 slot = reopen(r, now_ms); last_now_ = 0;                // a service restart a moment ago: carry on with it
                 if (resumed) ++*resumed;

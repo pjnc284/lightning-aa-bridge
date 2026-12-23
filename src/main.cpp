@@ -291,7 +291,9 @@ int main(int argc, char* argv[]) {
             for (const trip::Record& r : tlog->drain()) { std::cout << "[Trip] recovered after a power loss: " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << std::endl; tstore->append(r); counted |= counters.add(r); }
             if (counted) tstore->writeCounters(counters.serialize());   // before the checkpoint goes: never counted twice, never lost
         }
-        if (resumed) {                                                   // the service restarted a moment ago (same boot): the open trip or charge carries on
+        if (resumed && tlog->chargeHeld()) {
+            std::cout << "[Trip] charge " << tlog->currentCharge().id << " is waiting for the truck to answer again: its end is filled in from those readings" << std::endl;
+        } else if (resumed) {                                            // the service restarted a moment ago (same boot): the open trip or charge carries on
             const trip::Record cur = tlog->tripOpen() ? tlog->currentTrip() : tlog->currentCharge();
             std::cout << "[Trip] carrying on with " << (cur.kind == trip::Record::TRIP ? "trip " : "charge ") << cur.id << " after a restart (" << (mono_now - cur.end_mono_ms) / 1000 << " s gap)" << std::endl;
         }
@@ -389,6 +391,12 @@ int main(int argc, char* argv[]) {
             if (tlog) {
                 const vehicle::Snapshot vs = veh_latest->get(); const bool have_v = veh_latest->have();
                 tlog->tick(snap, have_v ? &vs : nullptr, wall);  // Use the same wall-clock sample used for the anchor and GPS point.
+                {   // a charge the truck went quiet on: say when it is held and when the truck answered again
+                    static bool was_held = false; const bool held = tlog->chargeHeld();
+                    if (held && !was_held) std::cout << "[Trip] the truck went quiet during charge " << tlog->currentCharge().id << ": holding it until the truck answers again" << std::endl;
+                    else if (!held && was_held && tlog->chargeOpen()) std::cout << "[Trip] the truck answered again and is still charging: charge " << tlog->currentCharge().id << " carries on (the quiet stretch filled in from its energy reading)" << std::endl;
+                    was_held = held;
+                }
                 if (trip_end_req.exchange(false)) std::cout << "[Trip] End drive pressed: " << (tlog->endTrip(wall) ? "the trip is finished now" : "no trip was open") << std::endl;
                 const std::vector<trip::Record> fin = tlog->drain();
                 bool counters_changed = false;
@@ -423,7 +431,8 @@ int main(int argc, char* argv[]) {
         for (const trip::Record& r : tlog->drain()) { trip::TripStore* st = tstore.get(); writer.post([st, r] { st->append(r); }); counted |= counters.add(r); }
         trip::TripStore* st = tstore.get();
         if (counted) { const std::string ct = counters.serialize(); writer.post([st, ct] { st->writeCounters(ct); }); }
-        writer.post([st] { st->writeCheckpoint(""); });
+        const std::string keep = tlog->checkpoint();                     // "" unless a charge waits for the quiet truck to answer (flush keeps it open)
+        writer.post([st, keep] { st->writeCheckpoint(keep); });
     }
 
     std::cout << "[aa-bridge] Shutting down..." << std::endl;

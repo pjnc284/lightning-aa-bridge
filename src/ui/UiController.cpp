@@ -212,6 +212,7 @@ static std::string flagsText(unsigned f) {
     std::string o; auto add = [&](const char* s) { o += (o.empty() ? "" : ", ") + std::string(s); };
     if (f & trip::F_SIGN_SUSPECT) add("energy sign unverified"); if (f & trip::F_DIST_MISMATCH) add("distance differs from the odometer");
     if (f & trip::F_TRACK_CUT) add("GPS track cut"); if (f & trip::F_LOW_COVERAGE) add("gaps in the data"); if (f & trip::F_POWER_LOSS) add("power was lost");
+    if (f & trip::F_FILLED) add("filled in after the truck went quiet");
     return o;
 }
 static bool isCounter(const trip::Record& r) { return r.end_reason == "counter"; }   // Trip A / Trip B (TripCounters::view)
