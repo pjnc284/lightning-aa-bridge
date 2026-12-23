@@ -208,7 +208,7 @@ private:
         CLOG("sim: call #" << sim_calls_ << " ACTIVE (" << how << "): test tone to the vehicle for up to " << cfg_.bt_call_sim_len_s << " s; talk so the vehicle microphone can be checked");
     }
     void simEnd() { core_.phone.onIndicator("call", 0); core_.phone.onIndicator("callsetup", 0); sim_ = Sim::Done; CLOG("sim: idle; dial any number on the vehicle for an outgoing test call"); }
-    void simDial(const std::string& n) { CLOG("sim: vehicle DIALS " << n << " -> outgoing test call"); core_.phone.onClip(n, 129); core_.phone.onIndicator("callsetup", 2); sim_ = Sim::Dialing; sim_step_ = 0; sim_t_ = nowMs() + 1500; }
+    void simDial(const std::string& n) { CLOG("sim: vehicle DIALS " << hfp::maskNumbers(n) << " -> outgoing test call"); core_.phone.onClip(n, 129); core_.phone.onIndicator("callsetup", 2); sim_ = Sim::Dialing; sim_step_ = 0; sim_t_ = nowMs() + 1500; }
     void startSimAudio() {                                        // AG side opens the audio link (as a phone does once a call is active)
         bdaddr_t vsrc, vdst;
         if (veh_fd_ < 0 || !parseAddr(veh_adapter_, &vsrc) || !parseAddr(veh_addr_, &vdst)) { CLOG("sim: no vehicle link/adapter for call audio (adapter '" << veh_adapter_ << "', vehicle '" << veh_addr_ << "')"); return; }
@@ -298,7 +298,7 @@ private:
     void audioWanted(bool a) {
         if (a) { call_start_ms_ = nowMs(); call_audio_ms_ = 0; if (nowMs() - phone_link_ms_ > 3000) phone_took_audio_ = false; else if (phone_took_audio_) CLOG("call already active on a fresh phone link: not pulling its audio (the phone offers it if it wants the vehicle)"); }
         else if (call_start_ms_) {                                   // one line per call for the log reader: correlate with [Av]/[HuSession] focus, mic and guidance lines by time
-            CLOG("CALL SUMMARY: " << (nowMs() - call_start_ms_) / 1000 << " s, number '" << core_.vehicle.number << "', audio bytes phone->vehicle " << stats_.a_to_b.load() << " vehicle->phone " << stats_.b_to_a.load()
+            CLOG("CALL SUMMARY: " << (nowMs() - call_start_ms_) / 1000 << " s, number '" << hfp::maskNumbers(core_.vehicle.number) << "', audio bytes phone->vehicle " << stats_.a_to_b.load() << " vehicle->phone " << stats_.b_to_a.load()
                  << ", audio opened by " << (hf_sco_tries_ ? "us (" + std::to_string(hf_sco_tries_) + " attempt(s))" : "the phone") << (audio_live_ ? ", audio still up at hang-up" : ", audio already down at hang-up"));
             call_start_ms_ = 0;
         }

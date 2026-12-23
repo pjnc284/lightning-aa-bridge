@@ -28,6 +28,18 @@ inline std::vector<std::string> takeLines(std::string& buf, const char* d, size_
 }
 inline std::string trim(const std::string& s) { size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t"); return a == std::string::npos ? "" : s.substr(a, b - a + 1); }
 inline bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
+// For the log only: a run of 7+ digits (a phone number in +CLIP / +CLCC / ATD) keeps its last 4 digits, the rest become '*'.
+// Shorter runs (feature bits, indicators, short codes) are left as they are.
+inline std::string maskNumbers(const std::string& s) {
+    std::string out = s;
+    for (size_t i = 0; i < out.size();) {
+        if (!isdigit((unsigned char)out[i])) { ++i; continue; }
+        size_t j = i; while (j < out.size() && isdigit((unsigned char)out[j])) ++j;
+        if (j - i >= 7) for (size_t k = i; k < j - 4; ++k) out[k] = '*';
+        i = j;
+    }
+    return out;
+}
 inline std::vector<std::string> splitCsv(const std::string& s) {          // splits on commas outside quotes and parentheses
     std::vector<std::string> out; std::string cur; int depth = 0; bool q = false;
     for (char c : s) { if (c == '"') q = !q; if (!q) { if (c == '(') ++depth; if (c == ')') --depth; }
@@ -69,7 +81,7 @@ public:
     int agFeatures() const { return ag_brsf_; }
 
 private:
-    void note(const std::string& s) { if (log) log(s); }
+    void note(const std::string& s) { if (log) log(maskNumbers(s)); }
     void emit(const std::string& c) { cur_ = c; busy_ = true; note("-> phone: " + c); if (send) send(c + "\r"); }
     void sendNextScript() { if (step_ < (int)script_.size()) { emit(script_[step_]); } }
     void pump() { if (busy_ || !ready_ || q_.empty()) return; std::string c = q_.front(); q_.pop_front(); emit(c); }
@@ -146,7 +158,7 @@ public:
     void reset() { slc_ = false; events_ = false; clip_ = false; rx_.clear(); }
 
 private:
-    void note(const std::string& s) { if (log) log(s); }
+    void note(const std::string& s) { if (log) log(maskNumbers(s)); }
     void raw(const std::string& s) { if (send) send(s); }
     void resp(const std::string& s) { note("-> vehicle: " + s); raw("\r\n" + s + "\r\n"); }
     void ok() { note("-> vehicle: OK"); raw("\r\nOK\r\n"); }
@@ -238,7 +250,7 @@ public:
     }
     bool audioWanted() const { return audio_; }
 private:
-    void note(const std::string& s) { if (log) log(s); }
+    void note(const std::string& s) { if (log) log(maskNumbers(s)); }
     bool ringing_ = false, audio_ = false, clcc_asked_ = false; int64_t next_ring_ms_ = 0;
 };
 

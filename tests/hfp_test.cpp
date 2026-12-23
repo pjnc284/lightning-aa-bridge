@@ -36,6 +36,11 @@ struct FakeVehicle {                       // a head unit (Hands-Free) talking t
 };
 
 int main() {
+    // log masking: phone numbers keep their last 4 digits; short values stay readable
+    CHK(maskNumbers("+CLIP: \"+15551234567\",145") == "+CLIP: \"+*******4567\",145", "mask: +CLIP number");
+    CHK(maskNumbers("+CLCC: 1,0,0,0,0,\"5551234567\",129") == "+CLCC: 1,0,0,0,0,\"******4567\",129", "mask: +CLCC number, call fields kept");
+    CHK(maskNumbers("ATD5551234567;") == "ATD******4567;", "mask: ATD dial string");
+    CHK(maskNumbers("+BRSF: 4079") == "+BRSF: 4079" && maskNumbers("ATD911;") == "ATD911;" && maskNumbers("+CIEV: 5,2") == "+CIEV: 5,2", "mask: short values untouched");
     CallCore core; FakePhone ph; FakeVehicle veh; ph.hf = &core.phone; veh.ag = &core.vehicle;
     core.phone.send = [&](const std::string& s) { ph.onBytes(s); };
     core.vehicle.send = [&](const std::string& s) { veh.onBytes(s); };
