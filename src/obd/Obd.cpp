@@ -544,6 +544,9 @@ struct Poller::Impl {
         if (!awake && n >= next_volt_ms) {   // the voltage at the port while silent: ~14.7 V = the truck's 12 V supply still on (charging), ~12.x = off
             next_volt_ms = n + 5 * 60 * 1000;
             if (!adapterCheck("still silent", {"ATRV"})) return false;
+            // 2026-12-23: after a CAN ERROR the MX+ stayed deaf to a running truck until it was unplugged. A reset (ATZ and the setup again) every 5 min of
+            // silence costs a second and sends nothing to the truck.
+            if (!resetAdapter("the truck has been silent for 5 min")) return false;
         }
         if (!awake) {
             // slow single probe every 10 s, taking turns: the BCM, the BECM and the charger module. Asking only the BCM missed a BECM or charger
@@ -553,7 +556,9 @@ struct Poller::Impl {
             if (n < next_probe) return true;
             next_probe = n + 10000;
             const ReqDef& pr = kProbes[probe_i++ % (sizeof kProbes / sizeof kProbes[0])];
-            return doOneRequest(pr.module, pr.did);
+            if (!doOneRequest(pr.module, pr.did)) return false;
+            if (last_reply != last_probe_reply) { log("while silent, " + last_req + " -> '" + last_reply + "'"); last_probe_reply = last_reply; }   // each new kind of answer once
+            return true;
         }
         if (!keep.empty()) {                                             // the extended-session experiment (Options::keep_session_modules)
             const bool want = pluggedNow() && chargingNow();
@@ -641,6 +646,13 @@ struct Poller::Impl {
     }
     std::string last_req, last_reply;    // the most recent request and the adapter's reply to it, for the log line when the truck goes silent
     int64_t next_volt_ms = INT64_MAX;
+    std::string last_probe_reply;
+    int can_err_run = 0; int64_t last_reset_ms = 0;
+    bool resetAdapter(const char* why) {
+        last_reset_ms = nowMs();
+        log(std::string("adapter reset (ATZ): ") + why);
+        return initAdapter();                                            // false only on an I/O error: the caller closes and reconnects
+    }
 
     // Ask the adapter about itself and log the answers: identity (ATI, STI on an OBDLink/STN chip), its sleep triggers (STSLCS) and the voltage
     // it sees at the port (ATRV). Read-only: nothing is sent to the truck. Did the adapter or the truck stop the replies ~14 min after lock?
@@ -687,6 +699,10 @@ struct Poller::Impl {
         std::string reply;
         if (!elm.command(reqbuf, reply, 1000, opt.log_raw, opt.log_prefix)) return false;
         last_req = std::string(mod3) + " " + reqbuf; last_reply = reply.substr(0, 120);
+        if (reply.find("CAN ERROR") != std::string::npos) {
+            // three in a row: reset the adapter now (at most once a minute) instead of waiting for the 5 min one
+            if (++can_err_run >= 3 && nowMs() - last_reset_ms >= 60000) { can_err_run = 0; return resetAdapter("3 CAN ERRORs in a row"); }
+        } else can_err_run = 0;
         std::vector<uint8_t> payload;
         int r = parseReply(reply, did, payload);
         int64_t n = nowMs();
