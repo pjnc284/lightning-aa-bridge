@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <deque>
@@ -535,18 +536,25 @@ struct Poller::Impl {
             if (!awake) {
                 log("last request before the silence: " + last_req + " -> '" + (last_reply.empty() ? std::string("(nothing)") : last_reply) + "'");
                 if (!adapterCheck("the truck went silent", {"ATRV"})) return false;
-                next_volt_ms = n + 5 * 60 * 1000;
+                next_volt_ms = n + 60 * 1000; next_volt_log_ms = n + 5 * 60 * 1000; next_reset_ms = n + 5 * 60 * 1000;
             } else if (!adapterCheck("the truck answered again", {"ATRV"})) return false;
             if (awake) for (auto& rs : table) { rs.first_tried_ms = 0; if (rs.def.interval_s > 10) rs.next_due_ms = 0; }   // re-ask the slow DIDs now; restart the 48F9 fallback clock
             std::lock_guard<std::mutex> lk(mtx);
             snap.vehicle_awake = awake;
         }
         if (!awake && n >= next_volt_ms) {   // the voltage at the port while silent: ~14.7 V = the truck's 12 V supply still on (charging), ~12.x = off
-            next_volt_ms = n + 5 * 60 * 1000;
-            if (!adapterCheck("still silent", {"ATRV"})) return false;
+            // the port voltage once a minute (a charge's end while the truck is silent: ~14.5 V -> ~12.7 V); logged when it moves 0.3 V, or every 5 min
+            next_volt_ms = n + 60 * 1000;
+            double before = -1; { std::lock_guard<std::mutex> lk(mtx); if (snap.port_v.ok) before = snap.port_v.v; }
+            quiet_check = true; const bool ok = adapterCheck("still silent", {"ATRV"}); quiet_check = false;
+            if (!ok) return false;
+            double after = -1; { std::lock_guard<std::mutex> lk(mtx); after = snap.port_v.v; }
+            if (n >= next_volt_log_ms || before < 0 || std::fabs(after - before) >= 0.3) {
+                next_volt_log_ms = n + 5 * 60 * 1000; char b[96]; snprintf(b, sizeof b, "adapter check (still silent): ATRV -> '%.1fV'", after); log(b);
+            }
             // 2026-12-23: after a CAN ERROR the MX+ stayed deaf to a running truck until it was unplugged. A reset (ATZ and the setup again) every 5 min of
             // silence costs a second and sends nothing to the truck.
-            if (!resetAdapter("the truck has been silent for 5 min")) return false;
+            if (n >= next_reset_ms) { next_reset_ms = n + 5 * 60 * 1000; if (!resetAdapter("the truck has been silent for 5 min")) return false; }
         }
         if (!awake) {
             // slow single probe every 10 s, taking turns: the BCM, the BECM and the charger module. Asking only the BCM missed a BECM or charger
@@ -645,7 +653,7 @@ struct Poller::Impl {
         return true;
     }
     std::string last_req, last_reply;    // the most recent request and the adapter's reply to it, for the log line when the truck goes silent
-    int64_t next_volt_ms = INT64_MAX;
+    int64_t next_volt_ms = INT64_MAX, next_volt_log_ms = 0, next_reset_ms = INT64_MAX;
     std::string last_probe_reply;
     int can_err_run = 0; int64_t last_reset_ms = 0;
     bool resetAdapter(const char* why) {
@@ -657,11 +665,17 @@ struct Poller::Impl {
     // Ask the adapter about itself and log the answers: identity (ATI, STI on an OBDLink/STN chip), its sleep triggers (STSLCS) and the voltage
     // it sees at the port (ATRV). Read-only: nothing is sent to the truck. Did the adapter or the truck stop the replies ~14 min after lock?
     // An ELM327 clone answers "?" to the ST commands. False only on a hard I/O error.
+    bool quiet_check = false;                                            // adapterCheck without its log line (the once-a-minute voltage while silent)
     bool adapterCheck(const char* why, std::initializer_list<const char*> cmds) {
         for (const char* c : cmds) {
             std::string r;
             if (!elm.command(c, r, 1500, opt.log_raw, opt.log_prefix)) return false;
-            log(std::string("adapter check (") + why + "): " + c + " -> '" + r + "'");
+            if (std::string(c) == "ATRV") {                                 // "14.7V": also kept as Snapshot::port_v
+                char* e = nullptr; const double v = std::strtod(r.c_str(), &e);
+                // only while silent: a woken truck tops up its 12 V too
+                if (!awake && e != r.c_str() && v > 5 && v < 20) { std::lock_guard<std::mutex> lk(mtx); snap.port_v.v = v; snap.port_v.at_ms = nowMs(); snap.port_v.ok = true; }
+            }
+            if (!quiet_check) log(std::string("adapter check (") + why + "): " + c + " -> '" + r + "'");
             // its report holds a '>' of its own, so the read above stops early: let the rest arrive, for the next command to drop
             if (std::string(c) == "STSLCS") std::this_thread::sleep_for(std::chrono::milliseconds(400));
         }

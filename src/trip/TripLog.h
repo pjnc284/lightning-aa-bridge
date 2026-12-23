@@ -114,6 +114,9 @@ private:
         double t_ext_sum = 0, t_ext_ms = 0, alt_ref = NAN, evse_a_sum = 0, evse_a_ms = 0; int64_t taper_ms = 0; bool standing = false;
         // held: the truck went quiet on this charge. mark = when the silence began (this boot's clock; 0 = before a power loss: any reading of this boot is newer)
         bool held = false, held_other_boot = false; int64_t held_mark_ms = 0, wake_since_ms = 0; int wake_move_ticks = 0;
+        // while silent: the adapter's port voltage (obd::Snapshot::port_v) says whether it still charges. pv_hi = the last reading >= 13.5 V,
+        // pv_lo = the first reading below it after that (0 = none)
+        double last_wall_kw = 0; int64_t pv_seen_at = 0, pv_hi_ms = 0, pv_lo_ms = 0;
     };
     Cfg cfg_;
     Open trip_, charge_;
@@ -124,6 +127,7 @@ private:
     double cand_soc_ = -1, cand_kwh_ = -1, cand_tpack_ = -999, cand_odo_ = -1, cand_text_ = -999; int64_t cand_wall_ = 0;
     int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0, stop_since_ = 0;
     // a held charge and the truck answers: 0 = keep waiting, 1 = it charges again (carry on with this tick), 2 = finished
+    void trackPortV(Open& o, const obd::Snapshot& s);
     int wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awake, bool plugged, bool charging, bool moving, bool state_ok);
 
     Record live(const Open& o, bool with_track) const;          // the record as it stands now, derived fields filled in

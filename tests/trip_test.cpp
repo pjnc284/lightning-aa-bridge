@@ -23,7 +23,7 @@ struct In {
     double tpack = 25, text = 15, soc_target = 80, evse_v = 240, evse_a = 32;
     int chg = obd::CHG_NOT_READY, thermal = 0;
     bool awake = true, pack_fresh = true, new_pack = true, cable = false;
-    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN;   // the detail inputs: unset (NaN) = not answered
+    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN;   // the detail inputs: unset (NaN) = not answered
 };
 
 struct Sim {
@@ -76,7 +76,7 @@ struct Sim {
         set(s.thermal_mode, in.thermal);
         auto opt = [&](obd::Field& f, double v) { if (!std::isnan(v)) set(f, v); };
         opt(s.mod_v_min, in.cell_min); opt(s.mod_v_avg, in.cell_avg); opt(s.soc_spread, in.spread); opt(s.lv_v, in.lv);
-        opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc);
+        opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc); opt(s.port_v, in.port_v);
 
         if (in.new_pack) last_pack = t;
 
@@ -1208,6 +1208,29 @@ int main() {
             int k = 0; n.log.restore(ck, n.t, 300000, &k);
             n.go(w, 59); CHECK(n.done.empty());
             n.go(w, 3); CHECK(n.done.size() == 1 && n.done[0].end_reason == "power-loss" && (n.done[0].flags & F_POWER_LOSS));
+        }
+        {   // the port voltage while silent says how long it went on charging: the gap is filled at the rate before the silence (the energy reading did not rise)
+            Sim s; s.go(charging(70), 120);
+            const double before = s.log.currentCharge().kwh_pack, chg_before = s.log.currentCharge().charge_s;
+            In hi = quiet(70); hi.port_v = 14.6; s.go(hi, 900);
+            CHECK(s.log.chargeHeld());
+            In lo = quiet(70); lo.port_v = 12.7; s.go(lo, 120);
+            In un; un.pack_fresh = false; un.kwh = 70; s.go(un, 3);
+            CHECK(s.done.size() == 1);
+            if (s.done.size() == 1) {
+                const Record& r = s.done[0];
+                CHECK((r.flags & F_FILLED) && r.end_reason == "unplugged");
+                CHECK(near(r.kwh_pack, before + 10.0 * 900 / 3600.0, 0.1));   // 900 s more at 10 kW (the stop: between the last 14.6 V and the first 12.7 V)
+                CHECK(near(r.charge_s, chg_before + 900, 5));
+                CHECK(near(r.kwh_wall, 240.0 * 32 / 1000 * (120 + 900) / 3600.0, 0.1));
+            }
+            // a restart while held keeps the rate (checkpoint): the same fill-in
+            Sim t; t.go(charging(70), 120); t.go(hi, 900);
+            const std::string ck = t.log.checkpoint(); CHECK(ck.find("held_kw=-10") != std::string::npos);
+            Sim u; u.t = t.t + 5000; u.wall = t.wall + 5; int k = 0; u.log.restore(ck, u.t, 300000, &k);
+            CHECK(u.log.chargeHeld());
+            u.go(lo, 120); u.go(un, 3);
+            CHECK(u.done.size() == 1 && near(u.done[0].kwh_pack, before + 10.0 * 900 / 3600.0, 0.15));
         }
         {   // stopped from the app: the cable still in, nothing going in for 5 min; a short pause is no end
             Sim s; s.go(charging(70), 120);

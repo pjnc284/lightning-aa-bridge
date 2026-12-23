@@ -36,6 +36,8 @@ struct Snapshot {
     bool vehicle_awake = false;       // at least one module answered within the last 10 s
     std::string port;                 // device path in use
     uint32_t requests = 0, replies = 0, errors = 0;
+    Field port_v;        // V        the adapter's own reading of the 12 V at the OBD port (ATRV): read while the truck is silent too, so ~14.5 V says it
+                         //          still charges (it tops up its 12 V battery while charging) and ~12.7 V that it stopped
     // high-voltage battery (BECM 7E4)
     Field pack_v;        // V        480D
     Field pack_a;        // A        48F9 (fallback 480A if 48F9 never answers); positive = discharge (verify on first drive)
