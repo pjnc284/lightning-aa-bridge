@@ -42,6 +42,7 @@ enum Id : int {
     ID_THEME_AUTO = 140, ID_THEME_DARK, ID_THEME_LIGHT,                 // Settings: Appearance
     ID_OBD_OPEN = 160, ID_OBD_SCAN, ID_OBD_FORGET,                      // Settings: OBD adapter page (Bluetooth pairing)
     ID_TRIP_ROW0 = 210, ID_TRIP_ROW5 = 215, ID_TRIP_PREV = 217, ID_TRIP_NEXT = 218, ID_TRIP_BACK = 219, ID_TRIP_RESET = 220, ID_TRIP_END = 221,   // Energy page > Trips tab: six list rows, paging, back from a detail, reset Trip A / B (two taps), End drive (two taps)
+    ID_EROW_PREV = 222, ID_EROW_NEXT = 223,                             // Energy page (Drive / Charging): paging when its rows do not all fit (a narrow or short window)
     ID_ETAB0 = 200,                                                     // Energy page tabs: ID_ETAB0 .. ID_ETAB0+3
     ID_OBD_DEV0 = 170,                                                  // ... ID_OBD_DEV0+4: the devices found by the scan
     ID_WIFI_OPEN = 180, ID_WIFI_SCAN,                                   // Settings: Wi-Fi page (the Pi's own uplink)
@@ -280,6 +281,7 @@ private:
     // zone editor draft (output px)
     bool zone_from_settings_ = true;                            // where Cancel/Save return to (Settings page, or the camera bar)
     bool zone_has_ = false; int zx0_ = 0, zy0_ = 0, zx1_ = 0, zy1_ = 0, ax_ = 0, ay_ = 0;
+    int erow_page_ = 0, erow_pages_ = 1, erow_tab_ = -1;              // Energy page rows: the page shown, how many there were at the last draw, and the tab they were for
 };
 
 }  // namespace ui

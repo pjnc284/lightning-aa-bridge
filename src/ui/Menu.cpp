@@ -191,6 +191,12 @@ void Menu::build(const Model& m, int64_t now) {
             addTransport(m, bt, four);
             const Rect t = radioWinGeom(b).tile; add(ID_RADIO_LIST, t, "", 0, false, true, ICON_NONE, ST_BUTTON);   // the logo / cover opens the station list
         }
+        // ---- Drive / Charging tabs: paging when the rows do not all fit (a narrow or short window, e.g. the 15.5" screen's 1042 x 1080); the count is the last draw's ----
+        if (m.mode == Mode::Energy && m.energy_shown && m.energy_tab != 2 && !m.trip_detail && erow_tab_ == m.energy_tab && erow_pages_ > 1) {
+            const int stripw = handleRect(W_, H_).w + S(16), mg = S(28), cw = W_ - stripw - 2 * mg, by = H_ - S(120);
+            add(ID_EROW_PREV, {mg + cw - S(240), by, S(110), S(52)}, "<", S(30), false, erow_page_ > 0, ICON_NONE, ST_SEGMENT);
+            add(ID_EROW_NEXT, {mg + cw - S(120), by, S(110), S(52)}, ">", S(30), false, erow_page_ + 1 < erow_pages_, ICON_NONE, ST_SEGMENT);
+        }
         // ---- Trips tab: list rows (invisible hit areas over the drawn rows), paging, back ----
         if (m.mode == Mode::Energy && m.energy_shown && m.energy_tab == 2) {
             const int stripw = handleRect(W_, H_).w + S(16), mg = S(28), cw = W_ - stripw - 2 * mg;
@@ -882,12 +888,30 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     }
     // rows: label left, value+unit right, in two columns when the width allows
     const bool tight = det || graph || banner;                                     // a trip's detail, and the Drive tab under its graph: shorter rows, so the important ones all fit
-    const int rh = tight ? S(36) : S(50), cols = rows_cw >= S(820) ? 2 : 1, colw = (rows_cw - (cols - 1) * S(24)) / cols;
-    const int lpx = tight ? S(21) : S(24), vpx0 = tight ? S(25) : S(28), rgap = tight ? S(3) : S(6);
+    int rh = tight ? S(36) : S(50); const int cols = rows_cw >= S(820) ? 2 : 1, colw = (rows_cw - (cols - 1) * S(24)) / cols;
+    int lpx = tight ? S(21) : S(24), vpx0 = tight ? S(25) : S(28), rgap = tight ? S(3) : S(6);
     int col = 0, rowy = y;
-    for (const auto& r : m.energy_rows) {
-        if (r.grid_only || ((r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) && graph) || (r.slot == Model::SLOT_CHG_STATUS && banner)) continue;   // said elsewhere on this page
-        if (rowy + rh > H_ - (m.trip_detail ? S(130) : S(56))) break;    // what does not fit is simply not shown (a detail keeps room for its Back button)
+    // What does not fit on one page: a trip's detail drops it (it keeps room for its Back button); the Drive and Charging tabs page through it with < > at the
+    // bottom (the 15.5" screen's 1042 x 1080 window has one column, so the Charging tab lost half its rows before).
+    std::vector<const Model::EnergyRow*> shown;
+    for (const auto& r : m.energy_rows)
+        if (!(r.grid_only || ((r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) && graph) || (r.slot == Model::SLOT_CHG_STATUS && banner))) shown.push_back(&r);   // said elsewhere on this page
+    auto capacity = [&](int bottom) { const int per_col = std::max(0, (bottom - y + rgap) / (rh + rgap)); return std::max(1, per_col * cols); };
+    const bool pageable = !det && m.energy_tab != 2;
+    int cap = capacity(H_ - (det ? S(130) : S(56))), first = 0;
+    if (erow_tab_ != m.energy_tab) { erow_tab_ = m.energy_tab; erow_page_ = 0; }
+    if (pageable && (int)shown.size() > cap && !tight) {                    // too many: the shorter rows a trip's detail uses first (often enough, and fewer pages)
+        rh = S(36); lpx = S(21); vpx0 = S(25); rgap = S(3); cap = capacity(H_ - S(56));
+    }
+    if (pageable && (int)shown.size() > cap) {
+        cap = capacity(H_ - S(130));                                          // the pager row takes the room a detail keeps for its Back button
+        erow_pages_ = ((int)shown.size() + cap - 1) / cap;
+        erow_page_ = std::clamp(erow_page_, 0, erow_pages_ - 1); first = erow_page_ * cap;
+        const std::string pg = "Page " + std::to_string(erow_page_ + 1) + " / " + std::to_string(erow_pages_);
+        c.text(mg, H_ - S(120) + S(26), pg, S(22), kDim, Font::Regular);
+    } else { erow_pages_ = 1; erow_page_ = 0; }
+    for (int i = first; i < (int)shown.size() && i < first + cap; ++i) {
+        const Model::EnergyRow& r = *shown[i];
         const int x = mg + col * (colw + S(24));
         c.fillRoundRect({x, rowy + rh - std::max(1, S(1)), colw, std::max(1, S(1))}, 0, kPillBorder);
         const Color vc = r.level < 0 ? kOff : r.level == 1 ? kAccent : r.level == 2 ? kWarm : r.level == 3 ? kDim : kText;     // 3 = raw / undecoded value
@@ -1128,7 +1152,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
         // The Drive grid (rows carry slots): battery and both ranges (with their averages) first, then power, the 30 s figure and the pack voltage, then the cells when a third line fits.
         auto rowOf = [&](int slot) -> const Model::EnergyRow* { for (const auto& row : m.energy_rows) if (row.slot == slot) return &row; return nullptr; };
         if (rowOf(Model::SLOT_POWER) && rowOf(Model::SLOT_RANGE15) && rowOf(Model::SLOT_RANGE_TRIP)) {
-            const int pad = S(10), gy = S(6), nr = four ? 1 : r.h >= S(175) ? 3 : r.h >= S(120) ? 2 : 1, ncol = four ? 4 : 3;
+            const int pad = S(10), gy = S(6), nr = four ? 1 : r.h >= S(140) ? 3 : r.h >= S(120) ? 2 : 1, ncol = four ? 4 : 3;
             const int ch = (r.h - 2 * pad - (nr - 1) * gy) / nr, cw = (r.w - 2 * pad) / ncol; const bool narrow = cw < S(170);
             auto cell = [&](int slot, const char* label, const char* shortl) {
                 const Model::EnergyRow* row = rowOf(slot); if (!row) return Cell{label, "\xe2\x80\x94", "", kOff};
@@ -1397,7 +1421,7 @@ void Menu::render(Canvas& c, const Model& m, int64_t now) {
     if (screen_ == Screen::Hidden || screen_ == Screen::Home) {
         const Layout& L = m.layout;
         for (const auto& w : widgets_) if (w.style == ST_PANE || w.style == ST_CHIP || w.id == ID_SPLIT_HANDLE || w.id == ID_PANE_MIN) drawWidget(c, w);
-        for (const auto& w : widgets_) if (w.id >= ID_TRIP_PREV && w.id <= ID_TRIP_END) drawWidget(c, w);                       // Trips tab paging / back / reset / end drive
+        for (const auto& w : widgets_) if (w.id >= ID_TRIP_PREV && w.id <= ID_EROW_NEXT) drawWidget(c, w);                      // Trips tab paging / back / reset / end drive, Drive / Charging paging
         for (const auto& w : widgets_) if ((w.id >= ID_MEDIA_PREV && w.id <= ID_MEDIA_SWITCH) || w.id == ID_DOOR_TOGGLE || w.id == ID_DOOR_SKIP) drawWidget(c, w);                    // Radio pane controls (Prev / Play / Next / Fav)
         for (const auto& w : widgets_) if (w.id >= ID_ETAB0 && w.id < ID_ETAB0 + 5) {            // Energy page tabs (+ a dot on the one that has news)
             drawWidget(c, w);
@@ -1528,6 +1552,8 @@ Intent Menu::activate(int id, const Model& m) {
     case ID_TRIP_PREV: it.kind = Intent::SetTripPage; it.i = std::max(0, m.trip_page - 1); break;
     case ID_TRIP_NEXT: it.kind = Intent::SetTripPage; it.i = std::min(m.trip_pages - 1, m.trip_page + 1); break;
     case ID_TRIP_BACK: it.kind = Intent::TripBack; break;
+    case ID_EROW_PREV: erow_page_ = std::max(0, erow_page_ - 1); break;
+    case ID_EROW_NEXT: erow_page_ = std::min(erow_pages_ - 1, erow_page_ + 1); break;
     case ID_ETAB0: case ID_ETAB0 + 1: case ID_ETAB0 + 2: case ID_ETAB0 + 3: it.kind = Intent::SetEnergyTab; it.i = id - ID_ETAB0; break;
     case ID_OBD_OPEN: screen_ = Screen::ObdPair; it.kind = Intent::OpenObdPair; break;
     case ID_OBD_SCAN: it.kind = Intent::ObdScan; it.i = m.obd_scanning ? 0 : 1; break;

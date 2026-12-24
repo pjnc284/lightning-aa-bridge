@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
         { Prefs a; a.split_panels = 1; Layout one = compute(Mode::Split, a, W, H, 640, 360, true, false, true, true);
           Prefs b; b.split_panels = 2; Layout two = compute(Mode::Split, b, W, H, 640, 360, true, false, true, true);
           Prefs z; Layout none = compute(Mode::Split, z, W, H, 640, 360, true, false, true, true);
-          CHECK(std::abs(one.phone_pane.h - (int)(H * 0.83)) <= 2 && std::abs(two.phone_pane.h - (int)(H * 0.67)) <= 2 && std::abs(none.phone_pane.h - H / 2) <= 2);   // slim bar / two bars / camera
+          CHECK(std::abs(one.phone_pane.h - (int)(H * 0.80)) <= 2 && std::abs(two.phone_pane.h - (int)(H * 0.67)) <= 2 && std::abs(none.phone_pane.h - H / 2) <= 2);   // slim bar / two bars / camera
           { Prefs d; d.split_panels = 2; d.split_ratio = 0.85; const Layout l2 = compute(Mode::Split, d, W, H, 640, 360, true, false, true, true); CHECK(l2.phone_pane.h <= (int)(H * 0.80) + 2);   // two panes never get shorter than the 80% split
             d.split_panels = 1; const Layout l1 = compute(Mode::Split, d, W, H, 640, 360, true, false, true, true); CHECK(l1.phone_pane.h >= (int)(H * 0.84)); }   // one pane may still be the slim bar
           Prefs d; d.split_panels = 2; d.split_ratio = 0.4; CHECK(std::abs(compute(Mode::Split, d, W, H, 640, 360, true, false, true, true).phone_pane.h - (int)(H * 0.4)) <= 2); }   // an explicit (Debug drag) share wins

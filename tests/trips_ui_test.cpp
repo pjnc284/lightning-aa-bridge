@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         CHECK(row(m, "Outside") && row(m, "Outside")->value == "41 \xe2\x86\x92 46" && row(m, "Ended") && row(m, "Ended")->value == "parked  \xc2\xb7  data 97%" && row(m, "Notes") == nullptr);
         CHECK(m.energy_rows.size() <= 10);                                                                 // all of them fit beside the map
         CHECK(m.trip_track.size() >= 100 && m.trip_track.size() <= 310);                                    // thinned to ~300 points for drawing
-        if (shots) for (int W : {1920, 1280}) for (int light = 0; light < 2; ++light) { Model sm = m; sm.light = light; sm.build = "aa-bridge test"; const int H = W * 9 / 16; Menu mn(W, H); Canvas c(W, H); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-detail-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c); }
+        if (shots) for (int W : {1920, 1280, 1042}) for (int light = 0; light < 2; ++light) { Model sm = m; sm.light = light; sm.build = "aa-bridge test"; const int H = W == 1042 ? 1080 : W * 9 / 16; Menu mn(W, H); Canvas c(W, H); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-detail-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c); }
         if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(700, 720); Canvas c(700, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-detail-narrow.ppm", c); }   // the Sync 4 window: labels and values must not overlap
         if (shots) { Model nl; nl.mode = Mode::Energy; nl.energy_shown = true; nl.camera_enabled = false; nl.energy_tabs = {"Energy", "Charging", "Trips", "Vehicle"}; nl.energy_tab = 2; nl.energy_big_a_label = "Last trip"; nl.energy_big_a = "2.2 mi"; nl.energy_big_b_label = "mi/kWh"; nl.energy_big_b = "3.0"; nl.build = "aa-bridge test";
           nl.trip_rows = {{"Charge  Now", "+0.7 kWh   peak 10 kW   83 \xe2\x86\x92 83%", 1, 1}, {"Charge  Nov 28 11:37", "+1.0 kWh   peak 10 kW   82 \xe2\x86\x92 83%", 1, 0}, {"Trip  Nov 28 10:52", "2.2 mi   3.0 mi/kWh   84 \xe2\x86\x92 83%", 0, 0}}; nl.trip_pages = 1;
@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
         CHECK(m.charge_curve.size() >= 100 && m.charge_curve.size() <= 300 && std::fabs(m.charge_curve_avg - 30.5) < 1e-9 && std::fabs(m.charge_curve_kwh - 31.2) < 1e-9);   // the curve in the map's place
         if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-1280-dark.ppm", c); }
         if (shots) { Model sm = m; sm.build = "aa-bridge test"; sm.light = 1; Menu mn(700, 720); Canvas c(700, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-narrow.ppm", c); }
+        if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(1042, 1080); Canvas c(1042, 1080); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-1042-dark.ppm", c); }   // the 15.5" portrait screen's window
         if (shots) for (int light = 0; light < 2; ++light) { Model sm = m; sm.light = light; sm.build = "aa-bridge test"; Menu mn(1920, 1080); Canvas c(1920, 1080); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-1920" + (light ? "-light" : "-dark") + ".ppm", c); }
         tap(*ui, ID_TRIP_BACK);
         tap(*ui, ID_TRIP_ROW0); m = ui->modelSnapshot();                                                    // the live trip
@@ -146,7 +147,7 @@ int main(int argc, char** argv) {
         // the live trip ends: its record moves into the finished list and the live rows disappear
         trip::TripView done = tv; done.trip_open = done.charge_open = false; trip::Record fin = tv.cur_trip; fin.end_reason = "parked"; fin.seq = 13; done.recent.insert(done.recent.begin(), fin);
         ui->setTripView(done); wait(1100); m = ui->modelSnapshot(); CHECK(m.trip_rows.size() == 6 && m.trip_rows[0].level == 0 && m.energy_big_a_label == "Distance  (last trip)" && m.energy_link == "13 records");
-        if (shots) for (int W : {1920, 1280}) for (int light = 0; light < 2; ++light) { ui->setTripView(tv); wait(1100); Model sm = ui->modelSnapshot(); sm.light = light; sm.build = "aa-bridge test"; const int H = W * 9 / 16; Menu mn(W, H); Canvas c(W, H); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-list-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c); }
+        if (shots) for (int W : {1920, 1280, 1042}) for (int light = 0; light < 2; ++light) { ui->setTripView(tv); wait(1100); Model sm = ui->modelSnapshot(); sm.light = light; sm.build = "aa-bridge test"; const int H = W == 1042 ? 1080 : W * 9 / 16; Menu mn(W, H); Canvas c(W, H); mn.render(c, sm, 5000); dump(std::string(shots) + "/trip-list-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c); }
     }
     {   // Trip A / Trip B: pinned above everything, a detail with their totals, Reset needs two taps and asks main (the callback) to do it
         int resets[2] = {0, 0}; ui->setTripCounterReset([&resets](int w) { if (w == 0 || w == 1) ++resets[w]; });

@@ -356,7 +356,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     m.energy_big_b_label = "Range";
     if (have15 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) + " mi"; m.energy_sub_b = "at " + f1(1000.0 / cons_.avg15) + " mi/kWh, last 15 mi"; }
     else if (trip_mpk > 0 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * trip_mpk) + " mi"; m.energy_sub_b = "at " + f1(trip_mpk) + " mi/kWh, " + (trip_live ? "this trip" : "last trip"); }
-    else { m.energy_big_b = dash; m.energy_sub_b = kwh_ok ? "needs a few miles of driving" : ""; }
+    else { m.energy_big_b = dash; m.energy_sub_b = kwh_ok ? "after a few miles" : ""; }   // short: the tile is ~22 characters wide in the 15.5" screen's 1042-wide window
     if (!pane) {
         m.efficiency_bars.clear();                                   // the last 15 miles (30 half miles), Wh per mile as measured
         const size_t from = cons_.bars.size() > 30 ? cons_.bars.size() - 30 : 0;

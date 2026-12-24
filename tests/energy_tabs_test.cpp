@@ -168,12 +168,22 @@ int main(int argc, char** argv) {
             ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
         }
         if (shots) {   // screenshots of the three tabs (plugged in) at 1920x1080 and 1280x720
-            for (int W : {1920, 1280}) for (int t = 0; t < 3; ++t) for (int light = 0; light < 2; ++light) {
-                ui->setEnergy(snap(true)); tap(*ui, ID_ETAB0 + t); Model sm = ui->modelSnapshot(); const int H = W * 9 / 16;
+            for (int W : {1920, 1280, 1042}) for (int t = 0; t < (W == 1042 ? 4 : 3); ++t) for (int light = 0; light < 2; ++light) {   // 1042 x 1080: the window of the 15.5" portrait screen
+                ui->setEnergy(snap(true)); tap(*ui, ID_ETAB0 + t); Model sm = ui->modelSnapshot(); const int H = W == 1042 ? 1080 : W * 9 / 16;
                 Menu mn(W, H); Canvas c(W, H); sm.build = "aa-bridge test"; sm.light = light; mn.render(c, sm, 5000);
                 dump(std::string(shots) + "/tab" + std::to_string(t) + "-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c);
             }
         }
+    }
+    {   // the 15.5" portrait screen's 1042 x 1080 window has room for one column of rows: the Charging tab pages them (< >) instead of dropping half
+        ui->setEnergy(snap(true)); tap(*ui, ID_ETAB0 + 1); Model cm = ui->modelSnapshot();
+        auto pager = [&](Menu& mn) { bool p = false, n = false; for (const auto& b : mn.buttons()) { p |= b.id == ID_EROW_PREV; n |= b.id == ID_EROW_NEXT; } return p && n; };
+        { Menu mn(1042, 1080); Canvas c(1042, 1080); mn.render(c, cm, 5000); mn.render(c, cm, 5100); CHECK(pager(mn));
+          if (shots) dump(std::string(shots) + "/charging-1042-page1.ppm", c);
+          mn.activate(ID_EROW_NEXT, cm); mn.render(c, cm, 5200); CHECK(pager(mn));                  // page 2 keeps its < to go back
+          if (shots) { mn.render(c, cm, 5250); dump(std::string(shots) + "/charging-1042-page2.ppm", c); }
+          cm.energy_tab = 0; mn.render(c, cm, 5300); mn.render(c, cm, 5400); cm.energy_tab = 1; mn.render(c, cm, 5500); mn.render(c, cm, 5600); CHECK(pager(mn)); }
+        { Menu mn(1920, 1080); Canvas c(1920, 1080); mn.render(c, cm, 5000); mn.render(c, cm, 5100); CHECK(!pager(mn)); }   // two columns: everything fits, no pager
     }
     {   // auto-switch: the Energy page is open on the Energy tab. A short plug-in blip does nothing; a real plug-in switches once
         tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);                         // (a manual tap counts as the user's choice for this plug-in)
