@@ -80,7 +80,7 @@ struct Config {
     int  obd_baud              = 115200;
     bool obd_log_raw           = false;   // log every request/reply (first drive)
     int  obd_tester_present_s  = 2;       // while plugged in: UDS tester present to all OBD modules this often (s), to keep a locked, charging truck answering; 0 = off
-    std::string obd_keep_session;         // EXPERIMENT, empty = off: modules (hex, comma separated, e.g. 7E4,7E2 or 7E4,7E2,716) held in a UDS extended session while charging (10 03, then 3E 00 every obd_keep_session_s)
+    std::string obd_keep_session;         // EXPERIMENT, empty = off: modules (hex, comma separated, e.g. 7E4,7E2 or 7E4,7E2,716) held in a UDS extended session from the truck's first answer while it is not moving (10 03, then 3E 00 every obd_keep_session_s)
     int  obd_keep_session_s    = 2;
     bool truck_clock           = true;    // with obd_enable=1: set the Pi's clock from the truck (Ford DD00, see obd/TruckClock.h) when NTP has not, so trips get real times without internet
     // ---- Energy insights: event toasts, trip/charge log, telemetry queue. Fixed values (re-arm levels, hold times, trip/track intervals, ...) are constants in the code. ----

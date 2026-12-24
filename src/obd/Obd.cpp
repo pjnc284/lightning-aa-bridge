@@ -569,7 +569,7 @@ struct Poller::Impl {
             return true;
         }
         if (!keep.empty()) {                                             // the extended-session experiment (Options::keep_session_modules)
-            const bool want = pluggedNow() && chargingNow();
+            const bool want = !movingNow(n);                             // from the first answer, so it is open well before the truck is locked; never while driving
             for (auto& k : keep) {
                 if (want && n >= k.next_ms) { k.next_ms = n + std::max(500, opt.keep_session_ms); return keepSession(k); }
                 if (!want && k.open) return closeSession(k);
@@ -618,6 +618,8 @@ struct Poller::Impl {
     struct KeepSession { std::string mod; bool open = false; int64_t next_ms = 0; unsigned ok_count = 0; std::string last_fail; };
     std::vector<KeepSession> keep;
     bool chargingNow() { std::lock_guard<std::mutex> lk(mtx); return snap.charging(); }
+    // moving = a fresh speed of 1 m/s (~2 mph) or more; an unknown speed counts as standing (parked and off, Sync asleep)
+    bool movingNow(int64_t n) { std::lock_guard<std::mutex> lk(mtx); return snap.speed_mps.ok && n - snap.speed_mps.at_ms < 5000 && snap.speed_mps.v >= 1.0; }
     // The UDS service byte of each reply line ("7EC065003003201F4": header 7EC, length 06, service 50): what the module answered, "" = nothing
     static std::vector<std::string> services(const std::string& reply) {
         std::vector<std::string> v; std::istringstream in(reply); std::string t;
@@ -648,7 +650,7 @@ struct Poller::Impl {
         if (!selectModule(k.mod)) return false;
         std::string reply;
         if (!elm.command("1001", reply, 1000, opt.log_raw, opt.log_prefix)) return false;
-        log("session keep-alive: " + k.mod + " not charging any more: back to the default session (10 01 -> '" + reply + "') after " + std::to_string(k.ok_count) + " tester presents");
+        log("session keep-alive: " + k.mod + " the truck is moving: back to the default session (10 01 -> '" + reply + "') after " + std::to_string(k.ok_count) + " tester presents");
         k.open = false; k.next_ms = 0;
         return true;
     }
