@@ -204,6 +204,13 @@ struct Config {
     // Rounded PiP corners: the camera carries an alpha mask and the mixer outputs A420 (needs base_art). 0 = square corners (old video path).
     bool pip_round             = false;   // A420 mixer path: cost ~1 core on the Pi (truck 32). Superseded by pip_corners (overlay); kept only for experiments
     bool truck_silence_exit    = true;    // last resort: exit the process (systemd restarts it) if the stuck reader does not wake 8 s after the truck was declared dead
+    // The Pi on its own supply from the truck's 12 V (a 12 V -> 5 V converter behind a voltage relay), not on Sync's USB power, which goes off when a door
+    // opens after the truck is switched off. With power_self=1 the bridge stays up while the truck is off or charging (OBD and the trip log keep running), and
+    // powers the Pi off once the truck's 12 V has stayed below power_off_below_v for power_off_after_s while not moving (the truck's 12 V is ~14-15 V while it
+    // is on or charging, ~12.x V once a charge is over and it is off). The relay brings the power back when the 12 V rises again (next start or plug-in).
+    bool power_self            = false;
+    double power_off_below_v   = 13.0;    // 0 = never power off
+    int power_off_after_s      = 120;
     int camera_wait_s          = 10;
     int camera_udp_port        = 0;       // >0: receive RTP from udp://:PORT instead of rtspsrc (testing / bench)
     std::string prefs_path     = "/etc/aa-bridge/prefs.conf";
@@ -407,6 +414,9 @@ struct Config {
             else if (key == "base_art") c.base_art = (val == "1" || val == "true");
             else if (key == "pip_round") c.pip_round = (val == "1" || val == "true");
             else if (key == "truck_silence_exit") c.truck_silence_exit = (val == "1" || val == "true");
+            else if (key == "power_self") c.power_self = (val == "1" || val == "true");
+            else if (key == "power_off_below_v") c.power_off_below_v = std::stod(val);
+            else if (key == "power_off_after_s") c.power_off_after_s = std::max(30, std::stoi(val));
             else if (key == "camera_wait_s") c.camera_wait_s = std::stoi(val);
             else if (key == "camera_test")   c.camera_test = (val == "1" || val == "true");
             else if (key == "camera_enable") c.camera_enable = (val == "1" || val == "true");

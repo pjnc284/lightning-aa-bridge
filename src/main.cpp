@@ -50,6 +50,7 @@
 #include "ui/UiController.h"
 #include "obd/Obd.h"
 #include "obd/TruckClock.h"
+#include "obd/SelfPower.h"
 #include "Config.h"
 #include "LogRotate.h"
 #include "Trace.h"
@@ -209,6 +210,11 @@ int main(int argc, char* argv[]) {
         uictl->setObdAdapterHandler([obdp](const std::string& port) { obdp->setPort(port); });      // the saved choice now, and whenever it changes
         std::cout << "[aa-bridge] OBD-II poller started (port " << (config.obd_port.empty() ? "auto" : config.obd_port) << ", raw log " << (config.obd_log_raw ? "on" : "off") << ")" << std::endl;
     }
+    if (config.power_self) {                                   // the Pi on its own 12 V supply: stay up when Sync's USB port goes off, power off on a low 12 V
+        if (obdp) device->setTruckUse([obdp] { return power::truckUse(obdp->snapshot()); });
+        std::cout << "[Power] own supply (power_self): staying up while the truck is off; " << (!obdp ? std::string("no OBD, so no 12 V reading: never powering off and restarting as before when Sync goes away")
+            : config.power_off_below_v > 0 ? "powering off after " + std::to_string(config.power_off_after_s) + " s below " + std::to_string(config.power_off_below_v).substr(0, 4) + " V while standing" : std::string("never powering off (power_off_below_v=0)")) << std::endl;
+    }
     auto veh_latest = std::make_shared<vehicle::Latest>();           // newest sensor-channel snapshot, also read by the 1 Hz tick (trip log)
     device->setVehicleSnapshotCallback([&uictl, veh_latest](const vehicle::Snapshot& s) { veh_latest->set(s); uictl->setVehicleSnapshot(s); });
     device->setVehicleCallback([&uictl, obdp](int what, int v) { uictl->setTruckSensor(what, v); if (obdp && what == 5 && v >= 0) obdp->setSpeedMps(v / 1000.0); });
@@ -262,6 +268,7 @@ int main(int argc, char* argv[]) {
     std::cout << "[aa-bridge] Running. Ctrl+C to stop." << std::endl;
 
     int tick = 0, ckpt_tick = 0;
+    power::LowVoltageOff low_v_off(config.power_self ? config.power_off_below_v : 0, config.power_off_after_s);
     trip::Consumption cons;
     int64_t next_point_ms = 0;
 
@@ -325,6 +332,18 @@ int main(int argc, char* argv[]) {
         if (obdp && ++tick % 10 == 0) {                                          // 1 Hz: ONE snapshot feeds the Energy page and the event detector
             const obd::Snapshot snap = obdp->snapshot();
             uictl->setEnergy(snap);
+            if (config.power_self) {                                             // own supply: power off once the 12 V says the truck is off and not charging
+                const double v = power::truckVolts(snap);
+                switch (low_v_off.tick(snap.now_ms, v, power::moving(snap))) {
+                case power::LowVoltageOff::STARTED: std::cout << "[Power] the truck's 12 V is " << std::to_string(v).substr(0, 5) << " V (below " << std::to_string(config.power_off_below_v).substr(0, 4) << "): powering the Pi off in " << config.power_off_after_s << " s unless it rises" << std::endl; break;
+                case power::LowVoltageOff::CANCELLED: std::cout << "[Power] the 12 V is back up (or the truck moves, or no reading): staying on" << std::endl; break;
+                case power::LowVoltageOff::POWER_OFF:
+                    std::cout << "[Power] the 12 V stayed below " << std::to_string(config.power_off_below_v).substr(0, 4) << " V for " << config.power_off_after_s << " s (now " << std::to_string(v).substr(0, 5) << " V): powering the Pi off (the trip log is saved on the way down)" << std::endl;
+                    (void)::system("sync; (sleep 1; systemctl poweroff) > /dev/null 2>&1 &");   // systemd stops the bridge first: the clean shutdown below saves the open trip or charge
+                    break;
+                default: break;
+                }
+            }
             for (const trip::Event& e : events.tick(snap)) {
                 std::cout << "[Event] " << trip::eventName(e.type) << ": " << e.text << std::endl;
                 if (config.toast_enable) uictl->pushToast(e.text, e.severity, e.icon);

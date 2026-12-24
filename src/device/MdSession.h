@@ -66,6 +66,7 @@ public:
     // Is a USB host there at all (it enabled our function)? Unset = assume yes. With no host (a power bank, a parked truck whose Sync is off) a never-heard session
     // is not a dead truck: there is nothing to re-enumerate for, so the watchdog waits instead of ending it (and the process restart loop stops).
     std::function<bool()> hostPresent;
+    std::function<int()> truckUse;                                         // power_self: 0 asleep/plugged, 1 awake and unplugged, 2 moving (power::truckUse); empty = unknown
     std::function<void()> onDead;                                          // called once from the watchdog thread when the truck is declared dead (Device: unbind the UDC to wake blocked I/O)
     void checkSilence();                                                   // truck-silence watchdog (called from the reader loop)
     void stop();

@@ -33,6 +33,7 @@ run tls-order  timeout 200 $Q ./tls-order-test $C/md_cert.pem $C/md_key.pem $KK/
 run btproxy timeout 150 $Q ./btproxy-test $C/md_cert.pem $C/md_key.pem $KK/hu_cert.pem $KK/hu_key.pem
 run sdreq timeout 150 $Q ./sdreq-test $C/md_cert.pem $C/md_key.pem $KK/hu_cert.pem $KK/hu_key.pem
 run obd timeout 60 $Q ./obd-test
+run selfpower timeout 30 $Q ./selfpower-test
 run key-e2e timeout 150 $Q ./key-e2e-test $C/md_cert.pem $C/md_key.pem $KK/hu_cert.pem $KK/hu_key.pem
 run focus-e2e timeout 150 $Q ./focus-e2e-test $C/md_cert.pem $C/md_key.pem $KK/hu_cert.pem $KK/hu_key.pem
 run media-e2e timeout 150 $Q ./media-e2e-test $C/md_cert.pem $C/md_key.pem $KK/hu_cert.pem $KK/hu_key.pem

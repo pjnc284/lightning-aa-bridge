@@ -301,6 +301,8 @@ target_link_libraries(trips-ui-test ${GSTREAMER_LIBRARIES} ${GST_APP_LIBRARIES} 
 add_executable(energy-config-test tests/energy_config_test.cpp)
 add_executable(obd-test tests/obd_test.cpp src/obd/Obd.cpp)
 target_link_libraries(obd-test pthread util)
+add_executable(selfpower-test tests/selfpower_test.cpp src/obd/Obd.cpp)
+target_link_libraries(selfpower-test pthread util)
 add_executable(truck-clock-test tests/truck_clock_test.cpp)
 
 # ---- Tests: `ctest -j8` runs them in parallel (tools/regress.sh is the serial run on the qemu host). A test passes when it prints ALL PASSED (they report through their output).

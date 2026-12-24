@@ -41,6 +41,7 @@ public:
     void setVisibleWindowCallback(WindowCallback cb);
     using VehicleCallback = std::function<void(int what, int value)>;   // 1 = reverse, 2 = moving
     void setVehicleCallback(VehicleCallback cb);
+    void setTruckUse(std::function<int()> fn);   // power_self: what the truck is doing (power::truckUse), for the session that outlives Sync's USB port
     using VehicleSnapshotCallback = std::function<void(const vehicle::Snapshot&)>;   // everything the truck sends on the sensor channel, merged
     void setVehicleSnapshotCallback(VehicleSnapshotCallback cb);
     using SensorTypesCallback = std::function<void(const std::vector<int>&)>;

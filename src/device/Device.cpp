@@ -58,6 +58,7 @@ public:
     void setVideoParamsCallback(Device::VideoParamsCallback cb) { vp_cb_ = std::move(cb); }
     void setAttachCallback(std::function<void(bool)> cb) { attach_cb_ = std::move(cb); }
     void setVehicleCallback(Device::VehicleCallback cb) { veh_cb_ = std::move(cb); }
+    void setTruckUse(std::function<int()> fn) { truck_use_fn_ = std::move(fn); }
     void setVehicleSnapshotCallback(Device::VehicleSnapshotCallback cb) { veh_snap_cb_ = std::move(cb); }
     void setNav(std::shared_ptr<NavRelay> r) { nav_ = std::move(r); }
     void setMedia(std::shared_ptr<RawRelay> r) { media_ = std::move(r); }
@@ -214,6 +215,7 @@ private:
     bool runAaSession(int read_fd, int write_fd, std::function<bool()> host_present = nullptr) {
         auto session = std::make_shared<MdSession>(config_, read_fd, write_fd);
         session->hostPresent = std::move(host_present);
+        session->truckUse = truck_use_fn_;
         session->setTouchHandler(touch_cb_);
         session->setTouchFrameHandler(touch_frame_cb_);
         session->setKeyHandler(key_cb_);
@@ -283,6 +285,7 @@ private:
     Device::VideoParamsCallback vp_cb_;
     std::function<void(bool)> attach_cb_;
     Device::VehicleCallback veh_cb_;
+    std::function<int()> truck_use_fn_;
     Device::VehicleSnapshotCallback veh_snap_cb_;
     std::function<void(const std::string&)> car_addr_cb_; std::function<std::string()> bt_addr_fn_; Device::SensorCapsCallback sensor_caps_cb_; Device::SensorTypesCallback sensor_types_cb_; Device::SensorRawCallback sensor_raw_cb_;
     std::shared_ptr<NavRelay> nav_; std::shared_ptr<RawRelay> media_;
@@ -309,6 +312,7 @@ void Device::setVisibleWindowCallback(WindowCallback cb) { impl_->setVisibleWind
 void Device::setVideoParamsCallback(VideoParamsCallback cb) { impl_->setVideoParamsCallback(std::move(cb)); }
 void Device::setAttachCallback(std::function<void(bool)> cb) { impl_->setAttachCallback(std::move(cb)); }
 void Device::setVehicleCallback(VehicleCallback cb) { impl_->setVehicleCallback(std::move(cb)); }
+void Device::setTruckUse(std::function<int()> fn) { impl_->setTruckUse(std::move(fn)); }
 void Device::setVehicleSnapshotCallback(VehicleSnapshotCallback cb) { impl_->setVehicleSnapshotCallback(std::move(cb)); }
 void Device::setCarAddressCallback(std::function<void(const std::string&)> fn) { impl_->setCarAddr(std::move(fn)); }
 void Device::setBtAddressProvider(std::function<std::string()> fn) { impl_->setBtAddr(std::move(fn)); }

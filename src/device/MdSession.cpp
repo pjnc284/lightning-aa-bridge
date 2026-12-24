@@ -1,4 +1,5 @@
 #include "MdSession.h"
+#include "../obd/SelfPower.h"
 #include <iterator>
 #include <cstdlib>
 #include <dirent.h>
@@ -162,6 +163,15 @@ void MdSession::checkSilence() {
     // Last resort: if the reader is STILL stuck 8 s later (the unbind did not wake it), a process restart is the one thing that surely re-enumerates USB from scratch
     // (systemd Restart=always; startup tears the gadget down and rebuilds it). Never reached in tests (the reader returns at once there).
     for (int i = 0; i < 80 && !reader_done_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // On its own power (power_self) the Pi outlives Sync's USB port, which goes off when a door opens after the truck is switched off. A restart now would also
+    // restart the OBD poller and the trip log in the middle of a charge, so wait until the truck is in use again: then USB must come back for Android Auto.
+    if (!reader_done_ && config_.truck_silence_exit && config_.power_self && truckUse) {
+        LOG("the truck went away with the USB reader stuck: staying up (power_self), OBD and the trip log carry on; restarting once the truck is in use again");
+        power::InUseAgain again;
+        while (!reader_done_ && !again.tick(truckUse())) std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (reader_done_) return;
+        LOG("the truck is in use again: restarting so USB is re-enumerated");
+    }
     if (!reader_done_ && config_.truck_silence_exit) { ERR("reader still blocked 8 s after the truck was declared dead: exiting so the service restarts and USB is re-enumerated"); std::cout.flush(); app::runBeforeExit(); std::cout.flush(); std::_Exit(3); }   // the hook saves what must survive (the open trip or charge)
 }
 
