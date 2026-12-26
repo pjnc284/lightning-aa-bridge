@@ -18,9 +18,9 @@ plus kwh as an attribute). Same gates as above (allowlisted SSID, https, pause=1
 telemetry.conf: live_url= (the OsmAnd endpoint, https) and live_id= (the Traccar device identifier: the only secret that protocol has, keep it long and random).
 The connection is kept open between positions (a new TLS handshake every 5 s costs mobile data) but never trusted: short timeouts, dropped after 30 s idle and whenever the
 SSID changes (a handoff kills it silently), and a request that fails on a REUSED connection is retried once on a fresh one.
-A row is deleted once the server answered 2xx; any other answer keeps it and stops (retry in 10 s). The Pi has no clock battery: a row's wall time is the one the bridge stored,
-or (same boot, clock now set) derived from its monotonic time; a row from an earlier boot with no wall time cannot be dated and is dropped.
-Tests redirect paths and nmcli: AA_TELEMETRY_CONF AA_MAIN_CONF AA_DB AA_STATUS_FILE AA_LOG AA_NMCLI (and AA_BOOT_ID AA_NOW AA_MONO for the live mode).
+A row is deleted once the server answered 2xx; any other answer keeps it and stops (retry in 10 s). The Pi has no clock battery: only a wall time stored by the bridge is used
+(it fills in the rows of the same boot once its clock has been set from the truck or NTP, TripStore::setClockAnchor); a row without one is kept and not sent. The same goes for trips and charges.
+Tests redirect paths and nmcli: AA_TELEMETRY_CONF AA_MAIN_CONF AA_DB AA_STATUS_FILE AA_LOG AA_NMCLI (and AA_NOW, and AA_BOOT_ID for the live mode).
 """
 import http.client, json, os, sqlite3, ssl, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -159,13 +159,6 @@ def boot_id():
         return ""
 
 
-def wall_of(row):
-    """Return only a wall timestamp confirmed and stored by the bridge."""
-    if row["wall_s"]:
-        return row["wall_s"]
-    return None
-
-
 _last = [""]
 
 
@@ -248,22 +241,16 @@ def live_pass():
         link.close(); link.ssid = ssid
     db = sqlite3.connect(dbfile, timeout=30)
     db.row_factory = sqlite3.Row
-    rows = db.execute("SELECT * FROM points ORDER BY seq LIMIT 200").fetchall()
-    if not rows:
+    # Only dated points are read: undated ones stay on the Pi, possibly for good (an earlier boot whose clock was never set), and must not use up the LIMIT.
+    rows = db.execute("SELECT * FROM points WHERE wall_s IS NOT NULL ORDER BY seq LIMIT 200").fetchall()
+    undated = db.execute("SELECT boot_id FROM points WHERE wall_s IS NULL ORDER BY seq DESC LIMIT 1").fetchone()
+    if not rows and not undated:
         return
-    boot = boot_id()
     done, stopped = [], ""
+    if undated:
+        stopped = "waiting for the clock" if undated["boot_id"] == boot_id() else "waiting for a clock anchor for an earlier boot"
     for r in rows:
-        ts = wall_of(r)
-        if ts is None:
-            # Keep undated points locally. A later clock anchor may date points
-            # from this boot; an earlier boot without an anchor stays undated.
-            if r["boot_id"] != boot:
-                stopped = "waiting for a clock anchor for an earlier boot"
-            else:
-                stopped = "waiting for the clock"
-            continue
-        f = {"id": ident, "lat": "%.7f" % r["lat"], "lon": "%.7f" % r["lon"], "timestamp": str(int(ts))}
+        f = {"id": ident, "lat": "%.7f" % r["lat"], "lon": "%.7f" % r["lon"], "timestamp": str(int(r["wall_s"]))}
         for k, v, fmt in (("speed", None if r["kph"] is None else r["kph"] / 1.852, "%.1f"), ("bearing", r["bearing"], "%.0f"), ("altitude", r["alt_m"], "%.1f"),
                           ("batt", r["soc"], "%.1f"), ("kwh", r["kwh"], "%.2f")):
             if v is not None:
@@ -317,7 +304,7 @@ def main():
     db.row_factory = sqlite3.Row
     # The newest record is held back until it can no longer be merged with the next one (the bridge folds a trip or charge that starts within trip_merge_gap_s of the
     # previous one into it, and the server keeps the first copy of an id): sent once a newer record exists, or it ended more than hold_s ago (telemetry.conf, default
-    # 4 h = the bridge's default). A record with no end time is sent at once.
+    # 4 h = the bridge's default).
     try:
         hold = max(0, int(c.get("hold_s", HOLD_S)))
     except ValueError:

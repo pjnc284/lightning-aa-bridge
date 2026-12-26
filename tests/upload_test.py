@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
     def conf(self, url=None, extra="", ssids="uno, Guest Net", token=TOKEN):
         open(os.path.join(self.d, "telemetry.conf"), "w").write("url=%s\ntoken=%s\nssids=%s\n%s\n" % (url or self.url, token, ssids, extra))
 
-    def mk(self, *names, points=0, up=0, wall_end=None):
+    def mk(self, *names, points=0, up=0, wall_end=1700000000):      # dated, and long past the merge hold; wall_end=None: the clock was never set, so it must wait
         c = sqlite3.connect(self.db)
         for n in names:
             kind = "charge" if n.startswith("c") else "trip"
@@ -156,6 +156,17 @@ class Upload(Base):
         self.run_up(AA_NOW=str(now + 4 * 3600 + 20)); self.assertEqual(self.pending(), ["t3"])
         self.run_up(AA_NOW=str(now + 4 * 3600 + 80)); self.assertEqual(self.pending(), [])
 
+    def test_undated_records_wait_for_the_bridge_to_date_them(self):
+        now = 1800000000
+        self.mk("t1", wall_end=now - 3600)                      # still inside the merge hold
+        self.mk("t2", wall_end=None)                            # newer but undated: not sent, and it must not release t1 either
+        self.run_up(AA_NOW=str(now)); self.assertEqual(self.pending(), ["t1", "t2"]); self.assertEqual(Stub.seen, [])
+        c = sqlite3.connect(self.db)                            # what TripStore::setClockAnchor does once the clock is synchronized
+        c.execute("UPDATE records SET wall_end=? WHERE id='t2'", (now - 600,)); c.commit(); c.close()
+        self.run_up(AA_NOW=str(now)); self.assertEqual(self.pending(), ["t2"])
+        self.run_up(AA_NOW=str(now + 4 * 3600)); self.assertEqual(self.pending(), [])
+        self.assertEqual([s[2] for s in Stub.seen], ["t1", "t2"])
+
     def test_answers(self):
         self.mk("a", "b", "c", "d", points=2)
         Stub.answers = [409, 400, 422, 200]
@@ -232,6 +243,10 @@ class Upload(Base):
         srv = serve(receiver.make_handler(b"averysecrettoken0123456789", data))
         try:
             self.conf(url="http://127.0.0.1:%d" % srv.server_port, token="averysecrettoken0123456789")
+            self.run_up()
+            self.assertEqual(self.pending(), ["abcd1234-c1"])   # the fixture's charge has no wall time: it waits until the bridge dates it
+            c = sqlite3.connect(self.db)
+            c.execute("UPDATE records SET wall_start=1700001000, wall_end=1700004600 WHERE id='abcd1234-c1'"); c.commit(); c.close()
             self.run_up()
             self.assertEqual(self.pending(), [])
             self.assertEqual(sorted(os.listdir(os.path.join(data, "trip"))), ["abcd1234-1.json", "abcd1234-2.json"])
@@ -316,7 +331,7 @@ class Live(Base):
 
     def run_live(self, **env):
         e = dict(os.environ, AA_TELEMETRY_CONF=os.path.join(self.d, "telemetry.conf"), AA_DB=self.db, AA_LOG=os.path.join(self.d, "up.log"), AA_NMCLI=os.path.join(self.d, "nmcli"),
-                 AA_MAIN_CONF=os.path.join(self.d, "none.conf"), AA_BOOT_ID="bootA", AA_NOW=str(self.NOW), AA_MONO="100000")
+                 AA_MAIN_CONF=os.path.join(self.d, "none.conf"), AA_BOOT_ID="bootA", AA_NOW=str(self.NOW))
         e.update(env)
         subprocess.run([sys.executable, UP, "live", "--once"], env=e, check=True, timeout=60)
         return open(e["AA_LOG"]).read() if os.path.exists(e["AA_LOG"]) else ""
@@ -381,18 +396,28 @@ class Live(Base):
         self.run_live(AA_STATUS_FILE=os.path.join(self.d, "status.json"))
         self.assertEqual((self.left(), len(self.forms)), (0, 1))
 
-    def test_wall_time_from_the_monotonic_clock(self):      # same boot, the clock was not set when the point was stored: now(wall)=NOW at mono 100000 s
-        self.pt(1, boot="bootA", wall=None, mono0=90000 * 1000)
+    def test_undated_point_waits_for_the_bridge_to_date_it(self):   # same boot, the clock was not set when the point was stored
+        self.pt(1, boot="bootA", wall=None)
+        self.assertIn("waiting for the clock", self.run_live())
+        self.assertEqual((self.left(), len(self.forms)), (1, 0))     # never dated by the sender itself, although its own clock (AA_NOW) looks fine
+        c = sqlite3.connect(self.db)                         # what TripStore::setClockAnchor does once the clock is synchronized
+        c.execute("UPDATE points SET wall_s=1799990000"); c.commit(); c.close()
         self.run_live()
-        self.assertEqual(int(self.forms[0][1]["timestamp"]), int(self.NOW - 10000))
+        self.assertEqual((self.left(), self.forms[0][1]["timestamp"]), (0, "1799990000"))
 
     def test_undatable_rows(self):
-        self.pt(1, boot="oldboot", wall=None)                # an earlier boot without a wall time: dropped, never sent with a wrong time
-        self.run_live()
-        self.assertEqual((self.left(), len(self.forms)), (0, 0))
-        self.pt(1, boot="bootA", wall=None)
-        self.run_live(AA_NOW="1000")                         # this boot, but the clock is still unset: wait
+        self.pt(1, boot="oldboot", wall=None)                # an earlier boot without a wall time: kept on the Pi, never sent with a wrong time
+        self.assertIn("clock anchor for an earlier boot", self.run_live())
         self.assertEqual((self.left(), len(self.forms)), (1, 0))
+        self.pt(1, boot="bootA", wall=1799999000)            # a dated point behind it still goes out
+        self.run_live()
+        self.assertEqual((self.left(), [f["timestamp"] for _, f in self.forms]), (1, ["1799999000"]))
+
+    def test_many_undatable_rows_do_not_block_newer_ones(self):    # more than one pass reads (200): they once filled every pass and nothing newer was sent
+        self.pt(250, boot="oldboot", wall=None)
+        self.pt(2, boot="bootA", wall=1799999000)
+        self.assertIn("sent 2; waiting for a clock anchor for an earlier boot", self.run_live())
+        self.assertEqual((self.left(), [f["timestamp"] for _, f in self.forms]), (250, ["1799999000", "1799999005"]))
 
     def test_redirect_is_not_followed(self):
         self.pt(1, wall=1799999000)
