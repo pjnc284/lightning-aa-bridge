@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 6; ++i) { s.now_ms = steadyMs(); for (obd::Field* f : {&s.soc, &s.energy_kwh, &s.pack_v, &s.pack_kw, &s.mod_v_min, &s.mod_v_avg, &s.soc_spread, &s.lv_v, &s.t_pack}) f->at_ms = s.now_ms; su->setEnergy(s); wait(250); }
         const int W = 1042, H = 1080; Canvas c(W, H);   // the overlay is the window
         { Menu mn(W, H); Model m = su->modelSnapshot(); mn.render(c, m, 1000); mn.render(c, m, 1100); dump(std::string(shots) + "/drive-full.ppm", c); }
-        for (const char* sp : {"0.8", "0.72"}) {   // Split with the Energy pane at two divider positions
+        for (const char* sp : {"0.83", "0.72"}) {   // Split with the Energy pane at two divider positions
             su->command("mode split"); su->command(std::string("split ") + sp); wait(300);
             Menu mn(W, H); Model m = su->modelSnapshot(); Canvas cc(W, H); mn.render(cc, m, 1000); mn.render(cc, m, 1100);
             dump(std::string(shots) + "/drive-split-" + sp + ".ppm", cc);

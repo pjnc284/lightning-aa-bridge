@@ -1151,15 +1151,16 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
     Color bg = kPaneBg; bg.a = 255;                              // opaque: live Android Auto must not show through the numbers
     fillPaneBg(c, r, radius, flat, bg);
     if (r.h < S(220)) {   // the slim bar: a grid of label-over-value cells (two rows when there is room), as many as fit; the numbers are small but the whole picture is there
-        struct Cell { std::string label, value, unit; Color col; std::string unit_short; };
+        struct Cell { std::string label, value, unit; Color col; std::string unit_short, sub1, sub2; int sub2tone = 0; };   // sub2tone: 0 dim, 1 heating, 2 cooling
         std::vector<Cell> cs = {{m.energy_big_a_label, m.energy_big_a, "", kText}, {m.energy_big_b_label, m.energy_big_b, "", m.energy_big_b == "regen" ? kAccent : kText}};
         for (const auto& row : m.energy_rows)
             cs.push_back({row.label, row.level < 0 ? std::string("\xe2\x80\x94") : row.value, row.level < 0 ? std::string() : row.unit,
                           row.level < 0 ? kOff : row.level == 1 ? kAccent : row.level == 2 ? kWarm : row.level == 3 ? kDim : kText});
-        // The Drive grid (rows carry slots): battery and both ranges (with their averages) first, then power, the 30 s figure and the pack voltage, then the cells when a third line fits.
+        // The Drive grid (rows carry slots): battery and both ranges (with their averages) on top, then power, the 30 s figure and the pack voltage. Two small lines
+        // beside the battery (kWh, thermal mode) and the pack (cell average and delta, module spread) carry what a third row used to.
         auto rowOf = [&](int slot) -> const Model::EnergyRow* { for (const auto& row : m.energy_rows) if (row.slot == slot) return &row; return nullptr; };
         if (rowOf(Model::SLOT_POWER) && rowOf(Model::SLOT_RANGE15) && rowOf(Model::SLOT_RANGE_TRIP)) {
-            const int pad = S(10), gy = S(6), nr = four ? 1 : r.h >= S(140) ? 3 : r.h >= S(120) ? 2 : 1, ncol = four ? 4 : 3;
+            const int pad = S(10), gy = S(6), nr = four ? 1 : r.h >= S(120) ? 2 : 1, ncol = four ? 4 : 3;
             const int ch = (r.h - 2 * pad - (nr - 1) * gy) / nr, cw = (r.w - 2 * pad) / ncol; const bool narrow = cw < S(170);
             auto cell = [&](int slot, const char* label, const char* shortl) {
                 const Model::EnergyRow* row = rowOf(slot); if (!row) return Cell{label, "\xe2\x80\x94", "", kOff};
@@ -1167,19 +1168,41 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
                 if (sp != std::string::npos) { us.resize(sp); u.replace(sp, 3, "  "); }   // "mi   2.1 mi/kWh": all of it when it fits, else the unit alone
                 return Cell{narrow ? shortl : label, row->level < 0 ? std::string("\xe2\x80\x94") : row->value, u, row->level < 0 ? kOff : row->level == 1 ? kAccent : row->level == 2 ? kWarm : kText, us}; };
             const Model::EnergyRow* kwh = rowOf(Model::SLOT_KWH);
-            const Cell bat{"Battery", m.energy_big_a, kwh && kwh->level >= 0 ? kwh->value + " kWh" : std::string(), kText, ""};
+            Cell bat{"Battery", m.energy_big_a, kwh && kwh->level >= 0 ? kwh->value + " kWh" : std::string(), kText, ""};
+            if (!four && nr >= 2) {                                                       // the kWh and the thermal mode stacked beside the %
+                if (!m.thermal_name.empty() && m.thermal == 0) { bat.sub1 = bat.unit; bat.unit.clear(); bat.sub2 = "Thermal: " + m.thermal_name; }   // heating / cooling: the badge by the label says it, and the kWh stays beside the %
+            }
             std::vector<Cell> g;   // the ranges carry their average beside them (like the battery its kWh), so the averages need no cells of their own
             if (four) g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_RANGE_TRIP, "Range, trip avg", "Range trip"), cell(Model::SLOT_POWER, "Power", "Power")};
             else {
                 g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_RANGE_TRIP, "Range, trip avg", "Range trip")};
-                if (nr >= 2) { g.push_back(cell(Model::SLOT_POWER, "Power", "Power")); g.push_back(cell(Model::SLOT_INST, "mi/kWh, 30 s", "30 s")); g.push_back(cell(Model::SLOT_PACK_V, "Pack", "Pack")); }
-                if (nr >= 3) { g.push_back(cell(Model::SLOT_CELL_AVG, "Cell avg", "Cell avg")); g.push_back(cell(Model::SLOT_CELL_DELTA, "Cells \xce\x94", "Cells \xce\x94")); g.push_back(cell(Model::SLOT_SPREAD, "Module spread", "Spread")); }
+                if (nr >= 2) {
+                    g.push_back(cell(Model::SLOT_POWER, "Power", "Power")); g.push_back(cell(Model::SLOT_INST, "mi/kWh, 30 s", "30 s"));
+                    Cell pk = cell(Model::SLOT_PACK_V, "Pack", "Pack");                    // the cells and the module spread stacked beside the voltage
+                    const Model::EnergyRow* ca = rowOf(Model::SLOT_CELL_AVG); const Model::EnergyRow* cd = rowOf(Model::SLOT_CELL_DELTA); const Model::EnergyRow* sp = rowOf(Model::SLOT_SPREAD);
+                    if (ca && ca->level >= 0) pk.sub1 = "cells " + ca->value + " V" + (cd && cd->level >= 0 ? "  \xce\x94 " + cd->value + " mV" : std::string());
+                    if (sp && sp->level >= 0) pk.sub2 = "spread " + sp->value + "%";
+                    g.push_back(pk);
+                }
             }
             const int lpx = std::min(std::clamp(ch * 30 / 100, S(12), S(18)), narrow ? S(14) : S(18)), maxv = std::clamp(ch * 50 / 100, S(18), S(34));
             for (int i = 0; i < (int)g.size(); ++i) {
                 const int x = r.x + pad + (i % ncol) * cw, y = r.y + pad + (i / ncol) * (ch + gy);
                 c.text(x + S(4), y + ch * 28 / 100, clipText(c, g[i].label, lpx, cw - S(10), Font::Regular), lpx, kDim, Font::Regular);
-                if (i == 0) { const int lw = c.textWidth(g[i].label, lpx, Font::Regular) + S(14); drawThermalBadge(c, m, x + S(4) + lw, y + ch * 28 / 100, std::max(S(13), lpx - S(2)), cw - S(14) - lw); }
+                if (i == 0) { const int lw = c.textWidth(g[i].label, lpx, Font::Regular) + S(14); drawThermalBadge(c, m, x + S(4) + lw, y + ch * 28 / 100, std::max(S(12), lpx - S(4)), cw - S(14) - lw); }
+                if (!g[i].sub1.empty() || !g[i].sub2.empty()) {                            // a number with two small lines beside it
+                    const int spx = std::max(S(12), lpx - S(1));
+                    const int sw = std::max(g[i].sub1.empty() ? 0 : c.textWidth(g[i].sub1, spx, Font::Regular), g[i].sub2.empty() ? 0 : c.textWidth(g[i].sub2, spx, Font::Regular));
+                    const std::string u = g[i].unit; const int upx = std::max(S(12), lpx); const int uw = u.empty() ? 0 : c.textWidth(u, upx, Font::Regular) + S(4);
+                    int px = maxv; while (px > maxv * 3 / 4 && c.textWidth(g[i].value, px) + uw + S(10) + sw > cw - S(12)) px -= S(2);
+                    c.text(x + S(4), y + ch * 72 / 100, g[i].value, px, g[i].col);
+                    int sx = x + S(4) + c.textWidth(g[i].value, px);
+                    if (!u.empty()) { c.text(sx + S(4), y + ch * 78 / 100, u, upx, kDim, Font::Regular); sx += uw; }
+                    sx += S(10); const int room = x + cw - S(8) - sx;
+                    if (!g[i].sub1.empty()) c.text(sx, y + ch * 56 / 100, clipText(c, g[i].sub1, spx, room, Font::Regular), spx, kDim, Font::Regular);
+                    if (!g[i].sub2.empty()) c.text(sx, y + ch * 84 / 100, clipText(c, g[i].sub2, spx, room, Font::Regular), spx, g[i].sub2tone == 1 ? kWarm : g[i].sub2tone == 2 ? kAccent : kDim, Font::Regular);
+                    continue;
+                }
                 const int upx = std::max(S(12), lpx); std::string u = g[i].unit;
                 int px = maxv; auto uw = [&] { return u.empty() ? 0 : c.textWidth(u, upx, Font::Regular) + S(4); };
                 while (px > maxv * 3 / 4 && c.textWidth(g[i].value, px) + uw() > cw - S(12)) px -= S(2);   // a little smaller to keep the unit beside it...

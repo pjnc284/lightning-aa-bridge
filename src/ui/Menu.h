@@ -95,6 +95,7 @@ struct Model {
     std::string charge_status_title, charge_status_sub;
     std::vector<EnergyRow> energy_rows;   // the rest, in priority order (full page shows all)
     std::string energy_link;              // adapter / link status line
+    std::string thermal_name;             // the thermal mode's name ("Off", "Coolant flow", "Heat"), empty when unknown: a small line in the slim bar's Battery cell
     int thermal = 0;                      // the battery's thermal mode, as a badge: 0 none (off, equalizing or unknown), 1 heating, 2 cooling
     bool truck_on = false;                // Drive page: the overhead drawing; states are -1 unknown, else as noted
     int truck_gear = -1;                  // 100 drive, 101 park, 102 reverse, 0 neutral

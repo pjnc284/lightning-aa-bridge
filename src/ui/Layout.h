@@ -52,7 +52,7 @@ struct Prefs {
     PipSize pip_size = PipSize::L;       // nearest preset to pip_frac (kept for the Settings buttons)
     double pip_frac = 0.52;              // PiP width as a fraction of the window width (pinch-zoom sets this; persisted)
     double split_ratio = 0.0;            // Split is stacked (phone on top, panes below): fraction of the HEIGHT for the phone. 0 = automatic (split_panels); only the Debug divider drag sets it
-    int split_panels = 0;                // transient (set by the controller): 0 camera / nothing, 1 one drawn panel (slim bar: phone 4/5), 2 Energy + Radio stacked (phone 2/3)
+    int split_panels = 0;                // transient (set by the controller): 0 camera / nothing, 1 one drawn panel (slim bar: phone 5/6), 2 Energy + Radio stacked (phone 2/3)
     bool auto_cam_reverse = false;
     Roi roi;                             // camera safe zone
     // transient (never saved): the PiP is being dragged and follows the finger; on release it snaps to the nearest corner
@@ -239,7 +239,7 @@ inline Layout compute(Mode mode, const Prefs& p, int W, int H, int cam_w, int ca
         break;
     case Mode::Split: {
         // Stacked: the phone on top in a 16:9 pane (like the Ottocast), the camera in what is left below.
-        const double autoRatio = p.split_panels >= 2 ? 0.67 : p.split_panels == 1 ? 0.80 : 0.5;   // one panel: 0.80 leaves the slim bar room for three rows of the Energy grid
+        const double autoRatio = p.split_panels >= 2 ? 0.67 : p.split_panels == 1 ? 0.83 : 0.5;   // one panel: 0.83 leaves the slim bar two rows of the Energy grid
         const double hi = splitMaxFor(p.split_panels);
         int ph = (int)(H * std::clamp(p.split_ratio > 0.0 ? p.split_ratio : autoRatio, kSplitMin, hi));
         ph = std::clamp(even(ph), even((int)(H * kSplitMin)), even((int)(H * hi)));

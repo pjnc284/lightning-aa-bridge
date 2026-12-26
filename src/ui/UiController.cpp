@@ -244,6 +244,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     if (s.thermal_mode.fresh(now, 20000)) {                              // the battery's thermal mode (48E0): the badge by the Battery reading and in the footers
         const int tm = (int)s.thermal_mode.v;
         m.thermal = tm == obd::THM_HEAT ? 1 : tm >= obd::THM_COOLANT_FLOW && tm <= obd::THM_COOLANT_MAX ? 2 : 0;   // equalizing (EQ) is frequent and routine: no badge
+        m.thermal_name = obd::thermalModeName(tm);
     }
     if (tab == 2) { fillTripsLocked(m); return; }
     if (tab == 1 && !s.plugged()) {                                        // Charging tab, nothing plugged in
@@ -1137,7 +1138,7 @@ void UiController::renderCalibLocked() {
 uint64_t UiController::liveSigLocked() const {
     const Model m = modelLocked(); std::string k; auto add = [&](const std::string& v) { k += v; k += '\x1f'; };
     add(m.energy_big_a_label); add(m.energy_big_a); add(m.energy_big_b_label); add(m.energy_big_b); add(m.energy_link);
-    add(m.energy_sub_a); add(m.energy_sub_b); add(m.energy_sub_a2); add(m.energy_sub_b2); add(m.energy_gear + (m.energy_brake ? "B" : "")); add(std::to_string(m.charge_status * 2 + m.charge_status_ok) + m.charge_status_title + m.charge_status_sub);
+    add(m.energy_sub_a); add(m.energy_sub_b); add(m.energy_sub_a2); add(m.energy_sub_b2); add(m.thermal_name); add(m.energy_gear + (m.energy_brake ? "B" : "")); add(std::to_string(m.charge_status * 2 + m.charge_status_ok) + m.charge_status_title + m.charge_status_sub);
     for (const auto& r : m.energy_rows) { add(r.label); add(r.value); add(r.unit); add(std::to_string(r.level)); }
     add(std::to_string(m.energy_tab) + "," + std::to_string(m.energy_dot_tab) + "," + std::to_string(m.truck_on) + "," + std::to_string(m.truck_gear) + "," + std::to_string(m.truck_brake) +  + "," + std::to_string(m.truck_port) + "," + std::to_string((int)m.mode) + "," + std::to_string(m.light));
     k.append((const char*)m.efficiency_bars.data(), m.efficiency_bars.size() * sizeof(float)); add(std::to_string(m.efficiency_avg));
