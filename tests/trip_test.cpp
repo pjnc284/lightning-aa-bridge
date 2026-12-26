@@ -1143,6 +1143,26 @@ int main() {
         CHECK(place(w, 37.1, -122.1) == 21 && place(w, 37.0, -122.0) == 0);
         Record m1, m2; m1.kind = m2.kind = Record::CHARGE; m1.place = -1; m2.place = 1; m2.place_n = 2; CHECK(mergeRecords(m1, m2).place == 1 && mergeRecords(m1, m2).place_n == 2);
     }
+    {   // ---- parked and switched off, then charging with no position from Sync (it is asleep): the place where it was parked, if the odometer has not moved
+        TripLog::Cfg c; c.places = {{1, 37.0, -122.0, 150}, {1, 36.0, -121.0, 150}};   // two homes
+        Sim d(c); d.use_veh = true;
+        In dr = driving(30, 10); dr.odo = 2000;
+        for (int i = 0; i < 60; ++i) { d.veh.lat.set(36.0003, d.t); d.veh.lon.set(-121.0, d.t); d.step(dr); }
+        In st; st.odo = 2000.4; for (int i = 0; i < 10; ++i) { d.veh.lat.set(36.0003, d.t); d.veh.lon.set(-121.0, d.t); d.step(st); }
+        const std::string ck = d.log.checkpoint();
+        CHECK(ck.find("lastpos=36.000300,-121.000000,2000.40") != std::string::npos);
+        auto charge_after = [&](double odo) {                          // the Pi starts again with the truck: no position at all, only the checkpoint
+            Sim s(c); s.use_veh = true; s.log.restore(ck, s.t, 0, nullptr);
+            In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -7; ch.odo = odo; s.go(ch, 120);
+            In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; un.odo = odo; s.go(un, 15);
+            for (const Record& q : s.done) if (q.kind == Record::CHARGE) return q;   // (the drive that was open when the power went is finished first, as power-off)
+            return Record();
+        };
+        Record r = charge_after(2000.4);
+        CHECK(r.kind == Record::CHARGE && r.place == 1 && r.place_n == 2 && near(r.lat, 36.0003, 1e-6));   // the second home
+        r = charge_after(2012);                                        // driven since: not where it was parked
+        CHECK(r.kind == Record::CHARGE && r.place == -1 && r.lat < -900);
+    }
 
     {   // ---- the truck goes quiet during a charge (about 15 min after lock): the charge is held, then carried on or finished from the next readings
         auto charging = [](double kwh) { In c; c.chg = obd::CHG_CHARGING; c.kw = -10; c.kwh = kwh; c.soc = 60; return c; };

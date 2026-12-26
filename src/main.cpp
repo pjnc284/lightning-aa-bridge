@@ -310,7 +310,7 @@ int main(int argc, char* argv[]) {
             const trip::Record cur = tlog->tripOpen() ? tlog->currentTrip() : tlog->currentCharge();
             std::cout << "[Trip] carrying on with " << (cur.kind == trip::Record::TRIP ? "trip " : "charge ") << cur.id << " after a restart (" << (mono_now - cur.end_mono_ms) / 1000 << " s gap)" << std::endl;
         }
-        tstore->writeCheckpoint(tlog->checkpoint());                     // "" unless a record carries on
+        tstore->writeCheckpoint(tlog->checkpoint());                     // the records that carry on, and where the truck was last seen
         uictl->setTripCounterReset([&counter_reset](int which) { if (which == 0 || which == 1) counter_reset.fetch_or(1u << which); });
         uictl->setTripEnd([&trip_end_req] { trip_end_req = true; });
         uictl->setRecordsClose([&close_req] { close_req = true; });
@@ -460,7 +460,7 @@ int main(int argc, char* argv[]) {
         for (const trip::Record& r : tlog->drain()) { trip::TripStore* st = tstore.get(); writer.post([st, r] { st->append(r); }); counted |= counters.add(r); }
         trip::TripStore* st = tstore.get();
         if (counted) { const std::string ct = counters.serialize(); writer.post([st, ct] { st->writeCounters(ct); }); }
-        const std::string keep = tlog->checkpoint();                     // "" unless a charge waits for the quiet truck to answer (flush keeps it open)
+        const std::string keep = tlog->checkpoint();                     // a charge that waits for the quiet truck to answer (flush keeps it open), and where the truck was last seen
         writer.post([st, keep] { st->writeCheckpoint(keep); });
     }
 

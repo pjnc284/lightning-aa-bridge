@@ -206,6 +206,17 @@ void TripLog::finish(Open& o, const obd::Snapshot*, int64_t wall_s, const char* 
 }
 
 // The charge's own detail, once per tick while a session is open.
+// A charge's position: Sync's, while it sends one; else where the truck was last seen, if the odometer still reads the same (the truck has not moved), or,
+// with no odometer reading, if that was in this boot and at most 10 minutes ago.
+bool TripLog::chargePos(const obd::Snapshot& s, const vehicle::Snapshot* v, double& lat, double& lon) const {
+    const int64_t now = s.now_ms;
+    if (v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) { lat = v->lat.v; lon = v->lon.v; return true; }
+    if (park_lat_ < -900) return false;
+    const bool odo = s.odo_km.fresh(now, 60000);
+    if (odo ? !(park_odo_ >= 0 && std::fabs(s.odo_km.v - park_odo_) < 0.5) : (park_other_boot_ || now - park_ms_ > 600000)) return false;
+    lat = park_lat_; lon = park_lon_; return true;
+}
+
 void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt) {
     const int64_t now = s.now_ms; Record& r = o.r; const bool step = dt > 0 && dt <= cfg_.max_gap_ms;
     // AC or DC: AC input on the onboard chargers says AC, and AC wins: 489E was not 0 during a two-charger AC charge on 2026-12-22,
@@ -236,14 +247,15 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
         if (r.peak_kw > 20 && kw < 0.8 * r.peak_kw) { o.taper_ms += step ? dt : 0; if (o.taper_ms >= 30000) r.taper_soc = s.soc.v; }
         else o.taper_ms = 0;
     }
-    if (r.lat < -900 && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) { r.lat = v->lat.v; r.lon = v->lon.v; }   // a charge's position: the first one read
-    if (r.place < 0 && !cfg_.places.empty() && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) {   // decided once, from the first position: only the answer is kept
+    double plat = 0, plon = 0; const bool have_pos = (r.lat < -900 || r.place < 0) && chargePos(s, v, plat, plon);
+    if (r.lat < -900 && have_pos) { r.lat = plat; r.lon = plon; }   // a charge's position: the first one read (or where it was parked)
+    if (r.place < 0 && !cfg_.places.empty() && have_pos) {          // decided once, from the first position: only the answer is kept
         const double rad = M_PI / 180.0; double best = INFINITY; r.place = 0; r.place_n = -1;
         int count[3] = {0, 0, 0};
         for (const PlaceDef& p : cfg_.places) {
             const int kind = p.kind == 2 ? 2 : 1, n = ++count[kind];
-            const double dlat = (v->lat.v - p.lat) * rad, dlon = (v->lon.v - p.lon) * rad;
-            const double a = std::sin(dlat / 2) * std::sin(dlat / 2) + std::cos(p.lat * rad) * std::cos(v->lat.v * rad) * std::sin(dlon / 2) * std::sin(dlon / 2);
+            const double dlat = (plat - p.lat) * rad, dlon = (plon - p.lon) * rad;
+            const double a = std::sin(dlat / 2) * std::sin(dlat / 2) + std::cos(p.lat * rad) * std::cos(plat * rad) * std::sin(dlon / 2) * std::sin(dlon / 2);
             const double m = 6371000.0 * 2 * std::atan2(std::sqrt(a), std::sqrt(1 - a));
             if (m <= p.radius_m && m < best) { best = m; r.place = kind; r.place_n = n; }   // circles that overlap: the nearer place
         }
@@ -386,6 +398,10 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     if (last_now_ != 0 && now <= last_now_) return;                      // the same snapshot again
     const int64_t dt = last_now_ ? now - last_now_ : 0;
     last_now_ = now;
+    if (v && v->lat.fresh(now, 10000) && v->lon.fresh(now, 10000)) {    // where the truck is: remembered for a charge that gets no position of its own
+        park_lat_ = v->lat.v; park_lon_ = v->lon.v; park_ms_ = now; park_other_boot_ = false;
+        if (s.odo_km.fresh(now, 60000)) park_odo_ = s.odo_km.v;
+    }
     double speed = 0;
 
     if (s.speed_mps.fresh(now, 5000)) {
@@ -657,6 +673,7 @@ std::string TripLog::checkpoint() const {
     if (trip_.active) o += "[record]\n" + serializeRecord(live(trip_, true)) + (trip_.standing ? "stopped=1\n" : "") + "[end]\n";   // stopped: read by restore() only
     if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + (charge_.held ? "held=" + std::to_string(charge_.held_other_boot ? 0 : charge_.held_mark_ms) + "\nheld_kw=" + g(charge_.last_kw) + "\nheld_wall_kw=" + g(charge_.last_wall_kw) + "\nheld_pv_hi=" + std::to_string(charge_.pv_hi_ms) + "\n" : "") + "[end]\n";   // held: read by restore() only
     if (cond_.active) o += "[record]\n" + serializeRecord(live(cond_, true)) + "[end]\n";
+    if (park_lat_ > -900) { char b[96]; std::snprintf(b, sizeof b, "lastpos=%.6f,%.6f,%.2f\n", park_lat_, park_lon_, park_odo_); o += b; }   // read by restore(): outside the records
     return o;
 }
 
@@ -686,6 +703,11 @@ TripLog::Open TripLog::reopen(const Record& r, int64_t now_ms) const {
 
 bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms, int* resumed) {
     bool any = false; size_t pos = 0;
+    {   // where the truck was last seen, before the power went: trusted only while the odometer reads the same
+        const size_t lp = ("\n" + text).find("\nlastpos=");
+        double la, lo, od;
+        if (lp != std::string::npos && std::sscanf(text.c_str() + lp + 8, "%lf,%lf,%lf", &la, &lo, &od) == 3) { park_lat_ = la; park_lon_ = lo; park_odo_ = od; park_ms_ = 0; park_other_boot_ = true; }
+    }
     if (resumed) *resumed = 0;
     while ((pos = text.find("[record]\n", pos)) != std::string::npos) {
         pos += 9; const size_t end = text.find("[end]\n", pos); if (end == std::string::npos) break;

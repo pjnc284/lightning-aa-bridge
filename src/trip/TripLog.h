@@ -156,6 +156,10 @@ private:
     int move_ticks_ = 0; int64_t chg_cand_since_ = 0; bool chg_cand_ = false;
     double cand_soc_ = -1, cand_kwh_ = -1, cand_tpack_ = -999, cand_odo_ = -1, cand_text_ = -999; int64_t cand_wall_ = 0;
     int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0, stop_since_ = 0, target_since_ = 0;
+    // Where the truck was last seen (Sync sends no position while the truck is off, e.g. charging after it was parked), with the odometer then: a charge with
+    // no position of its own takes this one while the odometer has not moved. Kept in the checkpoint (only on the Pi): the Pi loses power with the truck.
+    double park_lat_ = -999, park_lon_ = -999, park_odo_ = -1; int64_t park_ms_ = 0; bool park_other_boot_ = false;
+    bool chargePos(const obd::Snapshot& s, const vehicle::Snapshot* v, double& lat, double& lon) const;
     int64_t cond_cand_since_ = 0, cond_unplug_since_ = 0, cond_asleep_since_ = 0;   // conditioning: start candidate, unplugged, asleep
     // a held charge and the truck answers: 0 = keep waiting, 1 = it charges again (carry on with this tick), 2 = finished
     void trackPortV(Open& o, const obd::Snapshot& s);
