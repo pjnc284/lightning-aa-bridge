@@ -68,6 +68,19 @@ Corrections and what the truck cannot know go in `<data>/journeys.json` (all opt
 ```
 A station names every charge within its radius, so a station entered once names every later visit.
 
+**Naming charge stops online.** `name_stations.py` looks up the charging station nearest each DC charge away from home and work and saves it in
+`journeys.json` as a station (so every later visit is named too):
+
+    python name_stations.py --data /srv/aa-bridge --dry-run     # what it would look up; nothing sent or written
+    python name_stations.py --data /srv/aa-bridge               # look up and save (journeys.json.bak keeps the previous file)
+
+It asks the Alternative Fuel Stations API of the National Laboratory of the Rockies (formerly NREL; `developer.nlr.gov`) first: network, station name,
+address, DC plugs. It needs a free API key (https://developer.nlr.gov/signup/) in `NLR_API_KEY`, `--key` or `--key-file`; without one it uses `DEMO_KEY`
+(a few lookups an hour). When that finds nothing within `--radius-m` (300 m), it asks OpenStreetMap (Overpass; no key). Each lookup sends that charge's
+position (its own, or where the drive before it ended) to those services, once; home and work charges, conditioning and the sample are never sent. A spot
+where both found nothing is remembered (`station_misses`) and not asked again. Charges without a position (from before the bridge kept one) are listed to
+be named by hand. `--ac` includes AC charges away from home; `--places` names OpenStreetMap results that have no address. Tests: `tests/name_stations_test.py`.
+
 **Sample.** "Add a sample long trip" on the Long trips page writes a made-up road trip (four legs, three DC fast charges and an AC charge at the destination,
 with invented towns, networks and prices) to `<data>/sample/`. Its trips and charges also show on the main page, marked *sample*, and count in its totals
 while it is there. "Remove sample" (on either page) deletes `sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
