@@ -78,6 +78,10 @@ th:first-child,td:first-child{text-align:left}
 .empty{padding:40px;text-align:center;color:var(--text-secondary)}
 tr.row{cursor:pointer} tr.row:hover td{background:var(--grid)} tr.row td:first-child::before{content:"\25b8";display:inline-block;width:14px;color:var(--text-secondary)}
 tr.row.open td:first-child::before{content:"\25be"}
+tr.mrow td{text-align:left;cursor:pointer;background:var(--surface-0);font-weight:620;padding:8px 10px;border-bottom:1px solid var(--border)}
+tr.mrow:hover td{background:var(--grid)} tr.mrow .caret::before{content:"\25b8";display:inline-block;width:16px;color:var(--text-secondary)} tr.mrow.open .caret::before{content:"\25be"}
+tr.mrow.inyear td{padding-left:26px;font-weight:560} tr.mrow.yrow td{font-weight:680}
+tr.mrow .msum{font-weight:400;color:var(--text-secondary);margin-left:14px}
 tr.detail td{background:var(--surface-0);text-align:left;white-space:normal;padding:10px 14px 14px}
 .dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 22px}
 .dgrid div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--border);padding:3px 0}
@@ -345,6 +349,28 @@ function chargeDetail(c){if(c.log)return logDetail(c);const x=c.d.data,unk=UNK,a
     ['Lowest module voltage',n(num(x.cell_v_min),3,'V')],['Module SOC spread at end',n(num(x.soc_spread_end),2,'%')],['Lowest 12 V',n(num(x.lv_v_min),1,'V')],
     ['Cost'],['Place',c.place],['Cost',c.cost!=null?'$'+fmt(c.cost,2)+(c.costGuess?' <span class="muted">(home rate: place unknown)</span>':''):'<span class="muted">set the rates at the top</span>']],!('is_dc' in x))}
 let ALL=[];
+// Month groups: each table's rows under a header per month, with the month's totals; click a header to open or close it. The newest month starts open,
+// the others closed; what you open or close is remembered (this browser).
+const MSTATE=(()=>{try{return JSON.parse(localStorage.getItem('months')||'{}')}catch(e){return {}}})();   // key -> true open / false closed
+function monthOpen(key,newest){return key in MSTATE?MSTATE[key]:newest}
+function grouped(tab,rows,ts,sum,cols,rowHtml){const by=new Map();
+  for(const r of rows){const t=ts(r),d=new Date((t||0)*1000),k=t?d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'):'undated';if(!by.has(k))by.set(k,[]);by.get(k).push(r)}
+  const months=[...by.keys()],newestYear=months[0].slice(0,4);   // rows come newest first; earlier years fold under a row per year
+  let h='',first=true,year=null,yopen=true,ykey='';
+  for(const [k,rs] of by){const key=tab+':'+k,y=k.slice(0,4),older=k!=='undated'&&y!==newestYear;
+    if(older&&y!==year){year=y;ykey=tab+':'+y;yopen=monthOpen(ykey,false);const all=months.filter(m=>m.startsWith(y)).flatMap(m=>by.get(m));
+      h+=`<tr class="mrow yrow${yopen?' open':''}" data-m="${ykey}"><td colspan="${cols}"><span class="caret"></span>${y}<span class="msum">${sum(all)}</span></td></tr>`}
+    if(!older){yopen=true;ykey=''}
+    const open=monthOpen(key,first),yg=ykey?` data-yg="${ykey}"`:'';first=false;
+    const lab=k==='undated'?'No date':new Date(+k.slice(0,4),+k.slice(5)-1,1).toLocaleDateString(undefined,{month:'long',year:'numeric'});
+    h+=`<tr class="mrow${open?' open':''}${ykey?' inyear':''}" data-m="${key}"${yg}${yopen?'':' hidden'}><td colspan="${cols}"><span class="caret"></span>${lab}<span class="msum">${sum(rs)}</span></td></tr>`;
+    h+=rs.map(rowHtml).join('').replace(/<tr class="(row|detail)/g,m=>`<tr data-mg="${key}"${yg}${open&&yopen?'':' hidden'} class="${m.slice(11)}`)}
+  return h}
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+function tripSum(rs){const mi=rs.reduce((a,t)=>a+(t.mi||0),0),kwh=rs.reduce((a,t)=>a+(t.net||0),0);return `${plural(rs.length,'trip')} \u00b7 ${fmt(mi,0)} mi \u00b7 ${kwh>0?fmt(mi/kwh,2)+' mi/kWh \u00b7 ':''}${fmt(kwh,0)} kWh`}
+function chargeSum(rs){const kwh=rs.reduce((a,c)=>a+(c.kwh||0),0),pr=rs.filter(c=>c.cost!=null),cost=pr.reduce((a,c)=>a+c.cost,0),dc=rs.filter(c=>c.dc===1).length;
+  return `${plural(rs.length,'charge')}${dc?` (${dc} DC)`:''} \u00b7 ${fmt(kwh,0)} kWh into the pack${pr.length?` \u00b7 $${fmt(cost,2)}${pr.length<rs.length?` for ${pr.length}`:''}`:''}`}
+function condSum(rs){const w=rs.reduce((a,c)=>a+(c.wall||0),0);return `${plural(rs.length,'session')} \u00b7 ${fmt(w,1)} kWh from the station`}
 function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
   HOMES=Math.max(1,...ALL.filter(d=>d.kind==='charge'&&d.data&&d.data.place===1).map(d=>d.data.place_n||1));buildRates();const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0;
   const recs=ALL.filter(d=>!days||(d.wall_start||0)>=since),T=recs.filter(d=>d.kind==='trip').map(trip),CA=recs.filter(d=>d.kind==='charge').map(charge),C=CA.filter(c=>!c.cond),K=CA.filter(c=>c.cond);
@@ -359,12 +385,12 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
     ['Charging cost',costed.length?'$'+fmt(cost,2):'\u2014','',costed.length?`${costed.length} of ${C.length} sessions priced`:'set the rates at the top'],
     ['Cost per mile',perMile!=null?'$'+fmt(perMile,3):'\u2014','',perMile!=null?(costKwh>0?'from what charging cost':'at the home rate'):'set the rates at the top']];
   let h='<div class="tiles">'+tiles.map(([k,v,u,n])=>`<div class="tile"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div><div class="n">${n}</div></div>`).join('')+'</div>';
-  h+=`<div class="grid2"><div class="card"><h2>Efficiency per trip</h2><div class="sub">mi/kWh, oldest left; dashed line is the average over all these miles</div><div id="bars"></div></div>
+  h+=`<div class="grid2"><div class="card"><h2>Efficiency per trip</h2><div class="sub">mi/kWh, oldest left${T.length>60?`; the newest 60 of ${T.length} trips`:''}; dashed line is the average over all ${T.length>60?'the':'these'} miles</div><div id="bars"></div></div>
     <div class="card"><h2>Consumption vs outside temperature</h2><div class="sub">Wh/mi against the trip's average outside temperature; bigger dot, longer trip</div><div id="scat"></div></div></div>`;
   h+=`<div class="card" style="margin-bottom:16px"><h2>Trips</h2><div class="sub">Newest first; click a trip for its detail. The two checks compare the bridge's own measurement with the truck's: <b>Odometer check</b> is the distance the bridge added up from speed and time against the odometer's change; <b>Energy check</b> is the net kWh the bridge measured leaving the battery (pack volts \u00d7 amps, minus regen) against the drop in the truck's own "energy remaining" reading. +2% means the bridge counted 2% more than the truck; within a few % on a longer trip is normal. It shows n/a when the battery warmed or cooled by 14 \u00b0F or more: the truck's reading rises as a cold pack warms, so it is no yardstick then.</div><div class="scroll"><table><thead><tr>
     <th>Start</th><th>Duration</th><th>Distance</th><th>Avg speed</th><th>Climb</th><th>mi/kWh</th><th>Wh/mi</th><th>Net kWh</th><th title="Energy recovered by regenerative braking, and that as a share of what was drawn from the battery">Regen</th><th>Battery</th><th>Outside</th><th title="Bridge distance (speed \u00d7 time) against the odometer's change; + = the bridge counted more">Odometer check</th><th title="Net kWh the bridge measured from the battery against the drop in the truck's energy-remaining reading; + = the bridge counted more">Energy check</th><th>Ended</th><th>Data</th></tr></thead><tbody>`;
-  [...T].reverse().forEach(t=>{const x=t.d.data,id=t.d.id,open=OPEN.has(id),mv=num(x.moving_s),ta=temp(x.t_ext_avg_c);
-    h+=`<tr class="row${open?' open':''}" data-id="${id}"><td>${tstr(t.d.wall_start)}</td><td>${hm(t.d.duration_s)}</td><td>${fmt(t.mi,1)} mi</td>
+  h+=grouped('trips',[...T].reverse(),t=>t.d.wall_start,tripSum,15,t=>{const x=t.d.data,id=t.d.id,open=OPEN.has(id),mv=num(x.moving_s),ta=temp(x.t_ext_avg_c);
+    return `<tr class="row${open?' open':''}" data-id="${id}"><td>${tstr(t.d.wall_start)}</td><td>${hm(t.d.duration_s)}</td><td>${fmt(t.mi,1)} mi</td>
     <td>${fmt(mv>0?t.mi/(mv/3600):t.mph,0)} mph</td><td>${num(x.climb_m)!=null?fmt(ft(x.climb_m),0)+' ft':'\u2014'}</td><td><b>${fmt(t.mpk,2)}</b></td><td>${fmt(t.whmi,0)}</td><td>${fmt(t.net,1)}</td><td>${t.regen!=null?fmt(t.regenKwh,1)+' kWh <span class="muted">'+fmt(t.regen*100,0)+'%</span>':'\u2014'}</td>
     <td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%</td><td>${ta!=null?fmt(F(ta),0)+' \u00b0F avg':tempPair(x.t_ext_start_c,x.t_ext_end_c)}</td>
     <td>${pct(t.distErr)}</td><td>${echeck(t)}</td><td class="muted">${t.d.end_reason||''}</td><td>${flagCell(t.d)}</td></tr>
@@ -373,8 +399,8 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
   h+=`<div class="card"><h2>Charges</h2><div class="sub">Newest first; click a session for its detail. kWh is the energy into the pack; "from station" is what the onboard chargers drew (AC only). Sessions from your charge log show what you paid; the rate boxes price the rest.</div><div class="scroll"><table><thead><tr>
     <th>Start</th><th>Type</th><th>Place</th><th>Duration</th><th>kWh into pack</th><th>From station</th><th>Loss</th><th>Battery</th><th>Avg kW</th><th>Peak kW</th><th>Cost</th><th>Ended</th><th>Data</th></tr></thead><tbody>`;
   if(!C.length)h+='<tr><td colspan="13" class="muted" style="text-align:center">No charges in this range</td></tr>';
-  [...C].reverse().forEach(c=>{const x=c.d.data,id=c.d.id,open=OPEN.has(id);
-    h+=`<tr class="row${open?' open':''}" data-id="${id}"><td>${c.log?dt(c.d.wall_start).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):tstr(c.d.wall_start)}</td><td>${c.type}</td><td>${c.place}</td><td>${hm(x.charge_s||c.d.duration_s)}</td><td><b>${fmt(c.kwh,1)}</b></td>
+  h+=grouped('charges',[...C].reverse(),c=>c.d.wall_start,chargeSum,13,c=>{const x=c.d.data,id=c.d.id,open=OPEN.has(id);
+    return `<tr class="row${open?' open':''}" data-id="${id}"><td>${c.log?dt(c.d.wall_start).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):tstr(c.d.wall_start)}</td><td>${c.type}</td><td>${c.place}</td><td>${hm(x.charge_s||c.d.duration_s)}</td><td><b>${fmt(c.kwh,1)}</b></td>
     <td>${c.wall!=null?fmt(c.wall,1):'\u2014'}</td><td>${c.loss!=null?fmt(c.loss*100,0)+'%':'\u2014'}</td><td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%${x.soc_target>0?' <span class="muted">/ '+fmt(x.soc_target,0)+'</span>':''}</td>
     <td>${fmt(x.avg_kw,1)}</td><td>${fmt(x.peak_kw,1)}</td><td>${c.cost!=null?'$'+fmt(c.cost,2)+(c.costGuess?'<span class="muted">?</span>':''):'\u2014'}</td>
     <td class="muted">${c.d.end_reason||''}</td><td>${flagCell(c.d)}</td></tr>
@@ -383,16 +409,22 @@ function render(){if(HASH.includes('open'))ALL.forEach(d=>OPEN.add(d.id));
   if(K.length){   // plugged in, not charging: keeping the pack warm, departure-time warming of the battery and cabin
     h+=`<div class="card" style="margin-top:16px"><h2>Plugged-in conditioning</h2><div class="sub">Newest first. Times the truck was plugged in and drew power from the station without charging: keeping a cold battery warm, or warming the battery and cabin for a departure time. Not counted in the charges above.</div><div class="scroll"><table><thead><tr>
       <th>Start</th><th>Duration</th><th>From station</th><th>Coolant heater</th><th>Battery heating</th><th>Pack temperature</th><th>Outside</th><th>Battery</th><th>Cost</th><th>Ended</th><th>Data</th></tr></thead><tbody>`;
-    [...K].reverse().forEach(c=>{const x=c.d.data,id=c.d.id,open=OPEN.has(id);
-      h+=`<tr class="row${open?' open':''}" data-id="${id}"><td>${tstr(c.d.wall_start)}</td><td>${hm(c.d.duration_s)}</td><td><b>${c.wall!=null?fmt(c.wall,2)+' kWh':'\u2014'}</b></td><td>${heaterCell(x,null)}</td><td>${num(x.heat_s)!=null?hm(x.heat_s):'\u2014'}</td>
+    h+=grouped('cond',[...K].reverse(),c=>c.d.wall_start,condSum,11,c=>{const x=c.d.data,id=c.d.id,open=OPEN.has(id);
+      return `<tr class="row${open?' open':''}" data-id="${id}"><td>${tstr(c.d.wall_start)}</td><td>${hm(c.d.duration_s)}</td><td><b>${c.wall!=null?fmt(c.wall,2)+' kWh':'\u2014'}</b></td><td>${heaterCell(x,null)}</td><td>${num(x.heat_s)!=null?hm(x.heat_s):'\u2014'}</td>
       <td>${tempPair(x.t_pack_start_c,x.t_pack_end_c)}</td><td>${tempPair(x.t_ext_start_c,x.t_ext_end_c)}</td><td>${fmt(x.soc_start,0)} \u2192 ${fmt(x.soc_end,0)}%</td>
       <td>${c.wall!=null&&c.cost!=null?'$'+fmt(c.cost,2):'\u2014'}</td><td class="muted">${c.d.end_reason||''}</td><td>${flagCell(c.d)}</td></tr>
       <tr class="detail" data-for="${id}"${open?'':' hidden'}><td colspan="11">${curveHtml(c)}</td></tr>`});
     h+='</tbody></table></div></div>'}
   app.innerHTML=h;
+  const rowShown=x=>!(x.classList.contains('detail')&&!OPEN.has(x.dataset.for))&&(!x.dataset.mg||app.querySelector(`tr.mrow[data-m="${x.dataset.mg}"]`).classList.contains('open'));
+  app.querySelectorAll('tr.mrow').forEach(r=>r.onclick=()=>{const key=r.dataset.m,open=!r.classList.contains('open');MSTATE[key]=open;localStorage.setItem('months',JSON.stringify(MSTATE));
+    r.classList.toggle('open',open);
+    if(r.classList.contains('yrow'))app.querySelectorAll(`tr[data-yg="${key}"]`).forEach(x=>{x.hidden=!open||(!x.classList.contains('mrow')&&!rowShown(x))});   // a year: its months, and the rows of the open ones
+    else app.querySelectorAll(`tr[data-mg="${key}"]`).forEach(x=>{x.hidden=!open||!rowShown(x)});
+    if(open)drawCurves(r.parentNode)});
   app.querySelectorAll('tr.row').forEach(r=>r.onclick=()=>{const id=r.dataset.id,d=app.querySelector(`tr.detail[data-for="${id}"]`);
     if(OPEN.has(id)){OPEN.delete(id);d.hidden=true;r.classList.remove('open')}else{OPEN.add(id);d.hidden=false;r.classList.add('open');drawCurves(d.parentNode)}});
-  barChart($('#bars'),T,avg);scatter($('#scat'),T);drawCurves(app)}
+  barChart($('#bars'),T.slice(-60),avg);scatter($('#scat'),T);drawCurves(app)}
 {const r=HASH.find(h=>h.startsWith('rates='));if(r){const v=r.slice(6).split('/');['rateHome','rateWork','rateAway'].forEach((k,i)=>{if(v[i])localStorage.setItem(k,v[i])})}}
 function buildRates(){   // Home (or Home 1, Home 2 ...), Work, Away; rebuilt only when the number of homes changes
   const box=$('#rates'),want=String(HOMES);if(box.dataset.n===want)return;box.dataset.n=want;
@@ -405,7 +437,8 @@ async function refresh(){try{const r=await fetch('api/records',{cache:'no-store'
   catch(e){$('#asof').textContent='could not load the data: '+e}}
 $('#unsample').onclick=async()=>{if(!confirm('Delete the sample long trip? Only its made-up records go; your own are not touched.'))return;
   await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:'remove'})});refresh()};
-$('#range').onchange=render;addEventListener('resize',()=>{clearTimeout(window._rt);window._rt=setTimeout(render,150)});
+{const r=localStorage.getItem('range');if(r!=null&&[...$('#range').options].some(o=>o.value===r))$('#range').value=r}
+$('#range').onchange=()=>{localStorage.setItem('range',$('#range').value);render()};addEventListener('resize',()=>{clearTimeout(window._rt);window._rt=setTimeout(render,150)});
 refresh();setInterval(refresh,60000);
 </script></body></html>
 """
