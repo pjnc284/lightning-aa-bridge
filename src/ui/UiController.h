@@ -259,7 +259,8 @@ private:
     uint64_t liveSigLocked() const;                                           // hash of everything the live Energy page draws: the 1 Hz refresh is skipped while it is unchanged
     uint64_t live_sig_ = 0; unsigned overlay_renders_ = 0;                  // the adapter's status line, same on every Energy tab   // last vehicle-data snapshot (Energy page)
     void fillEnergyLocked(Model& m) const;
-    void fillTripsLocked(Model& m) const;                      // the Trips tab: list pages, or the detail of one record
+    void fillTripsLocked(Model& m) const;
+    void batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t now, bool pre) const;   // the Battery tab: the pack's and the 12 V battery's readings                      // the Trips tab: list pages, or the detail of one record
     double tripAvgLocked(bool* live) const;                    // mi/kWh of the trip under way (or else the newest finished one, *live = false); 0 = none yet
     // Is the charger giving what the pack asks for? DC: the pack's own current; AC: the onboard charger's output. have = charging with a request to compare against.
     struct ChargeCheck { bool have = false, dc = false; double got_a = 0, ask_a = 0, got_kw = 0, ask_kw = 0, ratio = 0; };
@@ -301,7 +302,7 @@ private:
     bool toastTickLocked(int64_t now);                         // start the next toast / expire the current one; true when the picture needs a redraw
     struct ToastItem { std::string text; int level, icon, ms; };
     std::deque<ToastItem> toast_q_; std::string toast_text_; int toast_level_ = 0, toast_icon_ = 0; int64_t toast_until_ms_ = 0, toast_end_ms_ = 0;                     // plug-in debounce and the Charging auto-switch; true when the page needs a redraw
-    int energy_tab_ = 0;                                       // selected tab of the full Energy page (0 Drive, 1 Charging, 2 Trips)
+    int energy_tab_ = 0;                                       // selected tab of the full Energy page (0 Drive, 1 Charging, 2 Trips, 3 Battery)
     bool plugged_state_ = false, plug_candidate_ = false, auto_switched_ = false; int64_t plug_change_ms_ = 0;
     int64_t wifi_status_ms_ = 0;     // the footer's Wi-Fi indicator: last cheap status check (every 15 s)
     std::string wifiStatusLocked() const;   // "Wi-Fi ASUS_40 49%" / "Wi-Fi: not connected" / "" (no connector)

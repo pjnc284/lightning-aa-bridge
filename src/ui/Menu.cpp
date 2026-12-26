@@ -664,17 +664,21 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     // two big tiles (a Trips detail uses shorter ones: its statistics need the room)
     const bool det = m.trip_detail, compact = det || m.energy_tab == 2;       // the Trips tab (list and detail alike) has the same shorter tiles: the same numbers look the same in both
     const int th = compact ? S(kTripTileH) : S(150), tw = (cw - S(16)) / 2;
-    auto tile = [&](int x, const std::string& big, const std::string& label, const std::string& sub, bool accent) {
+    auto tile = [&](int x, const std::string& big, const std::string& label, const std::string& sub, const std::string& sub2, bool accent) {
         c.fillRoundRect({x, y, tw, th}, S(18), kPaneBg);
         c.strokeRoundRect({x, y, tw, th}, S(18), std::max(1, S(2)), kPillBorder);
         c.text(x + S(20), y + S(26), clipText(c, label, S(22), tw - S(40), Font::Regular), S(22), kDim, Font::Regular);
-        const bool hs = !sub.empty();                                                                             // a smaller line under the number ("75.9 kWh remaining"): the number moves up and gets a little smaller
-        int px = compact ? (hs ? S(46) : S(60)) : (hs ? S(70) : S(84)); while (px > S(18) && c.textWidth(big, px) > tw - S(40)) px -= S(2);   // "+12.3 kW" during regen ran off the tile at one fixed fallback size (ui62a)
-        c.text(x + S(20), hs ? y + (compact ? S(62) : S(78)) : y + th - (compact ? S(40) : S(58)), big, px, accent ? kAccent : kText);
-        if (hs) { const int spx = compact ? S(17) : S(20); c.text(x + S(20), y + th - (compact ? S(17) : S(24)), clipText(c, sub, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular); }
+        const bool hs = !sub.empty(), two = hs && !sub2.empty() && !compact;                                      // a smaller line under the number ("75.9 kWh remaining"): the number moves up and gets a little smaller
+        int px = compact ? (hs ? S(46) : S(60)) : two ? S(54) : (hs ? S(70) : S(84)); while (px > S(18) && c.textWidth(big, px) > tw - S(40)) px -= S(2);   // "+12.3 kW" during regen ran off the tile at one fixed fallback size (ui62a)
+        c.text(x + S(20), two ? y + S(64) : hs ? y + (compact ? S(62) : S(78)) : y + th - (compact ? S(40) : S(58)), big, px, accent ? kAccent : kText);
+        if (two) {                                                                                                // two small lines: e.g. "96.2 kWh remaining" and "376 V  ·  3.92 V  Δ 7 mV"
+            const int spx = S(18);
+            c.text(x + S(20), y + th - S(44), clipText(c, sub, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular);
+            c.text(x + S(20), y + th - S(18), clipText(c, sub2, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular);
+        } else if (hs) { const int spx = compact ? S(17) : S(20); c.text(x + S(20), y + th - (compact ? S(17) : S(24)), clipText(c, sub, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular); }
     };
-    tile(mg, m.energy_big_a, m.energy_big_a_label, m.energy_sub_a, false);
-    tile(mg + tw + S(16), m.energy_big_b, m.energy_big_b_label, m.energy_sub_b, m.energy_big_b == "regen");
+    tile(mg, m.energy_big_a, m.energy_big_a_label, m.energy_sub_a, m.energy_sub_a2, false);
+    tile(mg + tw + S(16), m.energy_big_b, m.energy_big_b_label, m.energy_sub_b, m.energy_sub_b2, m.energy_big_b == "regen");
     y += th + (compact ? S(kTripTileGap) : S(18));
     const bool banner = m.energy_tab == 1 && m.charge_status > 0 && !m.trip_detail;      // Charging tab: is the charger giving what the pack asks for
     if (banner) {
@@ -760,12 +764,14 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     }
     // Energy tab graph: Wh per mile, one point per half mile (newest on the right).
     bool graph = false;
-   if (!m.efficiency_bars.empty() && m.energy_tab == 0 && H_ - y > S(400)) {
+   if (m.energy_tab == 0 && H_ - y > S(400)) {                                        // drawn empty (with a note) before the first half mile, so the page does not jump
        // Consumption over the last 15 miles, Tesla style: Wh per mile for each half mile driven, a filled line (amber above zero, green below for net
        // regen), the 15 mi average dashed in yellow. Wh/mi and not mi/kWh: mi/kWh runs to infinity as consumption nears zero (coasting made the
        // tallest bars) and has no sensible negative (a little regen drew a full-height bar, a lot of regen a short one).
        const Color kUse{240, 168, 48, 255}, kRegen{60, 196, 106, 255};
-       const Rect box{mg, y, cw, S(212)};
+       // the Drive tab keeps two rows under the graph (this trip's range, the thermal mode); the graph takes the rest of the height
+       int keep = 0; for (const auto& r : m.energy_rows) if (!r.grid_only && r.slot != Model::SLOT_POWER && r.slot != Model::SLOT_INST) ++keep;
+       const Rect box{mg, y, cw, std::max(S(212), H_ - S(56) - y - S(14) - std::min(keep, 3) * S(42))};
        c.fillRoundRect(box, S(18), kPaneBg);
        c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
        graph = true;
@@ -827,6 +833,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
        const int nb = std::min<int>(n, (int)m.efficiency_bars.size());
        const float* vb = m.efficiency_bars.data() + (m.efficiency_bars.size() - nb);
        auto px = [&](int i) { return g.x + (int)std::lround((n - nb + i + 0.5) * slot); };   // the newest half mile sits at the right
+       if (nb == 0) { const std::string t = "Drive half a mile to start the graph"; c.text(g.x + (g.w - c.textWidth(t, S(20), Font::Regular)) / 2, g.y + g.h / 3, t, S(20), kDim, Font::Regular); }
        if (nb >= 1) {
            // the area: one column per pixel, coloured in bands that fade toward zero (opaque mixes, the canvas does not blend)
            const int bands = 6, xa = nb == 1 ? px(0) - (int)slot / 2 : px(0), xb = nb == 1 ? px(0) + (int)slot / 2 : px(nb - 1);
@@ -897,7 +904,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     for (const auto& r : m.energy_rows)
         if (!(r.grid_only || ((r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) && graph) || (r.slot == Model::SLOT_CHG_STATUS && banner))) shown.push_back(&r);   // said elsewhere on this page
     auto capacity = [&](int bottom) { const int per_col = std::max(0, (bottom - y + rgap) / (rh + rgap)); return std::max(1, per_col * cols); };
-    const bool pageable = !det && m.energy_tab != 2;
+    const bool pageable = !det && m.energy_tab != 2 && m.energy_tab != 0;   // the Drive tab never pages: it shows its graph and the rows that fit
     int cap = capacity(H_ - (det ? S(130) : S(56))), first = 0;
     if (erow_tab_ != m.energy_tab) { erow_tab_ = m.energy_tab; erow_page_ = 0; }
     if (pageable && (int)shown.size() > cap && !tight) {                    // too many: the shorter rows a trip's detail uses first (often enough, and fewer pages)

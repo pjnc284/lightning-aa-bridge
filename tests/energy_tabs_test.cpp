@@ -1,5 +1,6 @@
 // The tabbed Energy page: tab strip geometry and intents (Menu), what each tab shows (Drive / Charging / Trips), and the Charging auto-switch rules
 // (UiController). Set ENERGY_TABS_SHOTS=<dir> to also write a PPM screenshot of every tab. Built by CMake as energy-tabs-test.
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -105,8 +106,8 @@ int main(int argc, char** argv) {
     CHECK(ui->mode() == Mode::Energy && ui->energyTab() == 0);
     { ui->setEnergy(snap(false)); wait(200); const Model e0 = ui->modelSnapshot();     // OBD data but no pack-power history yet: the tiles are the battery and the range (a dash until there is a rate to work from); the 30 s figure is stale
       CHECK(e0.energy_big_a_label == "Battery" && e0.energy_big_b_label == "Range" && e0.energy_big_b == "\xe2\x80\x94" && e0.efficiency_bars.empty());
-      CHECK(row(e0, "mi/kWh, last 30 s") && row(e0, "mi/kWh, last 30 s")->level == -1 && row(e0, "Power") && row(e0, "Pack / cell avg")); }
-    CHECK(ui->buttonRect(ID_ETAB0).w > 0 && ui->buttonRect(ID_ETAB0 + 1).w > 0 && ui->buttonRect(ID_ETAB0 + 2).w > 0 && ui->buttonRect(ID_ETAB0 + 3).w == 0);   // three tabs even before any OBD data
+      CHECK(row(e0, "mi/kWh, last 30 s") && row(e0, "mi/kWh, last 30 s")->level == -1 && row(e0, "Power") && !row(e0, "Pack / cell avg") && e0.energy_sub_a2.find(" V") != std::string::npos); }
+    CHECK(ui->buttonRect(ID_ETAB0).w > 0 && ui->buttonRect(ID_ETAB0 + 1).w > 0 && ui->buttonRect(ID_ETAB0 + 2).w > 0 && ui->buttonRect(ID_ETAB0 + 3).w > 0 && ui->buttonRect(ID_ETAB0 + 4).w == 0);   // three tabs even before any OBD data
     {   // the 1 Hz live refresh redraws only when what the page shows has changed (a drawing costs ~65 ms of the UI thread on the Pi)
         for (int i = 0; i < 3; ++i) { ui->setEnergy(snap(false)); wait(700); }
         const unsigned r0 = ui->overlayRenders();
@@ -124,14 +125,17 @@ int main(int argc, char** argv) {
         ui->setVehicleSnapshot(v);
         tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);
         Model m = ui->modelSnapshot();
-        CHECK(m.energy_tab == 0 && m.energy_tabs.size() == 3 && m.energy_tabs[0] == "Drive" && m.energy_big_a_label == "Battery" && m.energy_gear == "P" && m.energy_brake);
+        CHECK(m.energy_tab == 0 && m.energy_tabs.size() == 4 && m.energy_tabs[0] == "Drive" && m.energy_tabs[3] == "Battery" && m.energy_big_a_label == "Battery" && m.energy_gear == "P" && m.energy_brake);
         CHECK(m.truck_on && m.truck_gear == 101 && m.truck_brake == 1);                       // gear and parking brake are on the drawing, not repeated as rows
         CHECK(!row(m, "Gear") && !row(m, "Parking brake") && !row(m, "Driving status") && !row(m, "Low battery warning"));
-        const auto* sp = row(m, "Speed"); CHECK(sp && sp->value == "30" && sp->unit == "mph");
-        const auto* hd = row(m, "Heading"); CHECK(hd && hd->value.find("90") == 0 && hd->value.find("E") != std::string::npos);
-        CHECK(!row(m, "Range (truck)"));                                                      // the truck range is not shown
-        const auto* cr = row(m, "Cruise control"); CHECK(cr && cr->value == "set 65 mph");
-        CHECK(ui->buttonRect(ID_ETAB0 + 3).w == 0);                                           // no fourth tab
+        CHECK(!row(m, "Speed") && !row(m, "Heading") && !row(m, "Cruise control") && !row(m, "Pack / cell avg"));   // the full Drive tab: the graph, this trip's range and the thermal mode
+        CHECK(row(m, "Thermal mode"));
+        CHECK(m.energy_sub_b2 == "Truck's estimate 194 mi" && m.energy_sub_a2.find(" V") != std::string::npos);   // the truck's estimate and the pack in the tiles
+        CHECK(ui->buttonRect(ID_ETAB0 + 3).w > 0 && ui->buttonRect(ID_ETAB0 + 4).w == 0);    // four tabs
+        tap(*ui, ID_ETAB0 + 3); CHECK(ui->energyTab() == 3);
+        Model b = ui->modelSnapshot();                                                        // the Battery tab: the pack's and the 12 V battery's readings
+        CHECK(b.energy_big_a_label == "Battery" && b.energy_big_b_label == "Pack" && row(b, "Cells min / avg") && row(b, "12 V battery") && row(b, "Battery health") && !row(b, "Speed"));
+        tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);
         vehicle::Snapshot old = v; old.now_ms = steadyMs();
         old.speed_mps.at_ms -= 30000; old.sats_in_use.at_ms -= 30000; old.gear.at_ms -= 90000;
         ui->setVehicleSnapshot(old); Model ms = ui->modelSnapshot();
@@ -168,9 +172,11 @@ int main(int argc, char** argv) {
             ui->setEnergy(snap(true)); wait(200); m = ui->modelSnapshot();
         }
         if (shots) {   // screenshots of the three tabs (plugged in) at 1920x1080 and 1280x720
-            for (int W : {1920, 1280, 1042}) for (int t = 0; t < (W == 1042 ? 4 : 3); ++t) for (int light = 0; light < 2; ++light) {   // 1042 x 1080: the window of the 15.5" portrait screen
-                ui->setEnergy(snap(true)); tap(*ui, ID_ETAB0 + t); Model sm = ui->modelSnapshot(); const int H = W == 1042 ? 1080 : W * 9 / 16;
-                Menu mn(W, H); Canvas c(W, H); sm.build = "aa-bridge test"; sm.light = light; mn.render(c, sm, 5000);
+            for (int W : {1920, 1280, 1042}) for (int t = 0; t < 4; ++t) for (int light = 0; light < 2; ++light) {   // 1042 x 1080: the window of the 15.5" portrait screen
+                { obd::Snapshot q = snap(true); q.mod_v_min = q.pack_v; q.mod_v_min.v = 3.912; q.mod_v_avg = q.pack_v; q.mod_v_avg.v = 3.919; ui->setEnergy(q); }   // cell voltages for the pictures
+                tap(*ui, ID_ETAB0 + t); Model sm = ui->modelSnapshot(); const int H = W == 1042 ? 1080 : W * 9 / 16;
+                if (t == 0) { for (int i = 0; i < 24; ++i) sm.efficiency_bars.push_back((float)(380 + 160 * std::sin(i * 0.7) - (i == 17 ? 520 : 0))); sm.efficiency_avg = 395; }   // a sample drive for the graph
+                Menu mn(W, H); Canvas c(W, H); sm.build = "aa-bridge test"; sm.light = light; mn.render(c, sm, 5000); mn.render(c, sm, 5100);
                 dump(std::string(shots) + "/tab" + std::to_string(t) + "-" + std::to_string(W) + (light ? "-light" : "-dark") + ".ppm", c);
             }
         }

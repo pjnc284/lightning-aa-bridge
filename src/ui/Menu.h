@@ -87,6 +87,7 @@ struct Model {
                  SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13, SLOT_CELL_AVG = 14 };
     std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (Drive: battery, range)
     std::string energy_sub_a, energy_sub_b;   // a smaller line under each large readout ("75.9 kWh remaining"); empty = none
+    std::string energy_sub_a2, energy_sub_b2; // a second small line under it (Drive: pack / cell voltage, the truck's own range); empty = none
     std::string energy_gear;              // Drive graph header: the gear letter (P R N D), empty = unknown
     bool energy_brake = false;            // ... and the parking brake is on
     int charge_status = 0;                // Charging tab banner: 0 none, 1 blue, 2 short of what the pack asks for 30 s (amber)
