@@ -285,6 +285,7 @@ int main(int argc, char* argv[]) {
         return obd::wallClockTrusted() ? (int64_t)t : 0; };      // NTP, or the truck's own clock (obd/TruckClock.h)
     std::unique_ptr<trip::TripStore> tstore; std::unique_ptr<trip::TripLog> tlog; std::string boot_id;
     trip::TripCounters counters;                                        // Trip A / Trip B: reset by hand on the Trips tab, kept in trips.db
+    std::atomic<bool> close_req{false};                                 // the "close" command (aa-bridge-close): finish the open trip and charge on the next 1 Hz tick
     std::atomic<bool> trip_end_req{false};                              // the UI's End drive, done on the next 1 Hz tick
     std::atomic<unsigned> counter_reset{0};                             // reset requests from the UI thread (bit 0 = A, bit 1 = B), done on the next 1 Hz tick
     trip::AsyncWriter writer;                                           // file writes happen here, never on the main loop. Declared AFTER the store: locals are destroyed in reverse order, so the writer finishes its queue while the store still exists
@@ -312,6 +313,7 @@ int main(int argc, char* argv[]) {
         tstore->writeCheckpoint(tlog->checkpoint());                     // "" unless a record carries on
         uictl->setTripCounterReset([&counter_reset](int which) { if (which == 0 || which == 1) counter_reset.fetch_or(1u << which); });
         uictl->setTripEnd([&trip_end_req] { trip_end_req = true; });
+        uictl->setRecordsClose([&close_req] { close_req = true; });
         uictl->setCurveLookup([&tstore](const std::string& id, std::vector<trip::CurvePoint>& out) { return tstore && tstore->curve(id, out); });
         uictl->setTrackLookup([&tstore](const std::string& id, std::vector<trip::Point>& out) { return tstore && tstore->track(id, out); });
         std::cout << "[Trip] trip and charge log in " << config.trip_log_dir << std::endl;
@@ -423,6 +425,8 @@ int main(int argc, char* argv[]) {
                     was_held = held;
                 }
                 if (trip_end_req.exchange(false)) std::cout << "[Trip] End drive pressed: " << (tlog->endTrip(wall) ? "the trip is finished now" : "no trip was open") << std::endl;
+                if (close_req.exchange(false)) { const bool t = tlog->endTrip(wall), ch = tlog->endCharge(wall);
+                    std::cout << "[Trip] close requested: " << (t ? "trip finished" : "no trip open") << ", " << (ch ? "charge finished" : "no charge open") << std::endl; }
                 const std::vector<trip::Record> fin = tlog->drain();
                 bool counters_changed = false;
                 for (const trip::Record& r : fin) {

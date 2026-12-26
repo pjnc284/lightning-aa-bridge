@@ -1181,6 +1181,18 @@ int main() {
             In d; d.chg = obd::CHG_DONE; d.pack_fresh = false; d.kwh = 90; d.soc = 80; s.go(d, 3);
             CHECK(s.done.size() == 1 && s.done[0].end_reason == "complete");
         }
+        {   // the "close" command (aa-bridge-close): an open charge is finished at once as "closed"; a held one ends when the truck went quiet; at its target "complete"
+            Sim s; s.go(charging(70), 300);
+            CHECK(s.log.endCharge(s.wall) && !s.log.chargeOpen());
+            auto rec = s.log.drain(); CHECK(rec.size() == 1 && rec[0].end_reason == "closed" && near(rec[0].kwh_pack, 10.0 * 300 / 3600.0, 0.1));
+            CHECK(!s.log.endCharge(s.wall));                                                   // nothing open: nothing to close
+            Sim q; q.go(charging(70), 120); q.go(quiet(70), 900);
+            const int64_t quiet_end = q.log.currentCharge().end_wall_s;
+            CHECK(q.log.chargeHeld() && q.log.endCharge(q.wall) && !q.log.chargeOpen() && !q.log.chargeHeld());
+            rec = q.log.drain(); CHECK(rec.size() == 1 && rec[0].end_reason == "closed" && rec[0].end_wall_s == quiet_end && rec[0].end_wall_s < q.wall - 800);
+            Sim t; In c = charging(70); c.soc = 80; c.soc_target = 80; t.go(c, 120);
+            CHECK(t.log.endCharge(t.wall)); rec = t.log.drain(); CHECK(rec.size() == 1 && rec[0].end_reason == "complete");
+        }
         {   // the Pi lost power while the truck was quiet: the next boot waits for the truck's answer, then finishes it on the wall clock
             Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
             const std::string ck = s.log.checkpoint();

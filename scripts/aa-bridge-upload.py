@@ -309,6 +309,8 @@ def main():
         hold = max(0, int(c.get("hold_s", HOLD_S)))
     except ValueError:
         hold = HOLD_S
+    if "--now" in sys.argv:                                         # aa-bridge-close: the records were just closed by hand, send them without waiting
+        hold = 0
     # Only dated records may be uploaded. Undated records remain queued until
     # the bridge reconstructs their timestamps using a saved clock anchor.
     # A newer undated record must not release the upload hold on an older one.

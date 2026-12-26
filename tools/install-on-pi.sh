@@ -52,7 +52,7 @@ if [ -n "$HU" ]; then [ -f "$HU/hu_cert.pem" ] && [ -f "$HU/hu_key.pem" ] || { e
 elif [ ! -f "$ROOT/etc/aa-bridge/hu_cert.pem" ]; then echo "first install: --hu-cert-dir (hu_cert.pem + hu_key.pem) is required"; exit 2; fi
 [ -z "$RT" ] || { [ -d "$RT/lib" ] && [ -d "$RT/gst" ] || { echo "--runtime-dir needs lib/ and gst/"; exit 2; }; }
 for f in scripts/aa-bridge-setup.sh scripts/aa-bridge-snapshot.sh scripts/aa-bridge-health.sh scripts/aa-bridge-apwatch.sh systemd/aa-bridge.service systemd/aa-bridge-btmon.service \
-         systemd/journald.conf.d/persist.conf systemd/bluetooth/aa-bridge-nosap.conf scripts/aa-bridge-upload.py systemd/aa-bridge-upload.service systemd/aa-bridge-upload.timer systemd/aa-bridge-live.service \
+         systemd/journald.conf.d/persist.conf systemd/bluetooth/aa-bridge-nosap.conf scripts/aa-bridge-upload.py scripts/aa-bridge-close.sh systemd/aa-bridge-upload.service systemd/aa-bridge-upload.timer systemd/aa-bridge-live.service \
          systemd/NetworkManager/dispatcher.d/90-aa-bridge-upload systemd/telemetry.conf.example scripts/aa-bridge-stations.py systemd/stations.conf.example scripts/aa-bridge-door.py systemd/aa-bridge-door.service systemd/door.conf.example; do
   [ -f "$HERE/$f" ] || { echo "missing $HERE/$f (run this from a checkout of the repository)"; exit 2; }
 done
@@ -107,6 +107,7 @@ if data.startswith(b"\xef\xbb\xbf"):
     p.write_bytes(data[3:])
     print("Removed UTF-8 BOM from installed uploader.")
 PY
+inst "$HERE/scripts/aa-bridge-close.sh" /usr/local/bin/aa-bridge-close 755   # sudo aa-bridge-close: finish the open trip and charge now and upload without the hold
 inst "$HERE/systemd/aa-bridge-upload.service" /etc/systemd/system/aa-bridge-upload.service 644
 inst "$HERE/systemd/aa-bridge-upload.timer" /etc/systemd/system/aa-bridge-upload.timer 644
 inst "$HERE/systemd/aa-bridge-live.service" /etc/systemd/system/aa-bridge-live.service 644

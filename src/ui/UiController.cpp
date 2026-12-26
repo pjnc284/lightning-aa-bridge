@@ -1784,6 +1784,7 @@ void UiController::commandLocked(const std::string& line, bool& save, bool& ok) 
     else if (c == "camera") camera_ = (a == "1");
     else if (c == "moving") moving_ = (a == "1");
     else if (c == "reverse") { truck_reverse_ = (a == "1"); evalSensorsLocked(); }       // simulates the truck's gear sensor
+    else if (c == "close") { if (records_close_) records_close_(); else ok = false; }   // finish the open trip and charge now (aa-bridge-close, then the upload)
     else if (c == "dbg") {                                  // dbg gear|driving|night <n>  (same values as the Debug page rows)
         std::string k = a; int n = -1; is >> n;
         if (k == "gear" && n >= 0 && n <= 3) { prefs_.dbg_gear = n; save = true; }

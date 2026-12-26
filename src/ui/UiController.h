@@ -84,6 +84,7 @@ public:
     void setConsumption(const trip::Consumption::View& v) { std::lock_guard<std::mutex> l(m_); cons_ = v; }   // 1 Hz from main: the internal Wh/mi history (converted for the Energy tab)
     void setTripView(const trip::TripView& v) { std::lock_guard<std::mutex> l(m_); trip_view_ = v; }   // 1 Hz from main: the live trip/charge and the newest finished records (Trips tab)
     void setTripCounterReset(std::function<void(int which)> f) { std::lock_guard<std::mutex> l(m_); trip_reset_ = std::move(f); }
+    void setRecordsClose(std::function<void()> f) { std::lock_guard<std::mutex> l(m_); records_close_ = std::move(f); }   // the "close" command: finish the open trip and charge now. Runs under the UI lock: must only post the request
     void setTripEnd(std::function<void()> f) { std::lock_guard<std::mutex> l(m_); trip_end_ = std::move(f); }   // Trips tab > the trip in progress > End drive. Runs under the UI lock: must only post the request   // Trips tab > Trip A / B > Reset (0 = A, 1 = B). Runs under the UI lock: must only post the request
     void setCurveLookup(std::function<bool(const std::string&, std::vector<trip::CurvePoint>&)> f) { std::lock_guard<std::mutex> l(m_); curve_lookup_ = std::move(f); }   // a charge's curve (detail chart)
     void setTrackLookup(std::function<bool(const std::string&, std::vector<trip::Point>&)> f) { std::lock_guard<std::mutex> l(m_); track_lookup_ = std::move(f); }   // GPS track of a record finished since boot (detail map)
@@ -270,6 +271,7 @@ private:
     trip::Consumption::View cons_;
     trip::TripView trip_view_; int trip_page_ = 0; bool trip_sel_ = false; std::string trip_sel_id_;
     std::function<void(int)> trip_reset_;
+    std::function<void()> records_close_;
     std::function<void()> trip_end_;
     std::function<bool(const std::string&, std::vector<trip::CurvePoint>&)> curve_lookup_;
     std::function<bool(const std::string&, std::vector<trip::Point>&)> track_lookup_;                    // the Vehicle tab: everything on the sensor channel

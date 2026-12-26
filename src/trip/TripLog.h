@@ -117,6 +117,7 @@ public:
     bool restore(const std::string& text, int64_t now_ms = 0, int64_t resume_ms = 0, int* resumed = nullptr);
     void flush(int64_t wall_s);                 // clean shutdown: finish an open trip; an open charge stays open (in the checkpoint) for the next start
     bool endTrip(int64_t wall_s);               // the driver's "End drive": finish the open trip now ("ended"); false if none was open
+    bool endCharge(int64_t wall_s);             // the "close" command (aa-bridge-close): finish the open charge now ("closed", or "complete" at its target), held or not; false if none was open
     bool tripStanding() const { return trip_.active && trip_.standing; }   // a trip is open and the truck is stopped: checkpoint more often
     bool chargeHeld() const { return charge_.active && charge_.held; }      // a charge waits for the truck's next answer (it went quiet, or the Pi rebooted or lost power)
 

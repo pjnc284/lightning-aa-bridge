@@ -147,7 +147,7 @@ void TripLog::finish(Open& o, const obd::Snapshot*, int64_t wall_s, const char* 
     } else {
         if (r.charge_s < 60) return;
         if (r.kwh_by_soc > 1.0 && r.kwh_pack < 0.2 * r.kwh_by_soc) r.flags |= F_SIGN_SUSPECT;     // the counter says energy went in, the integral says it did not
-        if (r.soc_end >= 0 && r.soc_target > 0 && r.soc_end >= r.soc_target - 1.0 && !strcmp(reason, "unplugged")) r.end_reason = "complete";
+        if (r.soc_end >= 0 && r.soc_target > 0 && r.soc_end >= r.soc_target - 1.0 && (!strcmp(reason, "unplugged") || !strcmp(reason, "closed"))) r.end_reason = "complete";
     }
     if (r.coverage < 0.5) r.flags |= F_LOW_COVERAGE;
     done_.push_back(std::move(r));
@@ -298,6 +298,15 @@ bool TripLog::endTrip(int64_t wall_s) {
     if (!trip_.active) return false;
     finish(trip_, nullptr, wall_s, "ended", last_now_);
     move_ticks_ = 0;                                                      // still rolling: a new trip starts after the usual 3 s of movement
+    return true;
+}
+
+bool TripLog::endCharge(int64_t wall_s) {
+    if (!charge_.active) return false;
+    // It ends at its last reading: for a held charge (the truck went quiet) that is when the truck went quiet, and its end time was set then (also when it was held
+    // in an earlier boot, whose monotonic clock means nothing now), so the wall clock is not used again.
+    finish(charge_, nullptr, charge_.held ? 0 : wall_s, "closed", charge_.r.end_mono_ms);
+    charge_.held = false; unplug_since_ = done_since_ = fault_since_ = asleep_since_ = stop_since_ = 0;
     return true;
 }
 

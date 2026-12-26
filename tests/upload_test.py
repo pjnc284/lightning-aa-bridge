@@ -83,10 +83,10 @@ class Base(unittest.TestCase):
         c.commit()
         c.close()
 
-    def run_up(self, **env):
+    def run_up(self, *args, **env):
         e = dict(os.environ, AA_TELEMETRY_CONF=os.path.join(self.d, "telemetry.conf"), AA_DB=self.db, AA_STATUS_FILE=os.path.join(self.d, "status.json"),
                  AA_LOG=os.path.join(self.d, "up.log"), AA_NMCLI=os.path.join(self.d, "nmcli"), AA_MAIN_CONF=os.path.join(self.d, "none.conf"), **env)
-        subprocess.run([sys.executable, UP], env=e, check=True, timeout=60)
+        subprocess.run([sys.executable, UP, *args], env=e, check=True, timeout=60)
         return open(e["AA_LOG"]).read() if os.path.exists(e["AA_LOG"]) else ""
 
     def state(self):
@@ -155,6 +155,9 @@ class Upload(Base):
         self.mk("t3", wall_end=now + 4 * 3600 + 10); self.conf(extra="hold_s=60")              # hold_s shortens or (0) removes the hold
         self.run_up(AA_NOW=str(now + 4 * 3600 + 20)); self.assertEqual(self.pending(), ["t3"])
         self.run_up(AA_NOW=str(now + 4 * 3600 + 80)); self.assertEqual(self.pending(), [])
+        self.mk("t4", wall_end=now + 4 * 3600 + 90); self.conf()                                # --now (aa-bridge-close): the newest record goes without waiting
+        self.run_up(AA_NOW=str(now + 4 * 3600 + 100)); self.assertEqual(self.pending(), ["t4"])
+        self.run_up("--now", AA_NOW=str(now + 4 * 3600 + 100)); self.assertEqual(self.pending(), [])
 
     def test_undated_records_wait_for_the_bridge_to_date_them(self):
         now = 1800000000
