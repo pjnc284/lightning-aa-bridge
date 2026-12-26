@@ -1181,6 +1181,41 @@ int main() {
             In d; d.chg = obd::CHG_DONE; d.pack_fresh = false; d.kwh = 90; d.soc = 80; s.go(d, 3);
             CHECK(s.done.size() == 1 && s.done[0].end_reason == "complete");
         }
+        {   // at the target: the battery % reached the charge target and charging stopped for 60 s -> "complete", ended when it stopped charging
+            Sim s; In c = charging(70); c.soc = 79.5; c.soc_target = 80; s.go(c, 300);
+            In d; d.chg = obd::CHG_READY; d.cable = true; d.kw = 0; d.soc = 80; d.soc_target = 80; d.evse_a = 0; s.go(d, 59);
+            CHECK(s.done.empty() && s.log.chargeOpen());
+            const int64_t stop_wall = s.wall - 59;
+            s.go(d, 3);
+            CHECK(s.done.size() == 1 && !s.log.chargeOpen());
+            if (s.done.size() == 1) { const Record& r = s.done[0]; CHECK(r.end_reason == "complete" && r.session == 0 && std::llabs(r.end_wall_s - stop_wall) <= 1 && near(r.charge_s, 300, 3)); }
+            // ... then the truck warms the pack from the station, plugged in and not charging: a conditioning session of its own
+            In e = d; e.evse_a = 20; e.thermal = obd::THM_HEAT; e.heater = 4.5; s.go(e, 29);
+            CHECK(!s.log.condOpen()); s.go(e, 2); CHECK(s.log.condOpen() && !s.log.chargeOpen());
+            s.go(e, 600);
+            CHECK(s.log.checkpoint().find("session=1") != std::string::npos);
+            In f = d; f.thermal = 0; f.heater = 0; s.go(f, 299); CHECK(s.log.condOpen());
+            s.go(f, 2); CHECK(!s.log.condOpen() && s.done.size() == 2);
+            if (s.done.size() == 2) {
+                const Record& k = s.done[1];
+                CHECK(k.kind == Record::CHARGE && k.session == 1 && k.end_reason == "done" && k.id.find("-p") != std::string::npos);
+                CHECK(near(k.kwh_wall, 240.0 * 20 / 1000 * 600 / 3600, 0.02) && near(k.kwh_heater, 4.5 * 600 / 3600, 0.02) && near(k.heat_s, 600, 3));
+                CHECK(near(k.duration_s(), 630, 3));                                                   // from the start of the 30 s candidate to the last draw
+                Record a = s.done[0]; a.start_wall_s = 1; a.end_wall_s = 2; Record b = k; b.start_wall_s = 3;
+                CHECK(!canMerge(a, b, 14400));                                                         // never merged with the charge before it
+                Record b2 = k; b2.start_wall_s = k.end_wall_s + 60; Record a2 = k; CHECK(canMerge(a2, b2, 14400));   // two conditioning sessions do merge
+            }
+        }
+        {   // conditioning ends when charging starts again (a charge record takes over), and when unplugged
+            Sim s; In d; d.chg = obd::CHG_READY; d.cable = true; d.evse_a = 20; d.heater = 4.5; s.go(d, 300);
+            CHECK(s.log.condOpen() && !s.log.chargeOpen());
+            s.go(charging(70), 15);
+            CHECK(!s.log.condOpen() && s.log.chargeOpen() && s.done.size() == 1 && s.done[0].end_reason == "charging" && s.done[0].session == 1);
+            Sim u; u.go(d, 300); In un; un.evse_a = 0; u.go(un, 12);
+            CHECK(!u.log.condOpen() && u.done.size() == 1 && u.done[0].end_reason == "unplugged");
+            Sim q; q.go(d, 45); In w = d; w.evse_a = 0; w.heater = 0; q.go(w, 310);                    // too little to keep (under 2 min of drawing... and little energy)
+            CHECK(!q.log.condOpen());
+        }
         {   // the "close" command (aa-bridge-close): an open charge is finished at once as "closed"; a held one ends when the truck went quiet; at its target "complete"
             Sim s; s.go(charging(70), 300);
             CHECK(s.log.endCharge(s.wall) && !s.log.chargeOpen());
@@ -1192,6 +1227,9 @@ int main() {
             rec = q.log.drain(); CHECK(rec.size() == 1 && rec[0].end_reason == "closed" && rec[0].end_wall_s == quiet_end && rec[0].end_wall_s < q.wall - 800);
             Sim t; In c = charging(70); c.soc = 80; c.soc_target = 80; t.go(c, 120);
             CHECK(t.log.endCharge(t.wall)); rec = t.log.drain(); CHECK(rec.size() == 1 && rec[0].end_reason == "complete");
+            Sim w; w.go(charging(70), 300); In st; st.chg = obd::CHG_READY; st.cable = true; st.kw = 0; st.soc = 60; st.evse_a = 0; w.go(st, 120);   // stopped 2 min ago, target not reached
+            const int64_t w_stop = w.wall - 120;
+            CHECK(w.log.endCharge(w.wall)); rec = w.log.drain(); CHECK(rec.size() == 1 && rec[0].end_reason == "closed" && std::llabs(rec[0].end_wall_s - w_stop) <= 1);
         }
         {   // the Pi lost power while the truck was quiet: the next boot waits for the truck's answer, then finishes it on the wall clock
             Sim s; s.go(charging(70), 120); s.go(quiet(70), 900);
@@ -1288,7 +1326,11 @@ int main() {
         CHECK(r.curve.size() >= 16 && r.curve.size() <= 18);
         CHECK(near(r.precond_s, 120, 3));                                                             // thermal mode HEAT while driving
         CHECK(near(r.kwh_heater, 5.0 * 120 / 3600, 0.01));
+        CHECK(near(r.heat_s, 120, 3) && near(r.cool_s, 0, 1e-9));                                     // the thermal mode's time: HEAT, no cooling
         if (r.curve.size() >= 16) {
+            CHECK(near(r.curve[3].heat_f, 1, 1e-9) && near(r.curve[3].cool_f, 0, 1e-9) && near(r.curve.back().heat_f, 0, 1e-9));   // the profile: the share of each interval in HEAT
+            { const std::string ck2 = serializeRecord(r); Record b2; CHECK(parseRecord(ck2, b2) && near(b2.curve[3].heat_f, 1, 1e-3) && near(b2.heat_s, r.heat_s, 1e-6)); }
+            { Record o9; CHECK(parseRecord("kind=trip\nq=10,20.000,60.0,0.0556,0,60.0,-100000000.0,15.0,5.000\n", o9) && o9.curve.size() == 1 && o9.curve[0].heat_f < 0 && near(o9.curve[0].heater_kw, 5, 1e-9)); }   // a 9-field checkpoint
             const CurvePoint& p = r.curve[3]; const CurvePoint& q = r.curve.back();
             CHECK(near(p.kw, 20, 0.01) && near(p.kph, 60, 0.5) && near(p.heater_kw, 5, 0.01) && near(p.t_ext_c, 15, 1e-9) && p.alt_m <= ALT_NONE && p.est == 0);
             CHECK(near(q.kw, -10, 0.01) && near(q.kph, 90, 0.5) && near(q.heater_kw, 0, 1e-9) && near(q.t_ext_c, 5, 1e-9));   // regen: below zero

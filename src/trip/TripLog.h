@@ -6,7 +6,11 @@
 // timestamps and are saved even when wall_s is 0. Wall timestamps are optional
 // and can be reconstructed only when a trustworthy clock anchor exists for that boot.
 // Trip: starts after a few seconds of movement while not plugged in, ends when plugged in or after the truck goes to sleep.
-// Charge: starts when charging has held for 10 s, ends when unplugged, done, faulted, or stopped (plugged in, not charging, for 5 min). The two never overlap.
+// Charge: starts when charging has held for 10 s, ends when unplugged, done, at its target (the battery % reached the charge target and charging stopped, for 60 s),
+// faulted, or stopped (plugged in, not charging, for 5 min). The two never overlap.
+// Conditioning (a charge record with session = 1, kept apart from charging): plugged in, not charging, and power coming from the station (or the truck in its
+// PRE_COND charge state) for 30 s - keeping a cold pack warm, or departure-time warming of the battery and cabin. Ends when unplugged, when charging starts, after
+// 5 min with no power drawn, or when the truck goes to sleep. Never merged with a charge.
 // The truck stops answering about 15 min after it is locked, even while it charges (2026-12-23, two adapters). After 10 min of silence an open charge is HELD, not
 // finished: when the truck next answers (in this boot or after a power loss) the charge carries on if it still charges, or is finished with the end values read then.
 // Either way the energy over the quiet stretch is the rise of the truck's energy reading, and the record is flagged F_FILLED.
@@ -28,10 +32,11 @@ struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0
 // One point of a charge's curve or a trip's profile: seconds since the record began, the average pack power over the interval before it (kW; a charge:
 // + = into the pack, a trip: + = drawn from the pack, - = regen), the battery % (-1 unknown) and the energy so far (kWh; a charge: into the pack, a trip:
 // net used). est: 0 measured, 1 estimated (the stretch the truck was quiet, at the rate before it). Also, over the same interval: the average speed
-// (km/h; trips only), the GPS altitude at the point (m; trips only), the outside temperature (C) and the coolant heater's average power (kW).
-// Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0. No position: a profile is kept and sent whatever include_track says.
+// (km/h; trips only), the GPS altitude at the point (m; trips only), the outside temperature (C), the coolant heater's average power (kW), and the share of the
+// interval the battery's thermal mode was HEAT (heat_f) or one of the coolant (cooling) modes (cool_f), 0..1.
+// Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0, heat_f / cool_f < 0. No position: a profile is kept and sent whatever include_track says.
 constexpr double ALT_NONE = -1e8;
-struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1; };
+struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1; };
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
                       F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered
@@ -72,6 +77,8 @@ struct Record {
     // Winter detail (trips and charges)
     double t_max_start_c = -999, t_max_end_c = -999;   // the warmest battery module (4808, the "Pack max" reading) at the start and the end
     double kwh_heater = -1;                            // energy the coolant heater drew (48DE), -1 = never read
+    double heat_s = -1, cool_s = -1;                   // time the battery's thermal mode was HEAT / a coolant (cooling) mode, -1 = never read
+    double session = 0;                                // a charge record: 0 charging, 1 conditioning while plugged in (not charging: keeping the pack warm, departure warming)
     double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
     double coverage = 0;                          // fraction of the time with fresh pack power
     unsigned flags = 0;
@@ -105,6 +112,7 @@ public:
     std::vector<Record> drain();                // finished records since the last call (oldest first)
     bool tripOpen() const { return trip_.active; }
     bool chargeOpen() const { return charge_.active; }
+    bool condOpen() const { return cond_.active; }   // a plugged-in conditioning session is open
     Record currentTrip() const;                 // live statistics (a copy without the track); only meaningful while tripOpen()
     Record currentCharge() const;
 
@@ -135,15 +143,19 @@ private:
         // the charge curve: energy into the pack and the time it covers since the last point (only intervals with pack power data count)
         int64_t curve_at_ms = 0, curve_cov_ms = 0; double curve_kwh = 0; int curve_every_s = 0;
         double curve_dist_m = 0, curve_htr_kwh = 0; int64_t curve_htr_ms = 0;   // ... and over the same interval: distance (trips), the coolant heater's energy and the time it was read
+        int64_t curve_heat_ms = 0, curve_cool_ms = 0, curve_thm_ms = 0;           // ... the time in HEAT, in a cooling mode, and the time the thermal mode was read
+        int64_t last_chg_ms = 0;                                                  // a charge: the last tick it was charging (this boot; 0 = not known)
+        int64_t draw_ms = 0;                                                      // conditioning: the last tick power came from the station
     };
     Cfg cfg_;
-    Open trip_, charge_;
+    Open trip_, charge_, cond_;
     std::vector<Record> done_;
     int64_t last_now_ = 0, wall_valid_start_ = 0;
     // start candidates (debounce)
     int move_ticks_ = 0; int64_t chg_cand_since_ = 0; bool chg_cand_ = false;
     double cand_soc_ = -1, cand_kwh_ = -1, cand_tpack_ = -999, cand_odo_ = -1, cand_text_ = -999; int64_t cand_wall_ = 0;
-    int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0, stop_since_ = 0;
+    int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0, stop_since_ = 0, target_since_ = 0;
+    int64_t cond_cand_since_ = 0, cond_unplug_since_ = 0, cond_asleep_since_ = 0;   // conditioning: start candidate, unplugged, asleep
     // a held charge and the truck answers: 0 = keep waiting, 1 = it charges again (carry on with this tick), 2 = finished
     void trackPortV(Open& o, const obd::Snapshot& s);
     void curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v = nullptr);   // a charge curve or trip profile point once per interval
@@ -153,6 +165,9 @@ private:
     Open reopen(const Record& r, int64_t now_ms) const;          // live() backwards: the running sums from a checkpointed record
     void startTrip(const obd::Snapshot& s, int64_t wall_s);
     void startCharge(const obd::Snapshot& s, int64_t wall_s);
+    void startCond(const obd::Snapshot& s, int64_t wall_s);
+    void condTick(const obd::Snapshot& s, const vehicle::Snapshot* v, int64_t wall_s, int64_t dt, bool awake, bool plugged, bool charging);
+    static double wallKw(const obd::Snapshot& s);                // AC power from the station now (kW, onboard chargers), 0 when not read
     void feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt);
     void chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt);
     void finish(Open& o, const obd::Snapshot* s, int64_t wall_s, const char* reason, int64_t end_mono_ms);

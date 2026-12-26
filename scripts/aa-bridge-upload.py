@@ -86,12 +86,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 COMMON = ["coverage", "soc_start", "soc_end", "kwh_remaining_start", "kwh_remaining_end", "odo_start_km", "odo_end_km", "t_ext_start_c", "t_ext_end_c"]
 HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc_spread_end", "lv_v_min",
-          "t_max_start_c", "t_max_end_c", "kwh_heater"]   # added later: older rows hold null
+          "t_max_start_c", "t_max_end_c", "kwh_heater", "heat_s", "cool_s"]   # added later: older rows hold null
 FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points",
                             "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
                             "range_start_km", "range_end_km", "climb_m", "descent_m", "precond_s"] + HEALTH,
           "charge": COMMON + ["kwh_pack", "kwh_by_counter", "peak_kw", "avg_kw", "charge_s", "precond_s", "soc_target", "evse_v_avg", "evse_a_max", "t_pack_start_c", "t_pack_end_c",
-                              "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "place", "place_n"] + HEALTH}
+                              "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "place", "place_n", "session"] + HEALTH}   # session: 0 charging, 1 plugged-in conditioning
 
 
 def document(db, r, device, with_track):
@@ -106,7 +106,8 @@ def document(db, r, device, with_track):
     # a charge's curve, a trip's profile (no position: sent whatever include_track says, except the GPS altitude, which is left out with include_track=0).
     # kw: a charge + = into the pack; a trip + = drawn from it, - = regen. kwh: into the pack / net used so far. A database from before the profile lacks the later columns.
     cur = None
-    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"], ["t_s", "kw", "soc", "kwh", "est"]):
+    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"],
+                 ["t_s", "kw", "soc", "kwh", "est"]):
         try:
             pts = db.execute("SELECT %s FROM curve WHERE seq=? ORDER BY i" % ",".join(cols), (r["seq"],)).fetchall()
             cur = cols
@@ -114,7 +115,7 @@ def document(db, r, device, with_track):
         except sqlite3.OperationalError:
             pts = []
     if pts:
-        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2}
+        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2, "heat_f": 2, "cool_f": 2}
         keep = [i for i, c in enumerate(cur) if not (c == "alt_m" and not with_track) and not (r["kind"] == "charge" and c in ("kph", "alt_m"))
                 and (i < 5 or any(p[i] is not None for p in pts))]           # a later column with nothing in it is left out (a charge's curve reads as before)
         data["curve"] = {"columns": [cur[i] for i in keep],

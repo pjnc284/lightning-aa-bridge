@@ -257,7 +257,7 @@ void UiController::fillEnergyLocked(Model& m) const {
         bool live = false; const double mpk = tripAvgLocked(&live);
         if (mpk > 0 && kwh_ok) { Model::EnergyRow r; r.label = live ? "Range at this trip's average" : "Range at last trip's average"; r.value = f0(s.energy_kwh.v * mpk); r.unit = "mi   " + f1(mpk) + " mi/kWh"; m.energy_rows.push_back(r); }
         if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && kwh_ok) { Model::EnergyRow r; r.label = "Range at 15 mi average"; r.value = f0(s.energy_kwh.v * 1000.0 / cons_.avg15); r.unit = "mi   " + f1(1000.0 / cons_.avg15) + " mi/kWh"; m.energy_rows.push_back(r); }
-        for (const auto& c : trip_view_.recent) if (c.kind == trip::Record::CHARGE) {           // the newest finished charge
+        for (const auto& c : trip_view_.recent) if (c.kind == trip::Record::CHARGE && c.session < 0.5) {   // the newest finished charge (not a plugged-in conditioning session)
             Model::EnergyRow r; r.label = "Last charge"; r.value = tripWhen(c); m.energy_rows.push_back(r);
             Model::EnergyRow r2; r2.label = "   added"; r2.value = "+" + f1(c.kwh_pack); r2.unit = "kWh   " + chargeKind(c) + f0(c.soc_start) + " \xe2\x86\x92 " + f0(c.soc_end) + "%"; m.energy_rows.push_back(r2);
             break;
@@ -685,7 +685,8 @@ void UiController::fillTripsLocked(Model& m) const {
             const trip::Record& r = *sel; m.trip_detail = true;
             const bool live = r.end_reason == "in progress";
             m.trip_live_drive = live && r.kind == trip::Record::TRIP;
-            m.energy_big_a_label = r.kind == trip::Record::TRIP ? "Distance" : "Energy added";      // the date is a row below, not squeezed into the tile
+            const bool cond = r.kind == trip::Record::CHARGE && r.session > 0.5;                       // plugged-in conditioning: power from the station, not charging
+            m.energy_big_a_label = r.kind == trip::Record::TRIP ? "Distance" : cond ? "From the station" : "Energy added";      // the date is a row below, not squeezed into the tile
             row("Started", tripWhen(r));
             { const std::string f = flagsText(r.flags); if (!f.empty()) row("Notes", f, "", 2); }      // right under the date: the last rows are the ones that go when the screen is short
             if (r.kind == trip::Record::TRIP) {
@@ -700,6 +701,16 @@ void UiController::fillTripsLocked(Model& m) const {
                 if (r.t_max_start_c > -900) row("Pack max", fmtd("%.0f", r.t_max_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", (r.t_max_end_c > -900 ? r.t_max_end_c : r.t_max_start_c) * 9 / 5 + 32), "\xc2\xb0" "F");   // the warmest module, start and end
                 else if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", r.t_pack_max_c * 9 / 5 + 32), "\xc2\xb0" "F");                  // records from before: the highest pack reading
                 if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");                                          // only when it ran (winter)
+            } else if (cond) {
+                m.energy_big_a = r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) + " kWh" : std::string(dash); m.energy_big_b_label = "Pack temp";
+                m.energy_big_b = r.t_pack_start_c > -900 ? fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32) + "\xc2\xb0" "F" : std::string(dash);
+                row("Duration", durText(r.duration_s()));
+                if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");
+                if (r.heat_s > 30) row("Battery heating", durText(r.heat_s));
+                if (r.cool_s > 30) row("Battery cooling", durText(r.cool_s));
+                row("Into the pack", fmtd("%.2f", r.kwh_pack), "kWh");
+                row("Battery", fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end), "%");
+                if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", r.t_ext_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_ext_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
             } else {
                 m.energy_big_a = "+" + fmtd("%.1f", r.kwh_pack) + " kWh"; m.energy_big_b_label = "Battery"; m.energy_big_b = fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
                 row("Duration", durText(r.charge_s));
@@ -746,8 +757,10 @@ void UiController::fillTripsLocked(Model& m) const {
             tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + (r.start_wall_s > 1735689600 ? "since " + sinceText(r) : std::string("never reset"));
             m.trip_rows.push_back(std::move(tr)); continue;
         }
-        tr.title = std::string(r.kind == trip::Record::TRIP ? "Trip  " : "Charge  ") + tripWhen(r);
+        const bool cond = r.kind == trip::Record::CHARGE && r.session > 0.5;
+        tr.title = std::string(r.kind == trip::Record::TRIP ? "Trip  " : cond ? "Conditioning  " : "Charge  ") + tripWhen(r);
         if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
+        else if (cond) tr.summary = (r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) : std::string("-")) + " kWh from the station     " + durText(r.duration_s()) + (r.t_pack_start_c > -900 ? "     pack " + fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32) + "\xc2\xb0" "F" : std::string());
         else tr.summary = "+" + fmtd("%.1f", r.kwh_pack) + " kWh     " + chargeKind(r) + "peak " + fmtd("%.0f", r.peak_kw) + " kW     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
         tr.level = live ? 1 : (r.flags & (trip::F_SIGN_SUSPECT | trip::F_DIST_MISMATCH)) ? 2 : 0;
         m.trip_rows.push_back(std::move(tr));
