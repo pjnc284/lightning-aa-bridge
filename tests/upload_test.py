@@ -242,6 +242,22 @@ class Upload(Base):
             self.assertEqual((c1["data"]["kwh_pack"], c1["data"]["soc_target"], c1["data"]["evse_v_avg"], c1["end_reason"]), (31.234, 80.0, 240.0, "complete"))
             self.assertEqual(c1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est"])                     # the charge curve goes with the charge
             self.assertEqual(c1["data"]["curve"]["points"], [[30, 41.0, 21.0, 0.3, 0], [60, 42.0, None, 0.6, 0], [90, 43.0, 23.0, 0.9, 1]])
+            self.assertEqual(t1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"])   # the trip's profile
+            self.assertEqual(t1["data"]["curve"]["points"], [[10, 25.0, 80.0, 0.07, 0, 61.0, 120.5, 4.5, 3.2], [20, -8.0, 80.0, 0.14, 0, 62.0, None, 4.5, None]])
+        finally:
+            srv.shutdown()
+
+    @unittest.skipUnless(os.environ.get("AA_FIXTURE_DB"), "needs the database written by tripstore-test")
+    def test_profile_without_location(self):
+        shutil.copy(os.path.join(os.environ["AA_FIXTURE_DB"], "trips.db"), self.db)
+        data = os.path.join(self.d, "received")
+        srv = serve(receiver.make_handler(b"averysecrettoken0123456789", data))
+        try:
+            self.conf(url="http://127.0.0.1:%d" % srv.server_port, token="averysecrettoken0123456789", extra="include_track=0")
+            self.run_up()
+            t1 = json.load(open(os.path.join(data, "trip", "abcd1234-1.json")))
+            self.assertNotIn("track", t1["data"])                                                                      # no position...
+            self.assertEqual(t1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "kph", "t_ext_c", "heater_kw"])   # ...and no altitude; the rest of the profile goes
         finally:
             srv.shutdown()
 

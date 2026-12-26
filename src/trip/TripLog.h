@@ -25,9 +25,13 @@ namespace trip {
 struct PlaceDef { int kind = 1; double lat = 0, lon = 0, radius_m = 150; };   // kind: 1 home, 2 work
 
 struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0; };
-// One point of a charge's curve: seconds since the charge began, the average power into the pack over the interval before it (kW, + = into the pack),
-// the battery % (-1 unknown) and the energy into the pack so far (kWh). est: 0 measured, 1 estimated (the stretch the truck was quiet, at the rate before it)
-struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; };
+// One point of a charge's curve or a trip's profile: seconds since the record began, the average pack power over the interval before it (kW; a charge:
+// + = into the pack, a trip: + = drawn from the pack, - = regen), the battery % (-1 unknown) and the energy so far (kWh; a charge: into the pack, a trip:
+// net used). est: 0 measured, 1 estimated (the stretch the truck was quiet, at the rate before it). Also, over the same interval: the average speed
+// (km/h; trips only), the GPS altitude at the point (m; trips only), the outside temperature (C) and the coolant heater's average power (kW).
+// Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0. No position: a profile is kept and sent whatever include_track says.
+constexpr double ALT_NONE = -1e8;
+struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1; };
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
                       F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered
@@ -45,7 +49,7 @@ struct Record {
     double kwh_pack = 0, kwh_by_soc = 0;          // charge: energy into the pack (integral) and the change of the truck's energy_kwh counter
     double soc_start = -1, soc_end = -1, soc_target = -1;
     double kwh_rem_start = -1, kwh_rem_end = -1;
-    double max_kph = 0, peak_kw = 0, avg_kw = 0, charge_s = 0, precond_s = 0;
+    double max_kph = 0, peak_kw = 0, avg_kw = 0, charge_s = 0, precond_s = 0;   // precond_s: a charge: the pack conditioned while not charging; a trip: the pack heated or cooled while driving
     double evse_v_avg = 0, evse_a_max = 0;
     double t_ext_start_c = -999, t_ext_end_c = -999, t_pack_start_c = -999, t_pack_end_c = -999, t_pack_max_c = -999;
     // Trip detail (-1 / -999 = never measured; uploaded as null). Totals only: nothing here is a location.
@@ -73,7 +77,7 @@ struct Record {
     unsigned flags = 0;
     std::string end_reason;                       // trip: plugged | asleep | power-off | ended | power-loss; charge: complete | unplugged | stopped | fault | power-loss
     std::vector<Point> track;                     // trips: about one point per track_interval_s
-    std::vector<CurvePoint> curve;                // charges: the charge curve, one point per curve interval (30 s, doubled each time it reaches max_curve_points)
+    std::vector<CurvePoint> curve;                // charges: the charge curve, one point per curve interval (30 s, doubled each time it reaches max_curve_points); trips: the profile (10 s)
     double duration_s() const { return (end_mono_ms - start_mono_ms) / 1000.0; }
     double net_kwh() const { return kwh_out - kwh_regen; }
     double mi_per_kwh() const;                    // 0 when it cannot be computed (no net energy)
@@ -89,6 +93,7 @@ public:
         size_t max_track_points = 20000;
         int curve_interval_s = 30;      // a charge curve point every 30 s...
         size_t max_curve_points = 1500; // ...thinned to every 60 s, 120 s ... past this (12.5 h at 30 s)
+        int trip_curve_interval_s = 10; // a trip profile point every 10 s (thinned the same way: past 4 h it is every 20 s)
         std::string boot_id;            // identifies this boot (record ids, and which checkpoint belongs to whom)
         std::vector<PlaceDef> places;   // home and work locations, for a charge's place (none = unknown)
     };
@@ -128,6 +133,7 @@ private:
         double last_wall_kw = 0; int64_t pv_seen_at = 0, pv_hi_ms = 0, pv_lo_ms = 0;
         // the charge curve: energy into the pack and the time it covers since the last point (only intervals with pack power data count)
         int64_t curve_at_ms = 0, curve_cov_ms = 0; double curve_kwh = 0; int curve_every_s = 0;
+        double curve_dist_m = 0, curve_htr_kwh = 0; int64_t curve_htr_ms = 0;   // ... and over the same interval: distance (trips), the coolant heater's energy and the time it was read
     };
     Cfg cfg_;
     Open trip_, charge_;
@@ -139,7 +145,7 @@ private:
     int64_t plug_since_ = 0, unplug_since_ = 0, done_since_ = 0, fault_since_ = 0, asleep_since_ = 0, stop_since_ = 0;
     // a held charge and the truck answers: 0 = keep waiting, 1 = it charges again (carry on with this tick), 2 = finished
     void trackPortV(Open& o, const obd::Snapshot& s);
-    void curveTick(Open& o, const obd::Snapshot& s);           // a charge curve point once per interval
+    void curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v = nullptr);   // a charge curve or trip profile point once per interval
     int wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awake, bool plugged, bool charging, bool moving, bool state_ok);
 
     Record live(const Open& o, bool with_track) const;          // the record as it stands now, derived fields filled in

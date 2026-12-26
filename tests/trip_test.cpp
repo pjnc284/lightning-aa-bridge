@@ -23,7 +23,7 @@ struct In {
     double tpack = 25, text = 15, soc_target = 80, evse_v = 240, evse_a = 32;
     int chg = obd::CHG_NOT_READY, thermal = 0;
     bool awake = true, pack_fresh = true, new_pack = true, cable = false;
-    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN;   // the detail inputs: unset (NaN) = not answered
+    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN;   // the detail inputs: unset (NaN) = not answered
 };
 
 struct Sim {
@@ -76,7 +76,7 @@ struct Sim {
         set(s.thermal_mode, in.thermal);
         auto opt = [&](obd::Field& f, double v) { if (!std::isnan(v)) set(f, v); };
         opt(s.mod_v_min, in.cell_min); opt(s.mod_v_avg, in.cell_avg); opt(s.soc_spread, in.spread); opt(s.lv_v, in.lv);
-        opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc); opt(s.port_v, in.port_v);
+        opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc); opt(s.port_v, in.port_v); opt(s.heater_kw, in.heater);
 
         if (in.new_pack) last_pack = t;
 
@@ -1267,6 +1267,29 @@ int main() {
         for (size_t i = 1; i < r.curve.size(); ++i) CHECK(r.curve[i].t_s > r.curve[i - 1].t_s);
         CHECK(near(r.curve.back().kwh, r.kwh_pack, 10.0 * 125 / 3600) && near(r.curve.back().kw, 10, 0.01));   // within one (doubled) interval
         const std::string ck = serializeRecord(r); Record back; CHECK(parseRecord(ck, back) && back.curve.size() == r.curve.size() && back.curve.back().t_s == r.curve.back().t_s);
+    }
+
+    {   // ---- a trip's profile: a point every 10 s with the power, speed, outside temperature and heater over the interval; the battery heating time
+        Sim s; In a = driving(60, 20); a.thermal = obd::THM_HEAT; a.heater = 5; s.go(a, 120);
+        In b = driving(90, -10); b.heater = 0; b.text = 5; s.go(b, 60);
+        const Record r = s.log.currentTrip();
+        CHECK(r.curve.size() >= 16 && r.curve.size() <= 18);
+        CHECK(near(r.precond_s, 120, 3));                                                             // thermal mode HEAT while driving
+        CHECK(near(r.kwh_heater, 5.0 * 120 / 3600, 0.01));
+        if (r.curve.size() >= 16) {
+            const CurvePoint& p = r.curve[3]; const CurvePoint& q = r.curve.back();
+            CHECK(near(p.kw, 20, 0.01) && near(p.kph, 60, 0.5) && near(p.heater_kw, 5, 0.01) && near(p.t_ext_c, 15, 1e-9) && p.alt_m <= ALT_NONE && p.est == 0);
+            CHECK(near(q.kw, -10, 0.01) && near(q.kph, 90, 0.5) && near(q.heater_kw, 0, 1e-9) && near(q.t_ext_c, 5, 1e-9));   // regen: below zero
+            CHECK(near(q.kwh, r.kwh_out - r.kwh_regen, 20.0 * 10 / 3600));                                // net used so far, within one interval
+            for (size_t i = 1; i < r.curve.size(); ++i) CHECK(r.curve[i].t_s - r.curve[i - 1].t_s == 10);
+            const std::string ck = serializeRecord(r); Record back;                                     // the checkpoint keeps it all
+            CHECK(parseRecord(ck, back) && back.curve.size() == r.curve.size() && near(back.curve[3].kph, 60, 0.1) && near(back.curve[3].heater_kw, 5, 0.001) && back.curve[3].alt_m <= ALT_NONE && near(back.precond_s, r.precond_s, 1e-6));
+            Record old; CHECK(parseRecord("kind=trip\nq=10,20.000,60.0,0.0556,0\n", old) && old.curve.size() == 1 && old.curve[0].kph < 0 && old.curve[0].heater_kw < 0);   // an older checkpoint's 5 fields
+            Record m2 = r; m2.start_wall_s = r.start_wall_s + 600; const Record m = mergeRecords(r, m2);                               // merged trips: b's profile after a's, energy counted on
+            CHECK(m.curve.size() == 2 * r.curve.size() && m.curve[r.curve.size()].t_s == r.curve[0].t_s + 600 && near(m.curve.back().kwh, q.kwh + r.net_kwh(), 1e-9) && near(m.precond_s, 2 * r.precond_s, 1e-9));
+        }
+        In c = driving(60, 20); c.thermal = 0; s.go(c, 30);                                                  // no heating: the time stops growing
+        CHECK(near(s.log.currentTrip().precond_s, r.precond_s, 1e-9));
     }
 
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :

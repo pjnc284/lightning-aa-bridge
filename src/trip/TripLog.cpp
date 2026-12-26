@@ -25,7 +25,7 @@ static double valOr(const obd::Field& f, int64_t now, int max_age, double dflt) 
 Record TripLog::live(const Open& o, bool with_track) const {
     Record r = o.r;
     if (r.kind == Record::TRIP) {
-        r.dist_km = o.dist_m / 1000.0;
+        r.dist_km = o.dist_m / 1000.0; r.precond_s = o.pre_ms / 1000.0;
     } else {
         r.kwh_pack = o.net_kwh_in;
         r.charge_s = o.chg_ms / 1000.0; r.precond_s = o.pre_ms / 1000.0;
@@ -60,6 +60,7 @@ void TripLog::startTrip(const obd::Snapshot& s, int64_t wall_s) {
     r.t_pack_start_c = r.t_pack_end_c = r.t_pack_max_c = r.t_pack_min_c = valOr(s.t_pack, now, 60000, -999);
     r.t_max_start_c = r.t_max_end_c = valOr(s.t_max, now, 60000, -999);
     o.last_tick_ms = now; o.last_point_ms = now - 1000LL * cfg_.track_interval_s;
+    o.curve_at_ms = now; o.curve_every_s = cfg_.trip_curve_interval_s;
     o.dist_m = 3.0 * (s.speed_mps.fresh(now, 5000) ? s.speed_mps.v : 0.0);
     trip_ = o; asleep_since_ = plug_since_ = 0;
 }
@@ -94,7 +95,10 @@ void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt) {
     // the warmest module: the first reading is the start (the truck may answer a little after the trip began), the latest the end
     if (s.t_max.fresh(now, 60000)) { r.t_max_end_c = s.t_max.v; if (r.t_max_start_c <= -900) r.t_max_start_c = s.t_max.v; }
     // the coolant heater's energy: its power held over the step, only while it is read (every 5 s)
-    if (step && s.heater_kw.fresh(now, 15000)) r.kwh_heater = std::max(0.0, r.kwh_heater) + std::max(0.0, s.heater_kw.v) * (double)dt / 3600000.0;
+    if (step && s.heater_kw.fresh(now, 15000)) {
+        const double e = std::max(0.0, s.heater_kw.v) * (double)dt / 3600000.0;
+        r.kwh_heater = std::max(0.0, r.kwh_heater) + e; o.curve_htr_kwh += e; o.curve_htr_ms += dt;
+    }
     // the pack's health: the worst seen, the spread at the end
     if (s.mod_v_min.fresh(now, 40000) && s.mod_v_min.v > 1) {
         r.cell_v_min = r.cell_v_min > 0 ? std::min(r.cell_v_min, s.mod_v_min.v) : s.mod_v_min.v;
@@ -111,7 +115,7 @@ void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt) {
             const int64_t delta = s.pack_kw.at_ms - o.last_pack_at;
             if (delta <= cfg_.max_gap_ms) {
                 const double pm = (o.last_kw + p) / 2.0, h = (double)delta / 3600000.0;
-                if (!charge) { if (pm > 0) r.kwh_out += pm * h; else r.kwh_regen += -pm * h; if (o.standing) r.kwh_stopped += pm * h; }
+                if (!charge) { if (pm > 0) r.kwh_out += pm * h; else r.kwh_regen += -pm * h; if (o.standing) r.kwh_stopped += pm * h; o.curve_kwh += pm * h; o.curve_cov_ms += delta; }
                 else { o.net_kwh_in += -pm * h; o.curve_kwh += -pm * h; o.curve_cov_ms += delta; }
                 o.covered_ms += delta;
             }
@@ -248,27 +252,39 @@ int TripLog::wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awak
     return 2;
 }
 
-void TripLog::curveTick(Open& o, const obd::Snapshot& s) {
-    const int64_t now = s.now_ms; Record& r = o.r;
-    if (o.curve_every_s <= 0) o.curve_every_s = cfg_.curve_interval_s;
+void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v) {
+    const int64_t now = s.now_ms; Record& r = o.r; const bool trip = r.kind == Record::TRIP;
+    if (o.curve_every_s <= 0) o.curve_every_s = trip ? cfg_.trip_curve_interval_s : cfg_.curve_interval_s;
     if (!o.curve_at_ms) o.curve_at_ms = now;
     const int64_t span = now - o.curve_at_ms;
     if (span < 1000LL * o.curve_every_s) return;
     if (o.curve_cov_ms * 3 >= span) {                                    // a third of the interval had pack power: a point (else a gap: the drawing shows "no data")
         CurvePoint p; p.t_s = (int)((std::min(now, std::max(o.last_pack_at, o.curve_at_ms)) - r.start_mono_ms) / 1000);   // at the last reading it covers (the truck may have gone quiet within the interval)
         p.kw = o.curve_kwh / ((double)o.curve_cov_ms / 3600000.0);
-        p.soc = valOr(s.soc, now, 10000, -1); p.kwh = o.net_kwh_in;
+        p.soc = valOr(s.soc, now, 10000, -1); p.kwh = trip ? r.kwh_out - r.kwh_regen : o.net_kwh_in;
+        if (trip) {
+            p.kph = o.curve_dist_m / ((double)span / 1000.0) * 3.6;
+            if (v && v->alt_m.fresh(now, 10000)) p.alt_m = v->alt_m.v;
+        }
+        p.t_ext_c = valOr(s.t_ext, now, 300000, -999);
+        if (o.curve_htr_ms * 3 >= span) p.heater_kw = o.curve_htr_kwh / ((double)o.curve_htr_ms / 3600000.0);
         r.curve.push_back(p);
-        if (r.curve.size() > cfg_.max_curve_points) {                    // a very long charge: every two points become one, and the interval doubles
+        if (r.curve.size() > cfg_.max_curve_points) {                    // a very long record: every two points become one, and the interval doubles
             std::vector<CurvePoint> t; t.reserve(r.curve.size() / 2 + 1);
             for (size_t i = 0; i < r.curve.size(); i += 2) {
-                if (i + 1 < r.curve.size() && r.curve[i].est == r.curve[i + 1].est) { CurvePoint q = r.curve[i + 1]; q.kw = (r.curve[i].kw + q.kw) / 2; t.push_back(q); }
+                if (i + 1 < r.curve.size() && r.curve[i].est == r.curve[i + 1].est) {
+                    const CurvePoint& a = r.curve[i]; CurvePoint q = r.curve[i + 1];
+                    auto avg = [](double x, double y, bool okx, bool oky) { return okx && oky ? (x + y) / 2 : okx ? x : y; };
+                    q.kw = (a.kw + q.kw) / 2;
+                    q.kph = avg(a.kph, q.kph, a.kph >= 0, q.kph >= 0); q.heater_kw = avg(a.heater_kw, q.heater_kw, a.heater_kw >= 0, q.heater_kw >= 0);
+                    t.push_back(q);
+                }
                 else { t.push_back(r.curve[i]); if (i + 1 < r.curve.size()) t.push_back(r.curve[i + 1]); }
             }
             r.curve.swap(t); o.curve_every_s *= 2;
         }
     }
-    o.curve_at_ms = now; o.curve_kwh = 0; o.curve_cov_ms = 0;
+    o.curve_at_ms = now; o.curve_kwh = 0; o.curve_cov_ms = 0; o.curve_dist_m = 0; o.curve_htr_kwh = 0; o.curve_htr_ms = 0;
 }
 
 void TripLog::trackPortV(Open& o, const obd::Snapshot& s) {
@@ -332,7 +348,8 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         o.standing = speed <= 1.0;
         feed(o, s, false, dt);
         if (dt > 0 && dt <= cfg_.max_gap_ms) {
-            o.dist_m += speed * ((double)dt / 1000.0);
+            o.dist_m += speed * ((double)dt / 1000.0); o.curve_dist_m += speed * ((double)dt / 1000.0);
+            if (s.preconditioning()) o.pre_ms += dt;                   // the battery heated or cooled on the way (thermal mode HEAT or coolant conditioning)
             if (speed > 1.0) o.r.moving_s += dt / 1000.0;
             if (speed * 3.6 >= 96.56) o.r.fast_s += dt / 1000.0;
         }
@@ -345,6 +362,7 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         }
         o.r.max_kph = std::max(o.r.max_kph, speed * 3.6);
         o.r.end_mono_ms = now; if (wall_s > 0) o.r.end_wall_s = wall_s;
+        curveTick(o, s, v);
         if (v && v->lat.fresh(now, 10000) && v->lon.fresh(now, 10000) && now - o.last_point_ms >= 1000LL * cfg_.track_interval_s) {
             if (o.r.track.size() < cfg_.max_track_points) {
                 Point p; p.t_s = (int)((now - o.r.start_mono_ms) / 1000); p.lat = v->lat.v; p.lon = v->lon.v;
@@ -379,7 +397,7 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         Open& o = charge_;
         feed(o, s, true, dt);
         chargeDetail(o, s, v, charging, dt);
-        curveTick(o, s);
+        curveTick(o, s, v);
         if (charging && dt > 0 && dt <= cfg_.max_gap_ms) o.chg_ms += dt;
         else if (!charging && s.preconditioning() && dt > 0 && dt <= cfg_.max_gap_ms) o.pre_ms += dt;
         if (s.evse_v.fresh(now, 30000)) { o.evse_v_sum += s.evse_v.v; ++o.evse_v_n; }
@@ -447,8 +465,10 @@ Record mergeRecords(const Record& a, const Record& b) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
         m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
         m.climb_m = sum(a.climb_m, b.climb_m); m.descent_m = sum(a.descent_m, b.descent_m);
+        m.precond_s = a.precond_s + b.precond_s;
         const int shift = (int)(b.start_wall_s - a.start_wall_s);
         for (Point p : b.track) { p.t_s += shift; m.track.push_back(p); }
+        for (CurvePoint p : b.curve) { p.t_s += shift; p.kwh += a.net_kwh(); m.curve.push_back(p); }   // the profile: b's after a's, its energy counted on
     } else {
         m.kwh_pack = a.kwh_pack + b.kwh_pack; m.charge_s = a.charge_s + b.charge_s; m.precond_s = a.precond_s + b.precond_s;
         m.evse_v_avg = m.charge_s > 0 ? (a.evse_v_avg * a.charge_s + b.evse_v_avg * b.charge_s) / m.charge_s : a.evse_v_avg;
@@ -507,7 +527,7 @@ std::string serializeRecord(const Record& r) {
     kv("coverage", g(r.coverage)); kv("flags", std::to_string(r.flags)); kv("end_reason", r.end_reason);
     for (const XField& f : XFIELDS) kv(f.key, g(r.*(f.p)));
     for (const Point& p : r.track) { char b[160]; std::snprintf(b, sizeof b, "p=%d,%.7f,%.7f,%.1f,%.1f,%.0f\n", p.t_s, p.lat, p.lon, p.alt_m, p.kph, p.hdg); o += b; }
-    for (const CurvePoint& p : r.curve) { char b[120]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d\n", p.t_s, p.kw, p.soc, p.kwh, p.est); o += b; }
+    for (const CurvePoint& p : r.curve) { char b[200]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw); o += b; }
     return o;
 }
 
@@ -534,7 +554,8 @@ bool parseRecord(const std::string& text, Record& r) {
         else if (k == "coverage") out.coverage = d(v); else if (k == "flags") out.flags = (unsigned)i64(v); else if (k == "end_reason") out.end_reason = v;
         else if ([&] { for (const XField& f : XFIELDS) if (k == f.key) { out.*(f.p) = d(v); return true; } return false; }()) {}
         else if (k == "p") { Point p; if (std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.lat, &p.lon, &p.alt_m, &p.kph, &p.hdg) == 6) out.track.push_back(p); }
-        else if (k == "q") { CurvePoint p; if (std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est) == 5) out.curve.push_back(p); }
+        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw);
+                             if (n == 5 || n == 9) out.curve.push_back(p); }   // 5: a checkpoint from before the profile fields
     }
     if (!kind) return false;
     r = std::move(out);
@@ -554,17 +575,18 @@ TripLog::Open TripLog::reopen(const Record& r, int64_t now_ms) const {
     o.covered_ms = (int64_t)std::llround(std::clamp(r.coverage, 0.0, 1.0) * (double)elapsed);
     o.last_tick_ms = now_ms; o.last_point_ms = r.end_mono_ms;       // last_pack_at stays 0: the first new power sample after the gap starts a fresh integration
     if (r.t_ext_avg_c > -900) { o.t_ext_ms = (double)elapsed; o.t_ext_sum = r.t_ext_avg_c * o.t_ext_ms; }
+    o.pre_ms = (int64_t)std::llround(r.precond_s * 1000.0);
+    o.curve_at_ms = now_ms; o.curve_every_s = r.kind == Record::TRIP ? cfg_.trip_curve_interval_s : cfg_.curve_interval_s;   // the interval: doubled for each thinning a long record had (from its spacing)
+    if (r.curve.size() >= 3) {                                               // the median spacing (the quiet stretches would inflate an average)
+        std::vector<int> d; for (size_t i = 1; i < r.curve.size(); ++i) d.push_back(r.curve[i].t_s - r.curve[i - 1].t_s);
+        std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+        while (o.curve_every_s * 2 <= d[d.size() / 2] * 5 / 4 && o.curve_every_s * 2 <= d[d.size() / 2] + 5) o.curve_every_s *= 2;
+    }
     if (r.kind == Record::TRIP) o.dist_m = r.dist_km * 1000.0;
     else {
-        o.net_kwh_in = r.kwh_pack; o.chg_ms = (int64_t)std::llround(r.charge_s * 1000.0); o.pre_ms = (int64_t)std::llround(r.precond_s * 1000.0);
+        o.net_kwh_in = r.kwh_pack; o.chg_ms = (int64_t)std::llround(r.charge_s * 1000.0);
         if (r.evse_v_avg > 0) { o.evse_v_n = std::max<int64_t>(1, (int64_t)std::llround(elapsed / 1000.0)); o.evse_v_sum = r.evse_v_avg * (double)o.evse_v_n; }   // one reading a second
         if (r.evse_a_avg > 0 && o.chg_ms > 0) { o.evse_a_ms = (double)o.chg_ms; o.evse_a_sum = r.evse_a_avg * o.evse_a_ms; }
-        o.curve_at_ms = now_ms; o.curve_every_s = cfg_.curve_interval_s;           // the curve's interval: doubled for each thinning a long charge had (from its spacing)
-        if (r.curve.size() >= 3) {                                               // the median spacing (the quiet stretches would inflate an average)
-            std::vector<int> d; for (size_t i = 1; i < r.curve.size(); ++i) d.push_back(r.curve[i].t_s - r.curve[i - 1].t_s);
-            std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
-            while (o.curve_every_s * 2 <= d[d.size() / 2] * 5 / 4 && o.curve_every_s * 2 <= d[d.size() / 2] + 5) o.curve_every_s *= 2;
-        }
     }
     return o;
 }

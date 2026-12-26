@@ -89,7 +89,7 @@ HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc
           "t_max_start_c", "t_max_end_c", "kwh_heater"]   # added later: older rows hold null
 FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points",
                             "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
-                            "range_start_km", "range_end_km", "climb_m", "descent_m"] + HEALTH,
+                            "range_start_km", "range_end_km", "climb_m", "descent_m", "precond_s"] + HEALTH,
           "charge": COMMON + ["kwh_pack", "kwh_by_counter", "peak_kw", "avg_kw", "charge_s", "precond_s", "soc_target", "evse_v_avg", "evse_a_max", "t_pack_start_c", "t_pack_end_c",
                               "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "place", "place_n"] + HEALTH}
 
@@ -103,14 +103,22 @@ def document(db, r, device, with_track):
         if pts:
             data["track"] = {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"],
                              "points": [[p[0], round(p[1], 7), round(p[2], 7), round(p[3], 1), round(p[4], 1), round(p[5])] for p in pts]}
-    if r["kind"] == "charge":
-        try:                                                        # the charge curve (no location: sent whatever include_track says); a database from before it has no curve table
-            pts = db.execute("SELECT t_s,kw,soc,kwh,est FROM curve WHERE seq=? ORDER BY i", (r["seq"],)).fetchall()
+    # a charge's curve, a trip's profile (no position: sent whatever include_track says, except the GPS altitude, which is left out with include_track=0).
+    # kw: a charge + = into the pack; a trip + = drawn from it, - = regen. kwh: into the pack / net used so far. A database from before the profile lacks the later columns.
+    cur = None
+    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"], ["t_s", "kw", "soc", "kwh", "est"]):
+        try:
+            pts = db.execute("SELECT %s FROM curve WHERE seq=? ORDER BY i" % ",".join(cols), (r["seq"],)).fetchall()
+            cur = cols
+            break
         except sqlite3.OperationalError:
             pts = []
-        if pts:
-            data["curve"] = {"columns": ["t_s", "kw", "soc", "kwh", "est"],
-                             "points": [[p[0], round(p[1], 2), None if p[2] is None else round(p[2], 1), round(p[3], 3), p[4]] for p in pts]}
+    if pts:
+        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2}
+        keep = [i for i, c in enumerate(cur) if not (c == "alt_m" and not with_track) and not (r["kind"] == "charge" and c in ("kph", "alt_m"))
+                and (i < 5 or any(p[i] is not None for p in pts))]           # a later column with nothing in it is left out (a charge's curve reads as before)
+        data["curve"] = {"columns": [cur[i] for i in keep],
+                         "points": [[p[i] if p[i] is None or cur[i] not in nd else round(p[i], nd[cur[i]]) for i in keep] for p in pts]}
     return {"v": 1, "id": r["id"], "kind": r["kind"], "device": device, "boot_id": r["boot_id"], "seq": r["seq"], "units": "si",
             "start_mono_s": r["start_mono_ms"] // 1000, "duration_s": round((r["end_mono_ms"] - r["start_mono_ms"]) / 1000),
             "wall_start": r["wall_start"], "wall_end": r["wall_end"], "wall_est": bool(r["wall_est"]), "truncated": bool(r["flags"] & 2),

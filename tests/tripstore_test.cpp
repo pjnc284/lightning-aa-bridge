@@ -31,6 +31,7 @@ static Record mkTrip(int i, int points = 0) {
     r.odo_start_km = 12345; r.odo_end_km = 12357; r.t_ext_start_c = 15.5; r.t_ext_end_c = 17; r.t_pack_max_c = 31.4; r.coverage = 0.97; r.max_kph = 104.3; r.flags = 4;
     r.end_reason = "parked";
     for (int k = 0; k < points; ++k) { Point p; p.t_s = k * 2; p.lat = 37.0 + k * 1e-5; p.lon = -122.0 - k * 1e-5; p.alt_m = 12.3; p.kph = 50.5; p.hdg = 90; r.track.push_back(p); }
+    for (int k = 1; k <= 2; ++k) { CurvePoint p; p.t_s = 10 * k; p.kw = k == 1 ? 25 : -8; p.soc = 80; p.kwh = 0.07 * k; p.kph = 60 + k; p.alt_m = k == 1 ? 120.5 : ALT_NONE; p.t_ext_c = 4.5; p.heater_kw = k == 1 ? 3.2 : -1; r.curve.push_back(p); }   // the profile
     return r;
 }
 static Record mkCharge(int i) {
@@ -62,7 +63,10 @@ int main(int argc, char** argv) {
         {   // the charge's curve: stored (no telemetry needed: it has no location), read back from the database after the reopen; recent() carries none
             std::vector<CurvePoint> cv; CHECK(c.curve.empty() && s.curve("abcd1234-c1", cv) && cv.size() == 3);
             if (cv.size() == 3) CHECK(cv[0].t_s == 30 && near(cv[0].kw, 41, 1e-9) && near(cv[0].soc, 21, 1e-9) && cv[1].soc == -1 && near(cv[2].kwh, 0.9, 1e-9) && cv[2].est == 1 && cv[0].est == 0);
-            CHECK(!s.curve("abcd1234-1", cv));
+            if (cv.size() == 3) CHECK(cv[0].kph < 0 && cv[0].alt_m <= ALT_NONE && cv[0].t_ext_c <= -900 && cv[0].heater_kw < 0);   // a charge: none of the profile's fields
+            CHECK(s.curve("abcd1234-1", cv) && cv.size() == 2);                                                                 // a trip's profile, kept whatever the telemetry says
+            if (cv.size() == 2) CHECK(near(cv[0].kw, 25, 1e-9) && near(cv[0].kph, 61, 1e-9) && near(cv[0].alt_m, 120.5, 1e-9) && near(cv[0].heater_kw, 3.2, 1e-9) && near(cv[1].kw, -8, 1e-9)
+                                      && cv[1].alt_m <= ALT_NONE && cv[1].heater_kw < 0 && near(cv[1].t_ext_c, 4.5, 1e-9));
         }
         s.append(mkTrip(9)); CHECK(s.recent(1)[0].seq == 5);                                                                 // seq continues across the reopen
         CHECK(!s.append(mkTrip(9)) && s.recent(1)[0].seq == 6);                                                              // a duplicate id is refused by the database, the record is still shown
