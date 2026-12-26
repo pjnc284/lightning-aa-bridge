@@ -50,6 +50,11 @@ A journey's page shows the totals; each leg with its mi/kWh along the drive (dis
 the coolant heater's share, regen and outside temperature; the charge stops between the legs; the route (the GPS track drawn without map tiles, so nothing
 about it is sent anywhere); the battery % and pack temperature over the whole trip with the charging shaded; and the fast charges' power by battery %.
 
+Map background: by default the route is drawn on its own, and nothing is downloaded. Start the dashboard with `--map osm` to draw it over OpenStreetMap
+(or `--map https://.../{z}/{x}/{y}.png` for another tile server). The browser then downloads the map pictures for the area shown, so that server sees
+roughly where the trip went; the track itself is not sent. Mind the server's usage policy (OpenStreetMap's is fine for a personal dashboard, with the credit
+shown on the map).
+
 Town names need a GeoNames city list, looked up locally: download `cities15000.zip` from https://download.geonames.org/export/dump/, unzip it, and start
 the dashboard with `--places cities15000.txt`. Without it the legs are numbered.
 

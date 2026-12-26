@@ -98,6 +98,7 @@ class Grouping(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
             for i, (n, la, lo, a1) in enumerate([("Startville", 35.01, -80.0, "NC"), ("Midtown", 36.0, -79.02, "NC"), ("Endburg", 37.0, -78.0, "VA")]):
                 f.write("\t".join([str(i), n, n, "", str(la), str(lo), "P", "PPL", "US", "", a1] + [""] * 8) + "\n")
+            f.write("\t".join(["9", "Old Mill Cemetery", "x", "", "36.0001", "-79.0", "S", "CMTY", "US", "", "NC"] + [""] * 8) + "\n")   # not a town: never a name
         try:
             j = self.build(road(), places=journeys.Places(f.name))[0]
         finally:
@@ -193,6 +194,24 @@ class Sample(unittest.TestCase):
                 self.assertEqual(post("nonsense"), 400)
             finally:
                 srv.shutdown()
+
+
+class MapOption(unittest.TestCase):
+    def test_tile_url(self):
+        import dashboard
+        self.assertIsNone(dashboard.tile_url(None))
+        self.assertEqual(dashboard.tile_url("osm"), "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+        self.assertEqual(dashboard.tile_url("https://tiles.example/{z}/{x}/{y}.png"), "https://tiles.example/{z}/{x}/{y}.png")
+        for bad in ("http://tiles.example/{z}/{x}/{y}.png", "https://tiles.example/{z}/{x}.png", "google"):
+            self.assertRaises(ValueError, dashboard.tile_url, bad)
+
+    def test_the_page_gets_the_tiles_only_when_asked(self):
+        import dashboard
+        self.assertIn("const TILES=null;", dashboard.journeys_page())
+        self.assertIn('const TILES="https://tile.openstreetmap.org/{z}/{x}/{y}.png";', dashboard.journeys_page(dashboard.tile_url("osm")))
+        page = dashboard.journeys_page("https://x.example/{z}/{x}/{y}</script><b>")
+        self.assertIn('const TILES="https://x.example/{z}/{x}/{y}\\u003c/script>\\u003cb>";', page)            # cannot end the script early
+        self.assertEqual(page.count("</script>"), 1)
 
 
 if __name__ == "__main__":

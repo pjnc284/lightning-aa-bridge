@@ -28,6 +28,9 @@ a{color:var(--series-1);text-decoration:none}a:hover{text-decoration:underline}
 .ccard .t{font-weight:650}.ccard .row{display:flex;gap:18px;flex-wrap:wrap;margin-top:3px}
 .badge{display:inline-block;border:1px dashed var(--text-secondary);border-radius:6px;padding:0 6px;font-size:12px;color:var(--text-secondary);margin-left:8px;vertical-align:1px}
 .note{background:var(--surface-1);border:1px dashed var(--text-secondary);border-radius:10px;padding:9px 14px;margin-bottom:14px;color:var(--text-secondary)}
+.map .tiles{opacity:.95}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .map .tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.85)}}
+:root[data-theme="dark"] .map .tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.85)}
 .legend{display:flex;gap:16px;align-items:center;font-size:12.5px;color:var(--text-secondary);margin:2px 0 6px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
 @media (max-width:1100px){.leg{grid-template-columns:1fr 1fr 1fr 1fr}.leg .spark{grid-column:1/-1}}
@@ -39,6 +42,7 @@ a{color:var(--series-1);text-decoration:none}a:hover{text-decoration:underline}
 <div class="tip" id="tip"></div>
 </div>
 <script>
+const TILES=/*TILES*/null;   // a map tile URL ({z}/{x}/{y}) when the dashboard was started with --map, else no background
 const KM=0.621371,F=c=>c*9/5+32,$=s=>document.querySelector(s),tip=$('#tip');
 const fmt=(v,d=1)=>v==null||!isFinite(v)?'\u2014':v.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
 const hm=s=>{if(!(s>0))return '\u2014';const mn=Math.round(s/60),h=Math.floor(mn/60),m=mn%60;return h?`${h} h ${m} min`:`${m} min`};
@@ -93,7 +97,7 @@ function detail(j){
   if(j.short_drives)rows+=`<div class="sub" style="margin-top:10px">+ ${j.short_drives} short drive${j.short_drives>1?'s':''}, ${fmt(j.short_km*KM,1)} mi</div>`;
   $('#main').innerHTML=(j.sample?`<div class="note">A made-up sample, to show what a long trip looks like: the towns, networks and prices are invented. It also shows on the main page; <b>Remove sample</b> deletes it.</div>`:'')+`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
     <div class="card" style="margin-bottom:16px"><h2>The legs</h2><div class="sub">Each leg: mi/kWh along the drive (over 2-minute stretches), dashed = the leg's average. Between them, the charge stops.</div>${rows}</div>
-    <div class="grid2"><div class="card"><h2>Route</h2><div class="sub">The GPS track; dots are charge stops. No map tiles: nothing about the route is sent anywhere.</div><div class="map"></div></div>
+    <div class="grid2"><div class="card"><h2>Route</h2><div class="sub">${TILES?'The GPS track over OpenStreetMap; dots are charge stops. The map pictures are downloaded from the map server, which sees the area shown (your track itself stays here).':'The GPS track; dots are charge stops. No map background (start the dashboard with --map osm for one): nothing about the route is sent anywhere.'}</div><div class="map"></div></div>
       <div class="card"><h2>Battery over the trip</h2><div class="legend"><span><i style="background:var(--series-2);opacity:.25"></i>Charging</span></div><div class="tl"></div></div></div>
     ${dcs.length?`<div class="card"><h2>Fast charging: power by battery %</h2><div class="sub">kW into the pack at each battery %, one line per stop.</div><div class="cc"></div>
       <div class="ccards">${dcs.map((c,i)=>{const per=c.cost!=null&&c.kwh_pack>0?c.cost/c.kwh_pack:null;return `<div class="ccard" style="border-left-color:${SER[i%4]}"><div class="t">${esc(c.network?c.network+' \u00b7 ':'')}<span class="muted">${esc(c.name||'Stop '+(i+1))}</span></div>
@@ -116,16 +120,24 @@ function spark(el,l){const P=l.eff||[];const W=el.clientWidth||360,H=120,m={l:24
     xl.setAttribute('x1',X(b[0]));xl.setAttribute('x2',X(b[0]));xl.setAttribute('visibility','visible');showTip(e,`${hm(b[0])} into the leg<br><b>${fmt(b[1],2)}</b> mi/kWh<br><span class="muted">leg average ${fmt(avg,2)}</span>`)};
   svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
 
+const merc=(lat,lon)=>{const t=Math.sin(Math.max(-85,Math.min(85,lat))*Math.PI/180);return [(lon+180)/360,.5-Math.log((1+t)/(1-t))/(4*Math.PI)]};
 function drawMap(el,j){const R=j.route.filter(r=>r.pts.length>1);const W=el.clientWidth||560;
   const all=[...R.flatMap(r=>r.pts),...j.charges.filter(c=>c.pos).map(c=>c.pos)];
   if(all.length<2){el.innerHTML='<div class="empty">No GPS track for this trip (recorded with include_track=0).</div>';return}
-  const lat0=all.reduce((s,p)=>s+p[0],0)/all.length,k=Math.cos(lat0*Math.PI/180);
-  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;for(const p of all){const x=p[1]*k,y=p[0];x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-  const H=Math.round(Math.max(240,Math.min(560,(W-56)*(y1-y0)/Math.max(x1-x0,1e-6)+90)));   // as tall as the route's shape needs: a west-east drive is a wide, low map
-  const pad=40,s=Math.min((W-2*pad)/Math.max(x1-x0,1e-6),(H-2*pad)/Math.max(y1-y0,1e-6)),ox=(W-(x1-x0)*s)/2,oy=(H-(y1-y0)*s)/2;
-  const P=p=>[ox+(p[1]*k-x0)*s,H-oy-(p[0]-y0)*s];
+  // Web Mercator (what map tiles use), in world units 0..1; y grows downwards
+  const M=all.map(p=>merc(p[0],p[1]));let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;for(const [x,y] of M){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  const pad=40,dx=Math.max(x1-x0,1e-9),dy=Math.max(y1-y0,1e-9);
+  let H=Math.round(Math.max(260,Math.min(560,(W-2*pad)*dy/dx+2*pad))),s=Math.min((W-2*pad)/dx,(H-2*pad)/dy),z=0;   // as tall as the route's shape needs
+  if(TILES){z=Math.max(2,Math.min(16,Math.floor(Math.log2(s/256))));s=256*2**z;H=Math.round(Math.max(340,Math.min(Math.max(H,340),dy*s+2*pad+120)))}   // whole zoom levels: tiles are drawn at their own size
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,P=p=>{const m=merc(p[0],p[1]);return [W/2+(m[0]-cx)*s,H/2+(m[1]-cy)*s]};
+  let tiles='';
+  if(TILES){const n=2**z,a=Math.floor((cx-W/2/s)*n),b=Math.floor((cx+W/2/s)*n),c=Math.max(0,Math.floor((cy-H/2/s)*n)),d=Math.min(n-1,Math.floor((cy+H/2/s)*n));
+    for(let tx=a;tx<=b;tx++)for(let ty=c;ty<=d;ty++){const url=TILES.replace('{z}',z).replace('{x}',((tx%n)+n)%n).replace('{y}',ty);
+      tiles+=`<image href="${esc(url)}" x="${(W/2+(tx/n-cx)*s).toFixed(1)}" y="${(H/2+(ty/n-cy)*s).toFixed(1)}" width="256.5" height="256.5" preserveAspectRatio="none"/>`}
+    tiles=`<g class="tiles">${tiles}</g>`}
   const path=pts=>pts.map((p,i)=>(i?'L':'M')+P(p).map(v=>v.toFixed(1)).join(',')).join('');
-  const lines=R.map(r=>`<path d="${path(r.pts)}" fill="none" stroke="var(--series-1)" stroke-width="${r.leg==null?1.5:3.5}" stroke-linejoin="round" stroke-linecap="round" opacity="${r.leg==null?.55:1}"/>`).join('');
+  const lines=(TILES?R.map(r=>`<path d="${path(r.pts)}" fill="none" stroke="var(--surface-1)" stroke-width="${r.leg==null?4:7}" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>`).join(''):'')+
+    R.map(r=>`<path d="${path(r.pts)}" fill="none" stroke="var(--series-1)" stroke-width="${r.leg==null?1.5:3.5}" stroke-linejoin="round" stroke-linecap="round" opacity="${r.leg==null?.55:1}"/>`).join('');
   const first=R.length?R[0].pts[0]:null,last=R.length?R[R.length-1].pts[R[R.length-1].pts.length-1]:null;
   const ends=[[first,j.from,'Start'],[last,j.to,'End']].filter(e=>e[0]).map(([p,n,w])=>{const [x,y]=P(p);return `<circle cx="${x}" cy="${y}" r="5" fill="var(--surface-1)" stroke="var(--text-primary)" stroke-width="2"/>
     <text x="${x+9}" y="${y+4}" style="fill:var(--text-primary);font-weight:600">${esc(n||w)}</text>`}).join('');
@@ -133,7 +145,8 @@ function drawMap(el,j){const R=j.route.filter(r=>r.pts.length>1);const W=el.clie
   const dots=j.charges.filter(c=>c.pos).map((c,i)=>{const [x,y]=P(c.pos),quiet=near(x,y);const lab=esc(c.network?c.network+' \u00b7 '+(c.name||'').split(',')[0]:(c.name||'Charge').split(',')[0]);const left=x>W*.6;
     return `<g class="cd" data-i="${j.charges.indexOf(c)}"><circle cx="${x}" cy="${y}" r="14" fill="transparent"/><circle cx="${x}" cy="${y}" r="7" fill="${c.dc===1?'var(--series-2)':'var(--text-secondary)'}" stroke="var(--surface-1)" stroke-width="2"/>
       ${quiet?'':`<text x="${left?x-12:x+12}" y="${y+4}" text-anchor="${left?'end':'start'}" style="fill:var(--text-primary);font-weight:600;paint-order:stroke;stroke:var(--surface-1);stroke-width:4px">${lab}</text>`}</g>`}).join('');
-  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}">${lines}${ends}${dots}</svg>`;
+  const credit=TILES?`<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"><text x="${W-6}" y="${H-7}" text-anchor="end" style="font-size:11px;fill:var(--text-primary);paint-order:stroke;stroke:var(--surface-1);stroke-width:4px">\u00a9 OpenStreetMap contributors</text></a>`:'';
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" style="overflow:hidden;border-radius:8px">${tiles}${lines}${ends}${dots}${credit}</svg>`;
   el.querySelectorAll('.cd').forEach(g=>{const c=j.charges[+g.dataset.i];g.onmousemove=e=>showTip(e,`<b>${esc(c.network?c.network+' \u00b7 ':'')}${esc(c.name||'Charge')}</b><br>${tstr(c.start)}<br>${fmt(c.soc_start,0)} \u2192 ${fmt(c.soc_end,0)}% in ${hm(c.duration_s)}`);g.onmouseleave=hideTip})}
 
 function timeline(el,j){const T=j.timeline,t0=j.start,span=(j.end-t0)||1,W=el.clientWidth||560,m={l:40,r:10},pw=W-m.l-m.r,PH=150,GAP=40;

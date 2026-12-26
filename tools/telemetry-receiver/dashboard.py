@@ -3,6 +3,7 @@
 
   python dashboard.py --data C:\\AA-Bridge\\data          then open http://127.0.0.1:8098/
   python dashboard.py --data ... --places cities15000.txt   names the long trips' towns (a GeoNames city list, looked up locally)
+  python dashboard.py --data ... --map osm                  draws the long trips' routes over OpenStreetMap (the browser downloads the map pictures)
 
 It only reads <data>/trip/*.json and <data>/charge/*.json (what receiver.py writes) and listens on 127.0.0.1 by default:
 the documents are your driving history, so do not put this behind the public proxy. The page reloads the data every minute.
@@ -410,13 +411,28 @@ refresh();setInterval(refresh,60000);
 """
 
 
-def journeys_page():
+OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+
+def tile_url(choice):
+    """--map: "osm", or a tile URL with {z}, {x} and {y} (https only). None = no map background."""
+    if not choice:
+        return None
+    if choice.lower() == "osm":
+        return OSM_TILES
+    if choice.startswith("https://") and all(k in choice for k in ("{z}", "{x}", "{y}")):
+        return choice
+    raise ValueError("--map takes osm or an https tile URL with {z}, {x} and {y}")
+
+
+def journeys_page(tiles=None):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "journeys.html"), encoding="utf-8") as f:
         page = f.read()
+    page = page.replace("/*TILES*/null", json.dumps(tiles).replace("<", "\\u003c") if tiles else "null")
     return page.replace("/*STYLE*/", PAGE[PAGE.index("<style>"):PAGE.index("</style>") + len("</style>")])
 
 
-def make_handler(data_dir, places=None):
+def make_handler(data_dir, places=None, tiles=None):
     places = places or journeys.Places()
 
     def all_journeys():
@@ -443,7 +459,7 @@ def make_handler(data_dir, places=None):
             elif path == "/api/records":
                 self._send(200, "application/json", json.dumps(load(data_dir)).encode())
             elif path in ("/journeys", "/journeys.html"):
-                self._send(200, "text/html; charset=utf-8", journeys_page().encode())
+                self._send(200, "text/html; charset=utf-8", journeys_page(tiles).encode())
             elif path == "/api/journeys":
                 self._send(200, "application/json", json.dumps([journeys.summary(j) for j in all_journeys()]).encode())
             elif path == "/api/journey":
@@ -484,10 +500,16 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8098)
     ap.add_argument("--places", help="a GeoNames city list (cities15000.txt), to name the towns of long trips; looked up locally")
+    ap.add_argument("--map", help="osm: draw long trips' routes over OpenStreetMap (the browser downloads the map pictures, so the map server sees the area "
+                                  "shown); or an https tile URL with {z}/{x}/{y}. Default: no map background, nothing downloaded")
     a = ap.parse_args()
+    try:
+        tiles = tile_url(a.map)
+    except ValueError as e:
+        sys.exit(str(e))
     if not os.path.isdir(a.data):
         sys.exit("no such directory: %s" % a.data)
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(a.data, journeys.Places(a.places) if a.places else None))
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(a.data, journeys.Places(a.places) if a.places else None, tiles))
     print("dashboard on http://%s:%d/ (reading %s)" % (a.host, a.port, os.path.abspath(a.data)), file=sys.stderr)
     srv.serve_forever()
 

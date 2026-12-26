@@ -49,7 +49,7 @@ def haversine_km(a, b):
 
 
 class Places:
-    """Nearest town from a GeoNames cities file (tab separated: name in column 1, lat 4, lon 5, country 8, admin1 10). Empty when there is no file."""
+    """Nearest town from a GeoNames file (tab separated: name in column 1, lat 4, lon 5, feature class 6, country 8, admin1 10). Empty when there is no file."""
     def __init__(self, path=None, max_km=40.0):
         self.cells, self.max_km = {}, max_km
         if not path:
@@ -57,7 +57,7 @@ class Places:
         with open(path, encoding="utf-8") as f:
             for line in f:
                 c = line.rstrip("\n").split("\t")
-                if len(c) < 11:
+                if len(c) < 11 or (c[6] and c[6] != "P"):              # towns only (feature class P): the country files also list streams, churches ...
                     continue
                 try:
                     lat, lon = float(c[4]), float(c[5])
