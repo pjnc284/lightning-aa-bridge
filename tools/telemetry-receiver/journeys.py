@@ -186,7 +186,8 @@ def thin(pts, n):
 def build(records, ov, places):
     trips_by_id = {}
     out = []
-    for g in group(records, ov):
+    real, sample = [r for r in records if not r.get("sample")], [r for r in records if r.get("sample")]
+    for g in group(real, ov) + group(sample, ov):   # the sample never joins a real journey
         if not is_long(g):
             continue
         jid = g[0]["id"]
@@ -223,13 +224,18 @@ def build(records, ov, places):
                        "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
                        "t_ext_avg_c": known(x.get("t_ext_avg_c"), -900), "t_ext_start_c": known(x.get("t_ext_start_c"), -900),
                        "climb_m": known(x.get("climb_m"), -0.5), "max_kph": num(x.get("max_kph")),
-                       "from": places.name(start), "to": places.name(end), "eff": thin(efficiency_series(d), 240)}
+                       "from": places.name(start) or (x.get("from_name") if d.get("sample") else None),
+                       "to": places.name(end) or (x.get("to_name") if d.get("sample") else None), "eff": thin(efficiency_series(d), 240)}
                 legs.append(leg)
                 if tr:
                     route.append({"leg": len(legs) - 1, "pts": [[round(a, 5), round(b, 5)] for _, a, b in thin(tr, 400)]})
             else:
                 pos = (x["lat"], x["lon"]) if num(x.get("lat")) is not None and num(x.get("lon")) is not None else last_pos
                 info = dict((ov.get("charges") or {}).get(d["id"]) or {})
+                if d.get("sample"):                                 # the sample names its own stations and prices
+                    for k, v in (("network", x.get("network")), ("name", x.get("station")), ("cost", x.get("cost_usd"))):
+                        if v is not None:
+                            info.setdefault(k, v)
                 if pos and not info.get("name"):
                     for st in ov.get("stations") or []:
                         try:
@@ -256,7 +262,7 @@ def build(records, ov, places):
         net = sum(l["kwh_net"] for l in legs)
         dcs = [c for c in charges if c["dc"] == 1]
         out.append({
-            "id": jid, "name": (ov.get("names") or {}).get(jid), "start": g[0]["wall_start"], "end": max(end_of(d) for d in g),
+            "id": jid, "name": (ov.get("names") or {}).get(jid), "sample": bool(g[0].get("sample")), "start": g[0]["wall_start"], "end": max(end_of(d) for d in g),
             "from": legs[0]["from"], "to": legs[-1]["to"], "km": round(km, 2), "drive_s": drive, "kwh_net": round(net, 2),
             "km_legs": round(sum(l["km"] for l in legs), 2), "kwh_legs": round(net, 2),
             "fast_charges": len(dcs), "fast_s": sum(c["duration_s"] or 0 for c in dcs), "cost": round(sum(c["cost"] or 0 for c in charges), 2) if any(c["cost"] for c in charges) else None,
@@ -271,3 +277,119 @@ def build(records, ov, places):
 def summary(j):
     """The list's view of a journey: no series."""
     return dict({k: v for k, v in j.items() if k not in ("legs", "charges", "timeline", "route", "order")}, legs_n=len(j["legs"]), charges_n=len(j["charges"]))
+
+
+# ---- the sample long trip -------------------------------------------------------------------------------------------------------------------------------
+# A made-up road trip (four legs, three DC fast charges, an AC charge at the destination) in the receiver's own format, to show the long-trip page before a
+# real one is recorded. Its records are marked "sample": true and live in <data>/sample/, apart from the received ones, so removing it touches nothing else.
+# The towns, the networks and the prices are invented; the route is a smooth line between made-up points.
+SAMPLE_DIR = "sample"
+SAMPLE_TOWNS = [("Oakridge", 39.10, -94.60), ("Millbrook", 38.85, -97.60), ("Prairie View", 39.40, -101.05), ("Ridgefield", 39.25, -103.70), ("Summit City", 39.74, -104.98)]
+SAMPLE_LEGS_KM = [290, 310, 230, 120]
+SAMPLE_DC = [("VoltStop", 85, 188, 0.48), ("ChargeLine", 80, 180, 0.42), ("PlugPoint", 70, 176, 0.45)]   # network, charged to %, peak kW, $/kWh (from where the leg left it)
+
+
+def make_sample(now_s):
+    """The sample long trip's records (a list of receiver documents), starting two days before now_s at 12:00 UTC."""
+    import random
+    rnd = random.Random(7)
+    t = int(now_s // 86400) * 86400 - 2 * 86400 + 12 * 3600
+    soc, tpack, out, n = 100.0, 14.0, [], 0
+    usable = 131.0
+
+    def doc(kind, idn, start, dur, reason, data):
+        return {"v": 1, "id": "sample-%s" % idn, "kind": kind, "sample": True, "device": "sample", "boot_id": "sample", "units": "si",
+                "wall_start": start, "wall_end": start + dur, "duration_s": dur, "wall_est": False, "truncated": False, "sign_suspect": False,
+                "flags": 0, "end_reason": reason, "data": data}
+
+    for i, km in enumerate(SAMPLE_LEGS_KM):
+        a, b = SAMPLE_TOWNS[i], SAMPLE_TOWNS[i + 1]
+        dur = int(km / 106.0 * 3600)
+        pts, cur, used, regen, heater, climb, alt_prev = [], [], 0.0, 0.0, 0.0, 0.0, None
+        soc0, tp0, text = soc, tpack, 4.0 + i * 1.5
+        for s in range(10, dur + 1, 10):
+            f = s / dur
+            lat = a[1] + (b[1] - a[1]) * f + 0.06 * math.sin(f * 8 + i)
+            lon = a[2] + (b[2] - a[2]) * f + 0.04 * math.cos(f * 6 + i)
+            alt = 300 + i * 350 + 250 * f + 40 * math.sin(f * 11)
+            kph = min(122, 108 + 9 * math.sin(s / 420.0) + rnd.uniform(-7, 7)) if 120 < s < dur - 120 else 45 + rnd.uniform(-5, 5)
+            kw = kph * 0.30 + (alt - alt_prev) * 0.9 if alt_prev is not None else kph * 0.30
+            kw += rnd.uniform(-6, 6)
+            if rnd.random() < 0.06:                                   # braking and downhill stretches: regen
+                kw = -rnd.uniform(20, 45)
+            htr = 4.0 if (i == 0 and s < 1500) else 0.0
+            heat = 1.0 if (i == 0 and s < 1500) else 0.0
+            if alt_prev is not None and alt > alt_prev:
+                climb += alt - alt_prev
+            alt_prev = alt
+            e = kw * 10 / 3600.0
+            used += max(0.0, e); regen += max(0.0, -e); heater += htr * 10 / 3600.0
+            soc = soc0 - (used - regen) / usable * 100
+            tpack = tp0 + (22 - tp0) * (1 - math.exp(-s / 2400.0)) if i == 0 else tp0 - 0.0004 * s
+            if s % 20 == 0:
+                pts.append([s, round(lat, 6), round(lon, 6), round(alt, 1), round(kph, 1), 0])
+            cur.append([s, round(kw, 2), round(soc, 1), round(used - regen, 3), 0, round(kph, 1), round(alt, 1), text, round(htr, 2), heat, 0.0, round(tpack, 1)])
+        n += 1
+        out.append(doc("trip", "t%d" % n, t, dur, "parked", {
+            "distance_km": km, "kwh_out": round(used, 3), "kwh_regen": round(regen, 3), "soc_start": round(soc0, 1), "soc_end": round(soc, 1),
+            "moving_s": dur - 240, "t_ext_start_c": text, "t_ext_end_c": text + 1, "t_ext_avg_c": text + 0.5, "t_pack_start_c": round(tp0, 1), "t_pack_end_c": round(tpack, 1),
+            "t_pack_max_c": round(max(tp0, tpack), 1), "kwh_heater": round(heater, 3), "heat_s": 1500 if i == 0 else 0, "cool_s": 0, "precond_s": 1500 if i == 0 else 0,
+            "max_kph": 122, "climb_m": round(climb), "descent_m": round(climb * 0.6), "from_name": a[0], "to_name": b[0],
+            "track": {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"], "points": pts},
+            "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"], "points": cur}}))
+        t += dur + 300
+        if i < len(SAMPLE_DC):
+            net, s1, peak, price = SAMPLE_DC[i]
+            s0 = round(soc)
+            soc, s, e, cur, tp0 = float(s0), 0, 0.0, [], tpack
+            while soc < s1:
+                kw = peak if soc < 50 else max(55.0, peak - (soc - 50) * 4.0)
+                kw += rnd.uniform(-2, 2)
+                e += kw * 30 / 3600.0; soc += kw * 30 / 3600.0 / usable * 100; s += 30
+                tpack = min(38.0, tp0 + s / 110.0)
+                cur.append([s, round(kw, 1), round(soc, 1), round(e, 2), 0, round(tpack, 1)])
+            n += 1
+            out.append(doc("charge", "c%d" % n, t, s + 60, "unplugged", {
+                "is_dc": 1, "session": 0, "place": 0, "soc_start": s0, "soc_end": round(soc), "kwh_pack": round(e, 2), "kwh_by_counter": round(e * 0.98, 2),
+                "peak_kw": round(max(p[1] for p in cur), 1), "avg_kw": round(e / (s / 3600.0), 1), "charge_s": s, "soc_target": 100,
+                "t_pack_start_c": round(tp0, 1), "t_pack_end_c": round(tpack, 1), "t_pack_max_c": round(tpack, 1), "lat": b[1], "lon": b[2],
+                "network": net, "station": b[0], "cost_usd": round(e * 1.06 * price, 2),
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"], "points": cur}}))
+            t += s + 60 + 240
+    # the destination: plugged in at a level-2 station for the evening
+    t += 1500
+    pts = [[k * 600, 5.6, round(soc + (60 - soc) * k / 18, 1), round(0.93 * k, 2), 0, round(tpack - 0.4 * k, 1)] for k in range(1, 19)]
+    n += 1
+    out.append(doc("charge", "c%d" % n, t, 18 * 600 + 120, "unplugged", {
+        "is_dc": 0, "session": 0, "place": 0, "soc_start": round(soc), "soc_end": 60, "kwh_pack": 16.7, "kwh_wall": 18.5, "peak_kw": 6.4, "avg_kw": 5.6,
+        "charge_s": 18 * 600, "evse_v_avg": 240, "evse_a_max": 32, "chargers": 1, "soc_target": 80, "lat": SAMPLE_TOWNS[-1][1], "lon": SAMPLE_TOWNS[-1][2],
+        "t_pack_start_c": round(tpack, 1), "t_pack_end_c": round(tpack - 7, 1), "network": "Hotel", "station": SAMPLE_TOWNS[-1][0], "cost_usd": 0.0,
+        "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"], "points": pts}}))
+    return out
+
+
+def sample_path(data_dir):
+    return os.path.join(data_dir, SAMPLE_DIR)
+
+
+def add_sample(data_dir, now_s):
+    d = sample_path(data_dir)
+    os.makedirs(d, exist_ok=True)
+    for r in make_sample(now_s):
+        with open(os.path.join(d, r["id"] + ".json"), "w", encoding="utf-8") as f:
+            json.dump(r, f)
+
+
+def remove_sample(data_dir):
+    """Deletes the sample's files (sample-*.json in <data>/sample/, nothing else) and the folder when it is then empty. Returns how many went."""
+    d, n = sample_path(data_dir), 0
+    if not os.path.isdir(d):
+        return 0
+    for name in os.listdir(d):
+        if name.startswith("sample-") and name.endswith(".json"):
+            os.remove(os.path.join(d, name)); n += 1
+    try:
+        os.rmdir(d)
+    except OSError:
+        pass
+    return n

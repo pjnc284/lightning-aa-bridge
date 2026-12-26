@@ -26,13 +26,15 @@ a{color:var(--series-1);text-decoration:none}a:hover{text-decoration:underline}
 .ccards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;margin-top:12px}
 .ccard{background:var(--surface-1);border:1px solid var(--border);border-left-width:5px;border-radius:10px;padding:9px 13px;font-variant-numeric:tabular-nums}
 .ccard .t{font-weight:650}.ccard .row{display:flex;gap:18px;flex-wrap:wrap;margin-top:3px}
+.badge{display:inline-block;border:1px dashed var(--text-secondary);border-radius:6px;padding:0 6px;font-size:12px;color:var(--text-secondary);margin-left:8px;vertical-align:1px}
+.note{background:var(--surface-1);border:1px dashed var(--text-secondary);border-radius:10px;padding:9px 14px;margin-bottom:14px;color:var(--text-secondary)}
 .legend{display:flex;gap:16px;align-items:center;font-size:12.5px;color:var(--text-secondary);margin:2px 0 6px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
 @media (max-width:1100px){.leg{grid-template-columns:1fr 1fr 1fr 1fr}.leg .spark{grid-column:1/-1}}
 </style></head>
 <body><div class="viz-root">
 <header><h1 id="title">Long trips</h1><span class="sub" id="subtitle"></span>
-<div class="controls"><a id="back" href="./">Trips and charges</a><button id="theme" type="button">Theme</button></div></header>
+<div class="controls"><button id="sample" type="button" hidden></button><a id="back" href="./">Trips and charges</a><button id="theme" type="button">Theme</button></div></header>
 <main id="main"><div class="empty">Loading\u2026</div></main>
 <div class="tip" id="tip"></div>
 </div>
@@ -61,7 +63,7 @@ function list(J){
   $('#title').textContent='Long trips';$('#subtitle').textContent=`${J.length} found \u00b7 drives of 150 mi or more, or 50 mi with a fast charge, with their charge stops`;
   if(!J.length){$('#main').innerHTML='<div class="card"><div class="empty">No long trips yet. A trip of 150 mi or more (or 50 mi with a DC fast charge on the way), with the charges along it, shows up here.</div></div>';return}
   $('#main').innerHTML=`<div class="card"><table class="jlist"><thead><tr><th>Date</th><th>Trip</th><th class="r">Distance</th><th class="r">Driving</th><th class="r">mi/kWh</th><th class="r">Used</th><th class="r">Fast charges</th><th class="r">Cost</th></tr></thead><tbody>${
-    J.map(j=>`<tr class="jrow" data-id="${esc(j.id)}"><td>${dstr(j.start)}</td><td><a href="?id=${encodeURIComponent(j.id)}">${esc(jname(j))}</a></td><td class="r">${fmt(j.km*KM,0)} mi</td><td class="r">${hm(j.drive_s)}</td>
+    J.map(j=>`<tr class="jrow" data-id="${esc(j.id)}"><td>${dstr(j.start)}</td><td><a href="?id=${encodeURIComponent(j.id)}">${esc(jname(j))}</a>${j.sample?'<span class="badge">sample</span>':''}</td><td class="r">${fmt(j.km*KM,0)} mi</td><td class="r">${hm(j.drive_s)}</td>
       <td class="r">${fmt(eff(j.km_legs,j.kwh_legs),2)}</td><td class="r">${fmt(j.kwh_net,0)} kWh</td><td class="r">${j.fast_charges?`${j.fast_charges}, ${hm(j.fast_s)}`:'none'}</td><td class="r">${j.cost!=null?'$'+fmt(j.cost,2):'\u2014'}</td></tr>`).join('')
   }</tbody></table></div>`;
   document.querySelectorAll('tr.jrow').forEach(tr=>tr.onclick=e=>{if(e.target.tagName!=='A')location.search='?id='+encodeURIComponent(tr.dataset.id)});
@@ -89,7 +91,7 @@ function detail(j){
         <span class="muted">${c.dc===1?'DC':c.dc===0?'AC':''}</span></span><span class="nums"><span>${c.soc_start!=null?fmt(c.soc_start,0):'?'} \u2192 ${c.soc_end!=null?fmt(c.soc_end,0):'?'}%</span>
         <span>${hm(c.duration_s)}</span><span>${fmt(kwh,0)} kWh</span>${c.dc===1?`<span>${fmt(c.peak_kw,0)} kW peak</span>`:''}${c.cost!=null?`<span>$${fmt(c.cost,2)}</span>`:''}</span></div>`}}
   if(j.short_drives)rows+=`<div class="sub" style="margin-top:10px">+ ${j.short_drives} short drive${j.short_drives>1?'s':''}, ${fmt(j.short_km*KM,1)} mi</div>`;
-  $('#main').innerHTML=`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
+  $('#main').innerHTML=(j.sample?`<div class="note">A made-up sample, to show what a long trip looks like: the towns, networks and prices are invented. It also shows on the main page; <b>Remove sample</b> deletes it.</div>`:'')+`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
     <div class="card" style="margin-bottom:16px"><h2>The legs</h2><div class="sub">Each leg: mi/kWh along the drive (over 2-minute stretches), dashed = the leg's average. Between them, the charge stops.</div>${rows}</div>
     <div class="grid2"><div class="card"><h2>Route</h2><div class="sub">The GPS track; dots are charge stops. No map tiles: nothing about the route is sent anywhere.</div><div class="map"></div></div>
       <div class="card"><h2>Battery over the trip</h2><div class="legend"><span><i style="background:var(--series-2);opacity:.25"></i>Charging</span></div><div class="tl"></div></div></div>
@@ -114,12 +116,13 @@ function spark(el,l){const P=l.eff||[];const W=el.clientWidth||360,H=120,m={l:24
     xl.setAttribute('x1',X(b[0]));xl.setAttribute('x2',X(b[0]));xl.setAttribute('visibility','visible');showTip(e,`${hm(b[0])} into the leg<br><b>${fmt(b[1],2)}</b> mi/kWh<br><span class="muted">leg average ${fmt(avg,2)}</span>`)};
   svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
 
-function drawMap(el,j){const R=j.route.filter(r=>r.pts.length>1);const W=el.clientWidth||560,H=Math.max(360,Math.min(560,W*.85));
+function drawMap(el,j){const R=j.route.filter(r=>r.pts.length>1);const W=el.clientWidth||560;
   const all=[...R.flatMap(r=>r.pts),...j.charges.filter(c=>c.pos).map(c=>c.pos)];
   if(all.length<2){el.innerHTML='<div class="empty">No GPS track for this trip (recorded with include_track=0).</div>';return}
   const lat0=all.reduce((s,p)=>s+p[0],0)/all.length,k=Math.cos(lat0*Math.PI/180);
   let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;for(const p of all){const x=p[1]*k,y=p[0];x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
-  const pad=28,s=Math.min((W-2*pad)/Math.max(x1-x0,1e-6),(H-2*pad)/Math.max(y1-y0,1e-6)),ox=(W-(x1-x0)*s)/2,oy=(H-(y1-y0)*s)/2;
+  const H=Math.round(Math.max(240,Math.min(560,(W-56)*(y1-y0)/Math.max(x1-x0,1e-6)+90)));   // as tall as the route's shape needs: a west-east drive is a wide, low map
+  const pad=40,s=Math.min((W-2*pad)/Math.max(x1-x0,1e-6),(H-2*pad)/Math.max(y1-y0,1e-6)),ox=(W-(x1-x0)*s)/2,oy=(H-(y1-y0)*s)/2;
   const P=p=>[ox+(p[1]*k-x0)*s,H-oy-(p[0]-y0)*s];
   const path=pts=>pts.map((p,i)=>(i?'L':'M')+P(p).map(v=>v.toFixed(1)).join(',')).join('');
   const lines=R.map(r=>`<path d="${path(r.pts)}" fill="none" stroke="var(--series-1)" stroke-width="${r.leg==null?1.5:3.5}" stroke-linejoin="round" stroke-linecap="round" opacity="${r.leg==null?.55:1}"/>`).join('');
@@ -168,9 +171,14 @@ function chargeCurves(el,C){const W=el.clientWidth||900,H=320,m={l:46,r:14,t:12,
     xl.setAttribute('x1',X(s));xl.setAttribute('x2',X(s));xl.setAttribute('visibility','visible');showTip(e,`<b>${fmt(s,0)}%</b><br>${rows.join('<br>')||'<span class="muted">no stop at this %</span>'}`)};
   svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
 
+async function sampleButton(){const J=await (await fetch('api/journeys',{cache:'no-store'})).json(),has=J.some(j=>j.sample),b=$('#sample');
+  b.hidden=false;b.textContent=has?'Remove sample':'Add a sample long trip';b.title=has?'Delete the made-up sample (its trips and charges); your own records are not touched':'Adds a made-up road trip with charge stops, here and on the main page';
+  b.onclick=async()=>{if(has&&!confirm('Delete the sample long trip? Only its made-up records go.'))return;
+    await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:has?'remove':'add'})});
+    if(has&&new URLSearchParams(location.search).get('id')?.startsWith('sample-'))location.search='';else main()};return J}
 async function main(){const id=new URLSearchParams(location.search).get('id');
-  try{if(id){const r=await fetch('api/journey?id='+encodeURIComponent(id),{cache:'no-store'});if(!r.ok)throw new Error('not found');detail(await r.json())}
-    else{const r=await fetch('api/journeys',{cache:'no-store'});list(await r.json())}}
+  try{const J=await sampleButton();if(id){const r=await fetch('api/journey?id='+encodeURIComponent(id),{cache:'no-store'});if(!r.ok)throw new Error('not found');detail(await r.json())}
+    else list(J)}
   catch(e){$('#main').innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`}}
 let rs;addEventListener('resize',()=>{clearTimeout(rs);rs=setTimeout(main,250)});
 main();

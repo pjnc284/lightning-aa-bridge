@@ -7,7 +7,7 @@
 It only reads <data>/trip/*.json and <data>/charge/*.json (what receiver.py writes) and listens on 127.0.0.1 by default:
 the documents are your driving history, so do not put this behind the public proxy. The page reloads the data every minute.
 """
-import argparse, glob, json, os, sys
+import argparse, glob, json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -17,12 +17,13 @@ import journeys
 
 def load(data_dir):
     out = []
-    for kind in ("trip", "charge"):
-        for f in glob.glob(os.path.join(data_dir, kind, "*.json")):
+    files = [(f, False) for kind in ("trip", "charge") for f in glob.glob(os.path.join(data_dir, kind, "*.json"))]
+    files += [(f, True) for f in glob.glob(os.path.join(journeys.sample_path(data_dir), "sample-*.json"))]   # the sample long trip, when added
+    for f, sample in files:
             try:
                 with open(f, "rb") as fh:
                     d = json.load(fh)
-                if isinstance(d, dict) and d.get("kind") in ("trip", "charge"):
+                if isinstance(d, dict) and d.get("kind") in ("trip", "charge") and bool(d.get("sample")) == sample:
                     out.append(d)
             except (OSError, ValueError) as e:
                 sys.stderr.write("skipping %s: %s\n" % (f, e))
@@ -71,7 +72,7 @@ th:first-child,td:first-child{text-align:left}
 .scroll{overflow-x:auto}
 .flag{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text-primary)}
 .flag i{font-style:normal;font-weight:700}
-.flag.warn i{color:var(--warning)} .flag.bad i{color:var(--critical)} .flag.ok i{color:var(--good)}
+.flag.sample{border:1px dashed var(--text-secondary);border-radius:6px;padding:0 6px;color:var(--text-secondary)} .flag.warn i{color:var(--warning)} .flag.bad i{color:var(--critical)} .flag.ok i{color:var(--good)}
 .muted{color:var(--text-secondary)}
 .empty{padding:40px;text-align:center;color:var(--text-secondary)}
 tr.row{cursor:pointer} tr.row:hover td{background:var(--grid)} tr.row td:first-child::before{content:"\25b8";display:inline-block;width:14px;color:var(--text-secondary)}
@@ -94,7 +95,7 @@ label.rate input{width:64px;font:inherit;color:var(--text-primary);background:va
 </style></head>
 <body><div class="viz-root">
 <header><h1>F-150 Lightning: trips and charges</h1><span class="sub" id="asof"></span>
-<div class="controls"><a href="journeys" style="color:var(--series-1);text-decoration:none;font-weight:600">Long trips</a><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+<div class="controls"><button id="unsample" type="button" hidden title="Delete the made-up sample long trip (its trips and charges)">Remove sample</button><a href="journeys" style="color:var(--series-1);text-decoration:none;font-weight:600">Long trips</a><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
 <span id="rates" style="display:contents"></span>
 <button id="theme" title="Light / dark">Theme</button></div></header>
 <div id="app"></div>
@@ -145,7 +146,7 @@ function charge(d){const x=d.data||{};const soc=x.soc_start>=0&&x.soc_end>=0?x.s
     place:place===1?homeName(pn):place===2?(pn>1?'Work '+pn:'Work'):place===0?(x.station?'Away \u00b7 '+x.station:'Away'):'\u2014',
     cost:paid!=null?paid:r!=null&&billed>0?billed*r:null,costGuess:paid==null&&place==null}}
 function flags(d){const out=[];if(d.source==='log')return out;FLAGS.forEach(([b,t])=>{if(d.flags&b)out.push(t)});if(d.truncated&&!(d.flags&2))out.push('cut short');if(d.wall_est)out.push('start time estimated');return out}
-function flagCell(d){if(d.source==='log')return '<span class="muted" title="Entered from your charge log; the time of day is not known">charge log</span>';const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
+function flagCell(d){if(d.sample)return '<span class="flag sample" title="Part of the sample long trip: made up, not recorded. Remove it with the button at the top.">sample</span>';if(d.source==='log')return '<span class="muted" title="Entered from your charge log; the time of day is not known">charge log</span>';const f=flags(d);return f.length?`<span class="flag warn" title="${f.join('; ')}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
 function pct(v){return v==null?'\u2014':(v>0?'+':'')+fmt(v*100,1)+'%'}
 
 function showTip(e,html){tip.innerHTML=html;tip.style.display='block';const w=tip.offsetWidth,h=tip.offsetHeight;
@@ -399,8 +400,10 @@ function buildRates(){   // Home (or Home 1, Home 2 ...), Work, Away; rebuilt on
   box.innerHTML=items.map(([k,l,t,ph])=>`<label class="rate" title="${t}">${l} $<input id="${k}" type="number" step="0.01" min="0" placeholder="${ph}"></label>`).join('');
   for(const [k] of items){const el=document.getElementById(k);el.value=localStorage.getItem(k)||'';el.oninput=()=>{if(el.value==='')localStorage.removeItem(k);else localStorage.setItem(k,el.value);render()}}}
 buildRates();
-async function refresh(){try{const r=await fetch('api/records',{cache:'no-store'});ALL=await r.json();$('#asof').textContent=`${ALL.length} records \u00b7 updated ${new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}`;render()}
+async function refresh(){try{const r=await fetch('api/records',{cache:'no-store'});ALL=await r.json();$('#unsample').hidden=!ALL.some(d=>d.sample);$('#asof').textContent=`${ALL.length} records \u00b7 updated ${new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}`;render()}
   catch(e){$('#asof').textContent='could not load the data: '+e}}
+$('#unsample').onclick=async()=>{if(!confirm('Delete the sample long trip? Only its made-up records go; your own are not touched.'))return;
+  await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:'remove'})});refresh()};
 $('#range').onchange=render;addEventListener('resize',()=>{clearTimeout(window._rt);window._rt=setTimeout(render,150)});
 refresh();setInterval(refresh,60000);
 </script></body></html>
@@ -452,6 +455,25 @@ def make_handler(data_dir, places=None):
                     self._send(404, "text/plain", b"no such long trip\n")
             else:
                 self._send(404, "text/plain", b"not found\n")
+
+        def do_POST(self):
+            # Adds or removes the sample long trip (<data>/sample/ only). A custom header is required: a page on another site cannot send one without the
+            # browser asking this server first (which it does not answer), so only this dashboard's own pages can do this.
+            if self.path.split("?", 1)[0] != "/api/sample" or self.headers.get("X-Dashboard") != "1":
+                self._send(403, "text/plain", b"refused\n")
+                return
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1000)) or b"{}")
+            except ValueError:
+                body = {}
+            action = body.get("action") if isinstance(body, dict) else None
+            if action == "add":
+                journeys.add_sample(data_dir, time.time())
+                self._send(200, "application/json", b'{"ok": true}')
+            elif action == "remove":
+                self._send(200, "application/json", json.dumps({"ok": True, "removed": journeys.remove_sample(data_dir)}).encode())
+            else:
+                self._send(400, "text/plain", b"action: add or remove\n")
 
     return Handler
 

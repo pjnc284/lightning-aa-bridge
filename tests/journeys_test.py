@@ -120,6 +120,81 @@ class Grouping(unittest.TestCase):
         self.assertEqual((s["legs_n"], s["charges_n"]), (2, 1))
 
 
+class Sample(unittest.TestCase):
+    def test_the_sample_is_one_long_trip(self):
+        R = journeys.make_sample(T0 + 3 * 86400)
+        self.assertTrue(all(r["sample"] and r["id"].startswith("sample-") for r in R))
+        J = journeys.build(R, {}, journeys.Places())
+        self.assertEqual(len(J), 1)
+        j = J[0]
+        self.assertTrue(j["sample"])
+        self.assertEqual((len(j["legs"]), len(j["charges"]), j["fast_charges"]), (4, 4, 3))
+        self.assertEqual((j["from"], j["to"]), ("Oakridge", "Summit City"))
+        self.assertEqual([c["network"] for c in j["charges"]], ["VoltStop", "ChargeLine", "PlugPoint", "Hotel"])
+        self.assertGreater(j["cost"], 50)
+        for leg, c in zip(j["legs"], j["charges"]):                       # each stop starts where the leg before it left the battery
+            self.assertLessEqual(abs(leg["soc_end"] - c["soc_start"]), 0.5)
+        self.assertTrue(all(len(l["eff"]) > 50 for l in j["legs"]) and len(j["timeline"]) > 100 and len(j["route"]) == 4)
+
+    def test_the_sample_never_joins_real_records(self):
+        R = journeys.make_sample(T0 + 3 * 86400)
+        real = road()
+        shift = R[0]["wall_start"] - real[0]["wall_start"] + 600         # real records in the middle of the sample's day
+        for r in real:
+            r["wall_start"] += shift; r["wall_end"] += shift
+        J = journeys.build(R + real, {}, journeys.Places())
+        self.assertEqual(sorted((j["sample"], len(j["legs"])) for j in J), [(False, 2), (True, 4)])
+
+    def test_add_and_remove_touch_only_the_sample(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "trip"))
+            mine = os.path.join(d, "trip", "abc-1.json")
+            open(mine, "w").write("{}")
+            journeys.add_sample(d, T0)
+            self.assertEqual(len(os.listdir(journeys.sample_path(d))), 8)
+            other = os.path.join(journeys.sample_path(d), "notes.txt")     # something else put in the folder stays
+            open(other, "w").write("x")
+            self.assertEqual(journeys.remove_sample(d), 8)
+            self.assertTrue(os.path.exists(mine) and os.path.exists(other))
+            os.remove(other)
+            journeys.add_sample(d, T0); journeys.remove_sample(d)
+            self.assertFalse(os.path.exists(journeys.sample_path(d)))          # the empty folder goes too
+            self.assertEqual(journeys.remove_sample(d), 0)
+
+    def test_dashboard_endpoint(self):
+        import json, threading, urllib.request, urllib.error
+        from http.server import ThreadingHTTPServer
+        import dashboard
+        with tempfile.TemporaryDirectory() as d:
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(d))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = "http://127.0.0.1:%d" % srv.server_port
+
+            def post(action, header=True):
+                h = {"Content-Type": "application/json"}
+                if header:
+                    h["X-Dashboard"] = "1"
+                req = urllib.request.Request(url + "/api/sample", data=json.dumps({"action": action}).encode(), headers=h, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.status
+                except urllib.error.HTTPError as e:
+                    return e.code
+            try:
+                self.assertEqual(post("add", header=False), 403)               # another site's page cannot send the header without asking first
+                self.assertFalse(os.path.exists(journeys.sample_path(d)))
+                self.assertEqual(post("add"), 200)
+                recs = json.load(urllib.request.urlopen(url + "/api/records", timeout=10))
+                self.assertEqual(sum(1 for r in recs if r.get("sample")), 8)
+                J = json.load(urllib.request.urlopen(url + "/api/journeys", timeout=10))
+                self.assertEqual([j["sample"] for j in J], [True])
+                self.assertEqual(post("remove"), 200)
+                self.assertEqual(json.load(urllib.request.urlopen(url + "/api/records", timeout=10)), [])
+                self.assertEqual(post("nonsense"), 400)
+            finally:
+                srv.shutdown()
+
+
 if __name__ == "__main__":
     r = unittest.main(exit=False).result
     print("JOURNEYS ALL PASSED" if r.wasSuccessful() else "JOURNEYS FAILED")

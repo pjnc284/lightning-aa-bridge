@@ -63,6 +63,11 @@ Corrections and what the truck cannot know go in `<data>/journeys.json` (all opt
 ```
 A station names every charge within its radius, so a station entered once names every later visit.
 
+**Sample.** "Add a sample long trip" on the Long trips page writes a made-up road trip (four legs, three DC fast charges and an AC charge at the destination,
+with invented towns, networks and prices) to `<data>/sample/`. Its trips and charges also show on the main page, marked *sample*, and count in its totals
+while it is there. "Remove sample" (on either page) deletes `sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
+from its own pages (they need a header another site's page cannot send).
+
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
 
 ## Importing a hand-kept charge log
