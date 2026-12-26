@@ -29,7 +29,7 @@ Every document has `v` (1), `id` (unique, the idempotency key), `kind` (`trip` |
 Unknown values are `null`, never invented. The Pi has no clock battery, so `wall_start`/`wall_end` are `null` until its clock was believable; `wall_est: true`
 marks a start derived from the end. `truncated: true` means power was cut while the record was open; `sign_suspect: true` means the energy numbers look backwards
 (the sign convention of the pack current is not yet verified on a real truck). A `trip` carries its GPS track as `data.track` (`columns` = `t_s, lat, lon, alt_m, kph, heading` and `points`, about one every 2 s) unless the Pi has
-`include_track=0`. A `charge` carries its charge curve as `data.curve` (`columns` = `t_s, kw, soc, kwh, est`: seconds since the start, average power into the pack over the interval before the point, battery %, energy into the pack so far, 1 = estimated over a stretch the truck was quiet; about one point every 30 s, sent whatever `include_track` says: it has no location). A stretch with no points means the truck did not answer (it stops about 15 minutes after it is locked). A `trip` carries its profile in `data.curve` too, one point about every 10 s: `t_s, kw, soc, kwh, est, kph, alt_m, t_ext_c, heater_kw` (`kw` + = drawn from the battery, - = regen, averaged over the interval before the point; `kwh` = net used so far; `kph` the average speed over the interval; `alt_m` the GPS altitude, left out with `include_track=0`; `t_ext_c` outside; `heater_kw` the coolant heater's average power; `heat_f` / `cool_f` the share of the interval, 0..1, that the battery's thermal mode was HEAT / a cooling mode). A column with no value in the whole record is left out, and a null is a value that was not read. A trip's `precond_s` is the time the battery's thermal mode was heating or cooling it while driving, and `heat_s` / `cool_s` (trips and charges) split that into heating and cooling. A `charge` with `session` = 1 is not a charge but plugged-in conditioning: the truck drew power from the station without charging (keeping a cold battery warm, or warming the battery and cabin for a departure time); its `kwh_wall` is what the station supplied, `kwh_pack` is near zero, and it ends as `unplugged`, `charging` (a charge began), `done` (5 min without drawing) or `asleep`. A charge now also ends as `complete` once the battery reached its target and charging stopped for a minute; `kwh_heater` (trips and charges) is the energy the coolant heater drew. Files are stored as `<data>/<kind>/<id>.json`.
+`include_track=0`. A `charge` carries its charge curve as `data.curve` (`columns` = `t_s, kw, soc, kwh, est`: seconds since the start, average power into the pack over the interval before the point, battery %, energy into the pack so far, 1 = estimated over a stretch the truck was quiet; about one point every 30 s, sent whatever `include_track` says: it has no location). A stretch with no points means the truck did not answer (it stops about 15 minutes after it is locked). A `trip` carries its profile in `data.curve` too, one point about every 10 s: `t_s, kw, soc, kwh, est, kph, alt_m, t_ext_c, heater_kw` (`kw` + = drawn from the battery, - = regen, averaged over the interval before the point; `kwh` = net used so far; `kph` the average speed over the interval; `alt_m` the GPS altitude, left out with `include_track=0`; `t_ext_c` outside; `heater_kw` the coolant heater's average power; `heat_f` / `cool_f` the share of the interval, 0..1, that the battery's thermal mode was HEAT / a cooling mode; `t_pack_c` the pack temperature, in charge curves too). A column with no value in the whole record is left out, and a null is a value that was not read. A trip's `precond_s` is the time the battery's thermal mode was heating or cooling it while driving, and `heat_s` / `cool_s` (trips and charges) split that into heating and cooling. A `charge` with `session` = 1 is not a charge but plugged-in conditioning: the truck drew power from the station without charging (keeping a cold battery warm, or warming the battery and cabin for a departure time); its `kwh_wall` is what the station supplied, `kwh_pack` is near zero, and it ends as `unplugged`, `charging` (a charge began), `done` (5 min without drawing) or `asleep`. A `charge` has `lat` / `lon`, where it happened (the first position read during it), only with `include_track=1`. A charge now also ends as `complete` once the battery reached its target and charging stopped for a minute; `kwh_heater` (trips and charges) is the energy the coolant heater drew. Files are stored as `<data>/<kind>/<id>.json`.
 
 The receiver never logs request bodies or the Authorization header (locations and the token stay out of its log).
 
@@ -38,6 +38,30 @@ The receiver never logs request bodies or the Authorization header (locations an
 `dashboard.py` shows what the receiver stored: totals, efficiency per trip, consumption against outside temperature, and tables of trips and charges, including two checks: the distance the bridge added up from speed and time against the odometer's change, and the net kWh it measured from the battery against the drop in the truck's own energy-remaining reading (+ = the bridge counted more). A trip's detail row shows its profile (power, speed, elevation, outside temperature and the coolant heater on one time axis, one panel each, hover for the readings) and its consumption by speed range, the regen in kWh and as a share, the coolant heater's energy and the battery heating time. A charge's detail row shows its charge curve (kW over time, the average, kWh delivered; hover for the readings at any moment), or a note when there is none. Standard library only, and read-only.
 
     python dashboard.py --data /srv/aa-bridge      # then open http://127.0.0.1:8098/
+
+### Long trips
+
+`/journeys` (the "Long trips" link) groups the trips and charges into journeys: drive, charge, drive ... arrive. Records belong together while each starts
+within 2 hours of the end of the one before; an overnight stop or a charge at home ends the journey. It counts as a long trip with 150 mi of driving, or 50 mi
+with a DC fast charge on the way. Drives under 10 mi are counted as short drives rather than legs. Plugged-in conditioning is left out. Nothing is stored:
+the grouping is worked out from the records each time (`journeys.py`; tests in `tests/journeys_test.py`).
+
+A journey's page shows the totals; each leg with its mi/kWh along the drive (distance over energy across 2-minute stretches), average speed, battery,
+the coolant heater's share, regen and outside temperature; the charge stops between the legs; the route (the GPS track drawn without map tiles, so nothing
+about it is sent anywhere); the battery % and pack temperature over the whole trip with the charging shaded; and the fast charges' power by battery %.
+
+Town names need a GeoNames city list, looked up locally: download `cities15000.zip` from https://download.geonames.org/export/dump/, unzip it, and start
+the dashboard with `--places cities15000.txt`. Without it the legs are numbered.
+
+Corrections and what the truck cannot know go in `<data>/journeys.json` (all optional; keys are record ids):
+
+```json
+{"names":   {"<first record id>": "Christmas trip"},
+ "split_before": ["<id>"], "join_before": ["<id>"], "exclude": ["<id>"],
+ "charges":  {"<charge id>": {"network": "IONNA", "name": "South Hill, VA", "cost": 30.65}},
+ "stations": [{"network": "EVgo", "name": "Graham, NC", "lat": 36.07, "lon": -79.40, "radius_m": 400}]}
+```
+A station names every charge within its radius, so a station entered once names every later visit.
 
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
 

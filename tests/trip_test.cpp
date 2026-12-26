@@ -1329,7 +1329,10 @@ int main() {
         CHECK(near(r.heat_s, 120, 3) && near(r.cool_s, 0, 1e-9));                                     // the thermal mode's time: HEAT, no cooling
         if (r.curve.size() >= 16) {
             CHECK(near(r.curve[3].heat_f, 1, 1e-9) && near(r.curve[3].cool_f, 0, 1e-9) && near(r.curve.back().heat_f, 0, 1e-9));   // the profile: the share of each interval in HEAT
-            { const std::string ck2 = serializeRecord(r); Record b2; CHECK(parseRecord(ck2, b2) && near(b2.curve[3].heat_f, 1, 1e-3) && near(b2.heat_s, r.heat_s, 1e-6)); }
+            CHECK(r.curve[3].t_pack_c > -900);                                                                                     // the pack temperature at each point
+            { const std::string ck2 = serializeRecord(r); Record b2; CHECK(parseRecord(ck2, b2) && near(b2.curve[3].heat_f, 1, 1e-3) && near(b2.heat_s, r.heat_s, 1e-6) && near(b2.curve[3].t_pack_c, r.curve[3].t_pack_c, 0.06)); }
+            { Record o11; CHECK(parseRecord("kind=trip\nq=10,20.000,60.0,0.0556,0,60.0,-100000000.0,15.0,5.000,1.000,0.000\n", o11) && o11.curve.size() == 1 && o11.curve[0].t_pack_c < -900 && near(o11.curve[0].heat_f, 1, 1e-9)); }   // an 11-field checkpoint
+            { Record cp; cp.kind = Record::CHARGE; cp.lat = 37.5; cp.lon = -122.25; Record cb; CHECK(parseRecord(serializeRecord(cp), cb) && near(cb.lat, 37.5, 1e-9) && near(cb.lon, -122.25, 1e-9)); }   // a charge's position survives a restart
             { Record o9; CHECK(parseRecord("kind=trip\nq=10,20.000,60.0,0.0556,0,60.0,-100000000.0,15.0,5.000\n", o9) && o9.curve.size() == 1 && o9.curve[0].heat_f < 0 && near(o9.curve[0].heater_kw, 5, 1e-9)); }   // a 9-field checkpoint
             const CurvePoint& p = r.curve[3]; const CurvePoint& q = r.curve.back();
             CHECK(near(p.kw, 20, 0.01) && near(p.kph, 60, 0.5) && near(p.heater_kw, 5, 0.01) && near(p.t_ext_c, 15, 1e-9) && p.alt_m <= ALT_NONE && p.est == 0);

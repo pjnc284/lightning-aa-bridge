@@ -236,6 +236,7 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
         if (r.peak_kw > 20 && kw < 0.8 * r.peak_kw) { o.taper_ms += step ? dt : 0; if (o.taper_ms >= 30000) r.taper_soc = s.soc.v; }
         else o.taper_ms = 0;
     }
+    if (r.lat < -900 && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) { r.lat = v->lat.v; r.lon = v->lon.v; }   // a charge's position: the first one read
     if (r.place < 0 && !cfg_.places.empty() && v && v->lat.fresh(now, 60000) && v->lon.fresh(now, 60000)) {   // decided once, from the first position: only the answer is kept
         const double rad = M_PI / 180.0; double best = INFINITY; r.place = 0; r.place_n = -1;
         int count[3] = {0, 0, 0};
@@ -319,6 +320,7 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
             if (v && v->alt_m.fresh(now, 10000)) p.alt_m = v->alt_m.v;
         }
         p.t_ext_c = valOr(s.t_ext, now, 300000, -999);
+        p.t_pack_c = valOr(s.t_pack, now, 60000, -999);
         if (o.curve_htr_ms * 3 >= span) p.heater_kw = o.curve_htr_kwh / ((double)o.curve_htr_ms / 3600000.0);
         if (o.curve_thm_ms * 3 >= span) { p.heat_f = (double)o.curve_heat_ms / (double)o.curve_thm_ms; p.cool_f = (double)o.curve_cool_ms / (double)o.curve_thm_ms; }
         r.curve.push_back(p);
@@ -331,6 +333,7 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
                     q.kw = (a.kw + q.kw) / 2;
                     q.kph = avg(a.kph, q.kph, a.kph >= 0, q.kph >= 0); q.heater_kw = avg(a.heater_kw, q.heater_kw, a.heater_kw >= 0, q.heater_kw >= 0);
                     q.heat_f = avg(a.heat_f, q.heat_f, a.heat_f >= 0, q.heat_f >= 0); q.cool_f = avg(a.cool_f, q.cool_f, a.cool_f >= 0, q.cool_f >= 0);
+                    q.t_pack_c = avg(a.t_pack_c, q.t_pack_c, a.t_pack_c > -900, q.t_pack_c > -900);
                     t.push_back(q);
                 }
                 else { t.push_back(r.curve[i]); if (i + 1 < r.curve.size()) t.push_back(r.curve[i + 1]); }
@@ -542,6 +545,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.cell_v_min = lowest(a.cell_v_min, b.cell_v_min, 0); m.cell_delta_max_mv = std::max(a.cell_delta_max_mv, b.cell_delta_max_mv);
     m.soc_spread_end = known(b.soc_spread_end, a.soc_spread_end, -0.5); m.lv_v_min = lowest(a.lv_v_min, b.lv_v_min, 0);
     m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
+    if (m.lat < -900) { m.lat = b.lat; m.lon = b.lon; }
     m.place_n = a.place > -0.5 ? a.place_n : b.place_n; m.place = known(a.place, b.place, -0.5);
     m.kwh_heater = sum(a.kwh_heater, b.kwh_heater); m.heat_s = sum(a.heat_s, b.heat_s); m.cool_s = sum(a.cool_s, b.cool_s);
     if (a.kind == Record::TRIP) {
@@ -591,7 +595,7 @@ static const XField XFIELDS[] = {
     {"evse_a_avg", &Record::evse_a_avg}, {"evse_offer_a", &Record::evse_offer_a}, {"target_reached_s", &Record::target_reached_s}, {"taper_soc", &Record::taper_soc},
     {"place", &Record::place}, {"place_n", &Record::place_n},
     {"t_max_start_c", &Record::t_max_start_c}, {"t_max_end_c", &Record::t_max_end_c}, {"kwh_heater", &Record::kwh_heater},
-    {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session},
+    {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session}, {"lat", &Record::lat}, {"lon", &Record::lon},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 
@@ -611,7 +615,7 @@ std::string serializeRecord(const Record& r) {
     kv("coverage", g(r.coverage)); kv("flags", std::to_string(r.flags)); kv("end_reason", r.end_reason);
     for (const XField& f : XFIELDS) kv(f.key, g(r.*(f.p)));
     for (const Point& p : r.track) { char b[160]; std::snprintf(b, sizeof b, "p=%d,%.7f,%.7f,%.1f,%.1f,%.0f\n", p.t_s, p.lat, p.lon, p.alt_m, p.kph, p.hdg); o += b; }
-    for (const CurvePoint& p : r.curve) { char b[220]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw, p.heat_f, p.cool_f); o += b; }
+    for (const CurvePoint& p : r.curve) { char b[240]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f,%.1f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw, p.heat_f, p.cool_f, p.t_pack_c); o += b; }
     return o;
 }
 
@@ -638,9 +642,10 @@ bool parseRecord(const std::string& text, Record& r) {
         else if (k == "coverage") out.coverage = d(v); else if (k == "flags") out.flags = (unsigned)i64(v); else if (k == "end_reason") out.end_reason = v;
         else if ([&] { for (const XField& f : XFIELDS) if (k == f.key) { out.*(f.p) = d(v); return true; } return false; }()) {}
         else if (k == "p") { Point p; if (std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.lat, &p.lon, &p.alt_m, &p.kph, &p.hdg) == 6) out.track.push_back(p); }
-        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw, &p.heat_f, &p.cool_f);
+        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw, &p.heat_f, &p.cool_f, &p.t_pack_c);
                              if (n == 9) p.heat_f = p.cool_f = -1;
-                             if (n == 5 || n == 9 || n == 11) out.curve.push_back(p); }   // 5, 9: checkpoints from before the profile / thermal fields
+                             if (n < 12) p.t_pack_c = -999;
+                             if (n == 5 || n == 9 || n == 11 || n == 12) out.curve.push_back(p); }   // 5, 9, 11: checkpoints from before the profile / thermal fields / pack temperature
     }
     if (!kind) return false;
     r = std::move(out);

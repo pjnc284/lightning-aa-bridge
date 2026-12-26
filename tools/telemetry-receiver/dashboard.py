@@ -2,12 +2,17 @@
 """Local dashboard for the trips and charges the receiver stored. Standard library only.
 
   python dashboard.py --data C:\\AA-Bridge\\data          then open http://127.0.0.1:8098/
+  python dashboard.py --data ... --places cities15000.txt   names the long trips' towns (a GeoNames city list, looked up locally)
 
 It only reads <data>/trip/*.json and <data>/charge/*.json (what receiver.py writes) and listens on 127.0.0.1 by default:
 the documents are your driving history, so do not put this behind the public proxy. The page reloads the data every minute.
 """
 import argparse, glob, json, os, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # journeys.py sits beside this file (also when run with python -I)
+import journeys
 
 
 def load(data_dir):
@@ -89,7 +94,7 @@ label.rate input{width:64px;font:inherit;color:var(--text-primary);background:va
 </style></head>
 <body><div class="viz-root">
 <header><h1>F-150 Lightning: trips and charges</h1><span class="sub" id="asof"></span>
-<div class="controls"><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+<div class="controls"><a href="journeys" style="color:var(--series-1);text-decoration:none;font-weight:600">Long trips</a><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
 <span id="rates" style="display:contents"></span>
 <button id="theme" title="Light / dark">Theme</button></div></header>
 <div id="app"></div>
@@ -402,7 +407,18 @@ refresh();setInterval(refresh,60000);
 """
 
 
-def make_handler(data_dir):
+def journeys_page():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "journeys.html"), encoding="utf-8") as f:
+        page = f.read()
+    return page.replace("/*STYLE*/", PAGE[PAGE.index("<style>"):PAGE.index("</style>") + len("</style>")])
+
+
+def make_handler(data_dir, places=None):
+    places = places or journeys.Places()
+
+    def all_journeys():
+        return journeys.build(load(data_dir), journeys.load_overrides(data_dir), places)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "aa-bridge-dashboard/1"
 
@@ -423,6 +439,17 @@ def make_handler(data_dir):
                 self._send(200, "text/html; charset=utf-8", PAGE.encode())
             elif path == "/api/records":
                 self._send(200, "application/json", json.dumps(load(data_dir)).encode())
+            elif path in ("/journeys", "/journeys.html"):
+                self._send(200, "text/html; charset=utf-8", journeys_page().encode())
+            elif path == "/api/journeys":
+                self._send(200, "application/json", json.dumps([journeys.summary(j) for j in all_journeys()]).encode())
+            elif path == "/api/journey":
+                want = (parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}).get("id", [""])[0]
+                j = next((j for j in all_journeys() if j["id"] == want), None)
+                if j:
+                    self._send(200, "application/json", json.dumps(j).encode())
+                else:
+                    self._send(404, "text/plain", b"no such long trip\n")
             else:
                 self._send(404, "text/plain", b"not found\n")
 
@@ -434,10 +461,11 @@ def main():
     ap.add_argument("--data", default="./telemetry-data", help="the receiver's --data directory")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8098)
+    ap.add_argument("--places", help="a GeoNames city list (cities15000.txt), to name the towns of long trips; looked up locally")
     a = ap.parse_args()
     if not os.path.isdir(a.data):
         sys.exit("no such directory: %s" % a.data)
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(a.data))
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(a.data, journeys.Places(a.places) if a.places else None))
     print("dashboard on http://%s:%d/ (reading %s)" % (a.host, a.port, os.path.abspath(a.data)), file=sys.stderr)
     srv.serve_forever()
 

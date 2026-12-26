@@ -258,8 +258,9 @@ class Upload(Base):
             self.assertIsNone(json.load(open(os.path.join(data, "trip", "abcd1234-2.json")))["data"]["soc_start"])           # unknown stays null
             c1 = json.load(open(os.path.join(data, "charge", "abcd1234-c1.json")))
             self.assertEqual((c1["data"]["kwh_pack"], c1["data"]["soc_target"], c1["data"]["evse_v_avg"], c1["end_reason"]), (31.234, 80.0, 240.0, "complete"))
-            self.assertEqual(c1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est"])                     # the charge curve goes with the charge
-            self.assertEqual(c1["data"]["curve"]["points"], [[30, 41.0, 21.0, 0.3, 0], [60, 42.0, None, 0.6, 0], [90, 43.0, 23.0, 0.9, 1]])
+            self.assertEqual(c1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"])         # the charge curve goes with the charge
+            self.assertEqual(c1["data"]["curve"]["points"], [[30, 41.0, 21.0, 0.3, 0, 21.5], [60, 42.0, None, 0.6, 0, None], [90, 43.0, 23.0, 0.9, 1, None]])
+            self.assertEqual((c1["data"]["lat"], c1["data"]["lon"]), (37.5, -122.25))                                 # where it happened (include_track=1)
             self.assertEqual(t1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"])   # the trip's profile
             self.assertEqual(t1["data"]["curve"]["points"], [[10, 25.0, 80.0, 0.07, 0, 61.0, 120.5, 4.5, 3.2], [20, -8.0, 80.0, 0.14, 0, 62.0, None, 4.5, None]])
         finally:
@@ -276,6 +277,10 @@ class Upload(Base):
             t1 = json.load(open(os.path.join(data, "trip", "abcd1234-1.json")))
             self.assertNotIn("track", t1["data"])                                                                      # no position...
             self.assertEqual(t1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "kph", "t_ext_c", "heater_kw"])   # ...and no altitude; the rest of the profile goes
+            c = sqlite3.connect(self.db); c.execute("UPDATE records SET wall_start=1700001000, wall_end=1700004600 WHERE id='abcd1234-c1'"); c.commit(); c.close()
+            self.run_up()
+            c1 = json.load(open(os.path.join(data, "charge", "abcd1234-c1.json")))
+            self.assertNotIn("lat", c1["data"]); self.assertNotIn("lon", c1["data"])                                    # nor the charge's position
         finally:
             srv.shutdown()
 

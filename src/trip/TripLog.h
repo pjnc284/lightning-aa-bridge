@@ -36,7 +36,7 @@ struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0
 // interval the battery's thermal mode was HEAT (heat_f) or one of the coolant (cooling) modes (cool_f), 0..1.
 // Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0, heat_f / cool_f < 0. No position: a profile is kept and sent whatever include_track says.
 constexpr double ALT_NONE = -1e8;
-struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1; };
+struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1, t_pack_c = -999; };
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
                       F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered
@@ -73,6 +73,7 @@ struct Record {
     double evse_a_avg = 0, evse_offer_a = 0;      // AC: average amps drawn while charging; the most the station offered (pilot signal)
     double target_reached_s = -1;                 // charging time until the battery reached the target, -1 = never reached
     double taper_soc = -1;                        // DC: battery % where power fell below 80 % of the session's peak (for 30 s)
+    double lat = -999, lon = -999;                // a charge: where it happened (the first position read during it); -999 = not known. Uploaded only with include_track=1
     double place = -1;                            // where a charge happened: 1 home, 2 work (within its radius), 0 elsewhere, -1 unknown (no places set, or no position)
     // Winter detail (trips and charges)
     double t_max_start_c = -999, t_max_end_c = -999;   // the warmest battery module (4808, the "Pack max" reading) at the start and the end

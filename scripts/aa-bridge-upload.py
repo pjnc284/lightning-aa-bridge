@@ -91,13 +91,18 @@ FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t
                             "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
                             "range_start_km", "range_end_km", "climb_m", "descent_m", "precond_s"] + HEALTH,
           "charge": COMMON + ["kwh_pack", "kwh_by_counter", "peak_kw", "avg_kw", "charge_s", "precond_s", "soc_target", "evse_v_avg", "evse_a_max", "t_pack_start_c", "t_pack_end_c",
-                              "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "place", "place_n", "session"] + HEALTH}   # session: 0 charging, 1 plugged-in conditioning
+                              "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "place", "place_n", "session", "lat", "lon"] + HEALTH}   # session: 0 charging, 1 plugged-in conditioning
 
 
 def document(db, r, device, with_track):
     """The protocol-v1 JSON for one trips.db row. SI units; NULL (unknown) stays null, never a made-up number."""
     cols = r.keys()
     data = {k: r[k] for k in FIELDS[r["kind"]] if k in cols}       # a database not yet migrated by the bridge lacks the newer columns
+    if not with_track:                                             # a charge's position goes with the tracks: not sent with include_track=0
+        data.pop("lat", None); data.pop("lon", None)
+    for k in ("lat", "lon"):
+        if data.get(k) is not None:
+            data[k] = round(data[k], 5)
     if r["kind"] == "trip" and with_track:
         pts = db.execute("SELECT t_s,lat,lon,alt_m,kph,heading FROM track WHERE seq=? ORDER BY i", (r["seq"],)).fetchall()
         if pts:
@@ -106,7 +111,8 @@ def document(db, r, device, with_track):
     # a charge's curve, a trip's profile (no position: sent whatever include_track says, except the GPS altitude, which is left out with include_track=0).
     # kw: a charge + = into the pack; a trip + = drawn from it, - = regen. kwh: into the pack / net used so far. A database from before the profile lacks the later columns.
     cur = None
-    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"],
+    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"],
+                 ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"],
                  ["t_s", "kw", "soc", "kwh", "est"]):
         try:
             pts = db.execute("SELECT %s FROM curve WHERE seq=? ORDER BY i" % ",".join(cols), (r["seq"],)).fetchall()
@@ -115,7 +121,7 @@ def document(db, r, device, with_track):
         except sqlite3.OperationalError:
             pts = []
     if pts:
-        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2, "heat_f": 2, "cool_f": 2}
+        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2, "heat_f": 2, "cool_f": 2, "t_pack_c": 1}
         keep = [i for i, c in enumerate(cur) if not (c == "alt_m" and not with_track) and not (r["kind"] == "charge" and c in ("kph", "alt_m"))
                 and (i < 5 or any(p[i] is not None for p in pts))]           # a later column with nothing in it is left out (a charge's curve reads as before)
         data["curve"] = {"columns": [cur[i] for i in keep],

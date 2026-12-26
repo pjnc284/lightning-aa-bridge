@@ -29,10 +29,10 @@ const DCol DCOLS[] = {
     {"evse_a_avg", &Record::evse_a_avg, 0}, {"evse_offer_a", &Record::evse_offer_a, 0}, {"target_reached_s", &Record::target_reached_s, -0.5}, {"taper_soc", &Record::taper_soc, -0.5},
     {"place", &Record::place, -0.5}, {"place_n", &Record::place_n, -0.5},   // (a database from the first version of this also has an at_home column: never written, left NULL)
     {"t_max_start_c", &Record::t_max_start_c, -900}, {"t_max_end_c", &Record::t_max_end_c, -900}, {"kwh_heater", &Record::kwh_heater, -0.5},
-    {"heat_s", &Record::heat_s, -0.5}, {"cool_s", &Record::cool_s, -0.5}, {"session", &Record::session, -0.5},   // thermal mode time; a charge: 0 charging, 1 plugged-in conditioning
+    {"heat_s", &Record::heat_s, -0.5}, {"cool_s", &Record::cool_s, -0.5}, {"session", &Record::session, -0.5}, {"lat", &Record::lat, -900}, {"lon", &Record::lon, -900},   // thermal mode time; a charge: 0 charging, 1 plugged-in conditioning
 };
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
-const char* const CURVE_EXTRA[] = {"kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f"};   // NULL = not measured (and in every row from before them)
+const char* const CURVE_EXTRA[] = {"kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"};   // NULL = not measured (and in every row from before them)
 constexpr int MAX_CURVE_POINTS = 300000;                       // charge curves and trip profiles (no location: kept like the record): ~300 long charges or ~800 h of driving; past this the oldest go first
 constexpr int MAX_TRACK_POINTS = 500000;                       // ~25 MB of stored GPS points (the trips' maps); past this the oldest tracks are dropped
 
@@ -307,7 +307,7 @@ bool TripStore::append(Record r) {
             }
         }
         if (ok && !r.curve.empty()) {
-            Stmt cp(db_, "INSERT INTO curve(seq,i,t_s,kw,soc,kwh,est,kph,alt_m,t_ext_c,heater_kw,heat_f,cool_f) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
+            Stmt cp(db_, "INSERT INTO curve(seq,i,t_s,kw,soc,kwh,est,kph,alt_m,t_ext_c,heater_kw,heat_f,cool_f,t_pack_c) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
             ok = cp != nullptr;
             for (size_t k = 0; ok && k < r.curve.size(); ++k) {
                 const CurvePoint& p = r.curve[k]; sqlite3_reset(cp);
@@ -315,7 +315,7 @@ bool TripStore::append(Record r) {
                 if (p.soc >= 0) sqlite3_bind_double(cp, 5, p.soc); else sqlite3_bind_null(cp, 5);
                 sqlite3_bind_double(cp, 6, p.kwh); sqlite3_bind_int(cp, 7, p.est);
                 auto opt = [&](int i, double v, bool known) { if (known) sqlite3_bind_double(cp, i, v); else sqlite3_bind_null(cp, i); };
-                opt(8, p.kph, p.kph >= 0); opt(9, p.alt_m, p.alt_m > ALT_NONE); opt(10, p.t_ext_c, p.t_ext_c > -900); opt(11, p.heater_kw, p.heater_kw >= 0); opt(12, p.heat_f, p.heat_f >= 0); opt(13, p.cool_f, p.cool_f >= 0);
+                opt(8, p.kph, p.kph >= 0); opt(9, p.alt_m, p.alt_m > ALT_NONE); opt(10, p.t_ext_c, p.t_ext_c > -900); opt(11, p.heater_kw, p.heater_kw >= 0); opt(12, p.heat_f, p.heat_f >= 0); opt(13, p.cool_f, p.cool_f >= 0); opt(14, p.t_pack_c, p.t_pack_c > -900);
                 ok = sqlite3_step(cp) == SQLITE_DONE;
             }
         }
@@ -366,7 +366,7 @@ bool TripStore::curve(const std::string& id, std::vector<CurvePoint>& out) const
 bool TripStore::curveLocked(const std::string& id, std::vector<CurvePoint>& out) const {
     for (const Record& r : cache_) if (r.id == id && !r.curve.empty()) { out = r.curve; return true; }
     if (!db_) return false;
-    Stmt st(db_, "SELECT t_s,kw,soc,kwh,est,kph,alt_m,t_ext_c,heater_kw,heat_f,cool_f FROM curve WHERE seq = (SELECT seq FROM records WHERE id = ?) ORDER BY i");
+    Stmt st(db_, "SELECT t_s,kw,soc,kwh,est,kph,alt_m,t_ext_c,heater_kw,heat_f,cool_f,t_pack_c FROM curve WHERE seq = (SELECT seq FROM records WHERE id = ?) ORDER BY i");
     if (!st) return false;
     sqlite3_bind_text(st, 1, id.c_str(), -1, SQLITE_TRANSIENT);
     out.clear();
@@ -374,7 +374,7 @@ bool TripStore::curveLocked(const std::string& id, std::vector<CurvePoint>& out)
         CurvePoint p; p.t_s = sqlite3_column_int(st, 0); p.kw = sqlite3_column_double(st, 1);
         p.soc = sqlite3_column_type(st, 2) == SQLITE_NULL ? -1 : sqlite3_column_double(st, 2); p.kwh = sqlite3_column_double(st, 3); p.est = sqlite3_column_int(st, 4);
         auto opt = [&](int i, double none) { return sqlite3_column_type(st, i) == SQLITE_NULL ? none : sqlite3_column_double(st, i); };
-        p.kph = opt(5, -1); p.alt_m = opt(6, ALT_NONE); p.t_ext_c = opt(7, -999); p.heater_kw = opt(8, -1); p.heat_f = opt(9, -1); p.cool_f = opt(10, -1);
+        p.kph = opt(5, -1); p.alt_m = opt(6, ALT_NONE); p.t_ext_c = opt(7, -999); p.heater_kw = opt(8, -1); p.heat_f = opt(9, -1); p.cool_f = opt(10, -1); p.t_pack_c = opt(11, -999);
         out.push_back(p);
     }
     return !out.empty();
