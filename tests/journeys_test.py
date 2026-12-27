@@ -321,13 +321,17 @@ class Editing(unittest.TestCase):
             self.assertNotIn("base_home", journeys.load_overrides(d))
 
     def test_the_station_estimate_on_dc(self):
-        dc = charge(8, T0, 1800, dc=1); dc["data"].update({"kwh_pack": 60.0, "kwh_heater": 1.5, "kwh_dcdc": 0.46, "kwh_req": 66.0})
+        dc = charge(8, T0, 1800, dc=1); dc["data"].update({"kwh_pack": 60.0, "kwh_heater": 1.5, "kwh_dcdc": 0.46, "kwh_req": 66.0, "kwh_cool": 1.0, "cool_s": 900})
         c = journeys.build([dc], {}, journeys.Places())[0]["charge"]
-        self.assertEqual((c["kwh_est"], c["est"]["dcdc"], c["est"]["req"], c["kwh_billed"]), (62.0, 0.5, 66.0, None))   # 60 + 1.5 + 0.46 / 0.92
+        self.assertEqual((c["kwh_est"], c["est"]["dcdc"], c["est"]["ac"], c["est"]["cool"], c["est"]["req"], c["kwh_billed"]),
+                         (63.0, 0.5, 1.0, False, 66.0, None))                 # 60 + 1.5 heater + 1.0 A/C + 0.46 / 0.92; the A/C read: no "low" note
+        self.assertEqual(c["detail"]["kwh_cool"], 1.0)
         c = journeys.build([dc], {"charges": {"c8": {"price_kwh": 0.5}}}, journeys.Places())[0]["charge"]
-        self.assertEqual(c["cost"], 31.0)                                 # a price alone: the estimate, not the pack's 60
-        c = journeys.build([dc], {"charges": {"c8": {"price_kwh": 0.5, "kwh_billed": 63.0}}}, journeys.Places())[0]["charge"]
-        self.assertEqual(c["cost"], 31.5)                                 # the bill wins
+        self.assertEqual(c["cost"], 31.5)                                 # a price alone: the estimate, not the pack's 60
+        del dc["data"]["kwh_cool"]                                        # a record from before the compressor was read: chilled, so the estimate is low
+        self.assertTrue(journeys.build([dc], {}, journeys.Places())[0]["charge"]["est"]["cool"])
+        c = journeys.build([dc], {"charges": {"c8": {"price_kwh": 0.5, "kwh_billed": 64.0}}}, journeys.Places())[0]["charge"]
+        self.assertEqual(c["cost"], 32.0)                                 # the bill wins
         old = charge(9, T0, 1800, dc=1); old["data"]["kwh_pack"] = 60.0   # an older record: no DC/DC reading, no estimate
         self.assertIsNone(journeys.build([old], {}, journeys.Places())[0]["charge"]["kwh_est"])
         ac = charge(10, T0, 1800, dc=0); ac["data"].update({"kwh_pack": 10.0, "kwh_dcdc": 0.2})

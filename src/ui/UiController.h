@@ -263,6 +263,7 @@ private:
     void fillTripsLocked(Model& m) const;
     void batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t now, bool pre) const;   // the Battery tab: the pack's and the 12 V battery's readings                      // the Trips tab: list pages, or the detail of one record
     double tripAvgLocked(bool* live) const;
+    static bool acOn(const obd::Snapshot& s, int64_t now);                                         // the A/C compressor is running (cabin or battery cooling)
     static bool heaterOn(const obd::Snapshot& s, int64_t now);                                     // the coolant heater is running (battery or cabin heat)
     void thermalRowLocked(Model& m, const obd::Snapshot& s, int64_t now, bool with_heater) const;    // the full-page Thermal mode row: the heating / cooling pill, else the name                    // mi/kWh of the trip under way (or else the newest finished one, *live = false); 0 = none yet
     // Is the charger giving what the pack asks for? DC: the pack's own current; AC: the onboard charger's output. have = charging with a request to compare against.

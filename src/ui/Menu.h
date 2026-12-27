@@ -85,7 +85,7 @@ struct Model {
     struct EnergyRow { std::string label, value, unit; int level = 0; int slot = 0; bool grid_only = false; int badge = 0; std::string extra; };   // level 4: red (heater on); badge 1/2: the value is drawn as the battery heating / cooling pill; extra: a second part after the value, in red ("heater 6.3 kW")
     enum : int { SLOT_AVG5 = 1, SLOT_AVG15 = 2, SLOT_AVG30 = 3, SLOT_RANGE15 = 4, SLOT_POWER = 5, SLOT_INST = 6, SLOT_RANGE_TRIP = 7, SLOT_PACK_V = 8, SLOT_CELLS = 9,
                  SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13, SLOT_CELL_AVG = 14,
-                 SLOT_HEATER = 15, SLOT_PACK_TRIP = 16 };   // the slim bar's Power cell: heater kW (only while it runs); the pack temperature since the trip began
+                 SLOT_HEATER = 15, SLOT_PACK_TRIP = 16, SLOT_AC = 17 };   // SLOT_AC: the A/C compressor's kW (only while it runs)   // the slim bar's Power cell: heater kW (only while it runs); the pack temperature since the trip began
     std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (Drive: battery, range)
     std::string energy_sub_a, energy_sub_b;   // a smaller line under each large readout ("75.9 kWh remaining"); empty = none
     std::string energy_sub_a2, energy_sub_b2; // a second small line under it (Drive: pack / cell voltage, the truck's own range); empty = none

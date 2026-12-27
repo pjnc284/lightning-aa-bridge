@@ -78,6 +78,7 @@ struct Record {
     // Winter detail (trips and charges)
     double t_max_start_c = -999, t_max_end_c = -999;   // the warmest battery module (4808, the "Pack max" reading) at the start and the end
     double kwh_heater = -1;                            // energy the coolant heater drew (48DE), -1 = never read
+    double kwh_cool = -1;                              // energy the A/C compressor drew (cabin and battery cooling), estimated from 99AB (obd::Snapshot::ac_kw), -1 = never read
     double kwh_req = -1;                               // a charge: pack volts x the amps the pack asked the charger for (4842), while charging: the most a DC station can have sent. -1 = never read
     double kwh_dcdc = -1;                              // a charge: the DC/DC converter's 12 V output (4836 x 402A) while charging, -1 = never read. On DC the station feeds it too
     double heat_s = -1, cool_s = -1;                   // time the battery's thermal mode was HEAT / a coolant (cooling) mode, -1 = never read

@@ -381,6 +381,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     slotRow("Power", Model::SLOT_POWER, s.pack_kw.fresh(now, 3000), s.pack_kw.v <= -0.5 ? "+" + f1(-s.pack_kw.v) : f1(s.pack_kw.v), "kW", s.pack_kw.v <= -0.5 ? 1 : 0);   // "+" = regen into the pack
     if (pane) {                                                          // the slim bar: the heater's kW beside Power (only while it runs), the pack temperature since the trip began
         if (heaterOn(s, now)) slotRow("Heater", Model::SLOT_HEATER, true, f1(std::max(0.0, s.heater_kw.v)), "kW", 4, true);
+        if (acOn(s, now)) slotRow("A/C", Model::SLOT_AC, true, f1(s.ac_kw(now)), "kW", 1, true);
         const trip::Record& ct = trip_view_.cur_trip; const bool tp = s.t_pack.fresh(now, 40000), from = trip_view_.trip_open && ct.t_pack_start_c > -900;
         slotRow("Pack temp, trip", Model::SLOT_PACK_TRIP, tp, from ? f0(degF(ct.t_pack_start_c)) + " \xe2\x86\x92 " + f0(degF(s.t_pack.v)) : f0(degF(s.t_pack.v)), "\xc2\xb0" "F", 0, true);
     }
@@ -432,6 +433,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
     row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
     row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", s.heater_kw.v > 0.05 ? 1 : 0);
+    row("A/C compressor", s.comp_a, 15000, acOn(s, now) ? "about " + f1(s.ac_kw(now)) + " kW" : std::string("off"), "", acOn(s, now) ? 1 : 0);
     row("Pack current", s.pack_a, 5000, f0(s.pack_a.v), "A");
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
     row("Lifetime throughput", s.throughput_ah, 7200000, f0(s.throughput_ah.v), "Ah");
@@ -476,6 +478,7 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
     thermalRowLocked(m, s, now, false);
     row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", heaterOn(s, now) ? 4 : 0);   // red while it runs (battery or cabin heat)
+    row("A/C compressor", s.comp_a, 15000, acOn(s, now) ? "about " + f1(s.ac_kw(now)) + " kW" : std::string("off"), "", acOn(s, now) ? 1 : 0);
     row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
     row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
@@ -493,6 +496,8 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
 bool UiController::heaterOn(const obd::Snapshot& s, int64_t now) {
     return s.heater_kw.fresh(now, 20000) && (s.heater_kw.v > 0.05 || (s.heater_mode.fresh(now, 20000) && (int)s.heater_mode.v == 1));
 }
+// The A/C compressor is running (cabin or battery cooling): its reading says so.
+bool UiController::acOn(const obd::Snapshot& s, int64_t now) { return s.comp_a.fresh(now, 15000) && s.comp_a.v >= 0.5; }
 // The Thermal mode row of the full-page tabs: the battery heating / cooling pill while it heats or cools the pack, else the mode's name ("EQ", "Off");
 // with_heater adds the heater's kW after it, in red (the Drive tab).
 void UiController::thermalRowLocked(Model& m, const obd::Snapshot& s, int64_t now, bool with_heater) const {
@@ -685,6 +690,13 @@ void UiController::fillTripsLocked(Model& m) const {
     { const std::string wf = wifiStatusLocked(); if (!wf.empty()) m.energy_link += "   \xc2\xb7   " + wf; }
     auto row = [&](const char* label, const std::string& val, const char* unit = "", int level = 0) {
         Model::EnergyRow r; r.label = label; r.unit = unit; r.value = val; r.level = level; m.energy_rows.push_back(r); };
+    // the coolant heater's and the A/C compressor's energy (the A/C an estimate, "≈"): one row each, or one "Heater / A/C" row when both ran (it must fit beside the map)
+    auto climateRows = [&](const trip::Record& r) {
+        const bool h = r.kwh_heater > 0.005, a = r.kwh_cool > 0.005;
+        if (h && a) row("Heater / A/C", fmtd("%.2f", r.kwh_heater) + " / \xe2\x89\x88 " + fmtd("%.2f", r.kwh_cool), "kWh");
+        else if (h) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");
+        else if (a) row("A/C compressor", "\xe2\x89\x88 " + fmtd("%.2f", r.kwh_cool), "kWh");
+    };
     if (trip_sel_) {                                                             // ---- detail
         const trip::Record* sel = nullptr; for (const auto& r : items) if (r.id == trip_sel_id_) { sel = &r; break; }
         if (sel && isCounter(*sel)) {                                            // ---- Trip A / Trip B
@@ -720,12 +732,12 @@ void UiController::fillTripsLocked(Model& m) const {
                 if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", r.t_ext_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_ext_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
                 if (r.t_max_start_c > -900) row("Pack max", fmtd("%.0f", r.t_max_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", (r.t_max_end_c > -900 ? r.t_max_end_c : r.t_max_start_c) * 9 / 5 + 32), "\xc2\xb0" "F");   // the warmest module, start and end
                 else if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", r.t_pack_max_c * 9 / 5 + 32), "\xc2\xb0" "F");                  // records from before: the highest pack reading
-                if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");                                          // only when it ran (winter)
+                climateRows(r);                                                                                                            // only what ran
             } else if (cond) {
                 m.energy_big_a = r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) + " kWh" : std::string(dash); m.energy_big_b_label = "Pack temp";
                 m.energy_big_b = r.t_pack_start_c > -900 ? fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32) + "\xc2\xb0" "F" : std::string(dash);
                 row("Duration", durText(r.duration_s()));
-                if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");
+                climateRows(r);
                 if (r.heat_s > 30) row("Battery heating", durText(r.heat_s));
                 if (r.cool_s > 30) row("Battery cooling", durText(r.cool_s));
                 row("Into the pack", fmtd("%.2f", r.kwh_pack), "kWh");
@@ -740,7 +752,7 @@ void UiController::fillTripsLocked(Model& m) const {
                 if (r.evse_v_avg > 0) row("Charger", fmtd("%.0f", r.evse_v_avg) + " V, up to " + fmtd("%.0f", r.evse_a_max) + " A");
                 if (r.t_pack_start_c > -900) row("Pack temp", fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
                 if (r.precond_s > 30) row("Preconditioning", durText(r.precond_s));
-                if (r.kwh_heater > 0.005) row("Coolant heater", fmtd("%.2f", r.kwh_heater), "kWh");
+                climateRows(r);
             }
             row("Ended", (live ? std::string("in progress") : r.end_reason.empty() ? std::string(dash) : r.end_reason) + "  \xc2\xb7  data " + fmtd("%.0f", r.coverage * 100) + "%", "", r.coverage < 0.5 ? 2 : 0);
             if (r.kind == trip::Record::TRIP) {

@@ -247,7 +247,16 @@ int main(int argc, char** argv) {
           for (const auto& r : m.energy_rows) { if (r.slot == Model::SLOT_HEATER) h = &r; if (r.slot == Model::SLOT_PACK_TRIP) p = &r; }
           CHECK(h && h->value == "6.3" && h->level == 4 && p && p->value == "43 \xe2\x86\x92 75"); }
         ui->setEnergy(heat(0, 0, 0)); wait(150);
-        { const Model m = ui->modelSnapshot(); bool h = false; for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_HEATER) h = true; CHECK(!h); }
+        { const Model m = ui->modelSnapshot(); bool h = false; for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_HEATER || r.slot == Model::SLOT_AC) h = true; CHECK(!h); }
+        {   // the A/C compressor: its estimated kW for the Power cell while it runs (99AB 9.5 A -> 6.70 pack A at 380 V = 2.5 kW)
+            obd::Snapshot q = heat(0, 0, 0); q.comp_a.v = 9.5; q.comp_a.at_ms = q.now_ms; q.comp_a.ok = true; q.pack_v.v = 380; q.pack_v.at_ms = q.now_ms; q.pack_v.ok = true;
+            CHECK(std::fabs(q.ac_kw(q.now_ms) - 6.70 * 0.38) < 0.01);
+            ui->setEnergy(q); wait(150);
+            const Model m = ui->modelSnapshot(); const Model::EnergyRow* a = nullptr; for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_AC) a = &r;
+            CHECK(a && a->value == "2.5");
+            q.comp_a.v = 0; ui->setEnergy(q); wait(150);
+            bool on = false; for (const auto& r : ui->modelSnapshot().energy_rows) if (r.slot == Model::SLOT_AC) on = true; CHECK(!on);
+        }
         ui->setTripView(trip::TripView{}); ui->command("mode energy"); wait(300); ui->setEnergy(snap(false)); wait(150);
     }
     ui->stop();

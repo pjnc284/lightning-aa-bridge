@@ -149,12 +149,27 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
             case 0x484D: if (payload.size() < 1) return false; set(s.charger_status, payload[0]); return true;
             default: return false;
         }
+    } else if (module == 0x7C7) {
+        if (did == 0x99AB) { if (payload.size() < 2) return false; set(s.comp_a, (int16_t)u16(0) * 100.0 / 32767.0); return true; }
+        return false;
     } else if (module == 0x7E0) {
         if (did == 0xDD01) { if (payload.size() < 3) return false; set(s.odo_km, (double)((payload[0] << 16) | (payload[1] << 8) | payload[2])); return true; }
         if (did == 0x1505) { if (payload.size() < 2) return false; set(s.speed_obd_mps, (double)((payload[0] << 8) | payload[1]) / 128.0 / 3.6); return true; }
         return false;
     }
     return false;
+}
+
+double Snapshot::ac_kw(int64_t now) const {
+    if (!comp_a.fresh(now, 15000)) return -1;
+    const double a = std::min(comp_a.v, 14.0);                                // the ~27 A start spike: held to the top of the curve
+    if (a < 0.5) return 0;
+    static const double X[] = {0.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5}, Y[] = {0.1, 1.04, 1.13, 1.93, 3.09, 5.24, 6.70, 7.53};   // 99AB A -> pack A
+    double pa;
+    if (a >= 10.5) pa = 7.53 + (a - 10.5) * 0.83;
+    else { int i = 0; while (a > X[i + 1]) ++i; pa = Y[i] + (Y[i + 1] - Y[i]) * (a - X[i]) / (X[i + 1] - X[i]); }
+    const double v = pack_v.fresh(now, 20000) && pack_v.v > 100 ? pack_v.v : 380.0;
+    return pa * v / 1000.0;
 }
 
 // ---- request table ---------------------------------------------------------------------------------------------
@@ -168,6 +183,7 @@ static const ReqDef kTable[] = {
     {0x726, 0x402A, 1},    {0x726, 0x402B, 5},    {0x726, 0x4028, 5},    {0x726, 0x4027, 3600}, {0x726, 0x4025, 60},
     {0x726, 0x420A, 60},
     {0x746, 0x4836, 5},
+    {0x7C7, 0x99AB, 5},    // the A/C compressor (read only, like everything here)
     {0x7E2, 0xDD05, 30},   {0x7E2, 0xDD04, 30},
     // charging group: interval_s is the PLUGGED-IN rate; unplugged they are polled at kUnpluggedS (see schedule)
     {0x7E4, 0x48FB, 5},    {0x7E4, 0x05A1, 5},    {0x7E4, 0x4842, 5},    {0x7E4, 0x4844, 5},    {0x7E4, 0x4850, 5},

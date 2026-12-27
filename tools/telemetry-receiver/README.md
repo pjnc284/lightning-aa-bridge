@@ -60,10 +60,11 @@ priced at the rate box of its place (Home, Home 2 ..., Work, Away). To price one
 price per kWh times the kWh the station billed. A station bills by its own meter. On AC the truck measures that too (at the charger's input), so the
 billed kWh may be left empty. On DC the truck only knows what went into the pack, which is less than the station delivered (charging losses, and heating
 or cooling the battery), so a DC price needs the kWh billed from the receipt or the station's app; the charge then shows what share reached the pack. A
-DC charge without it is priced at the truck's estimate of what the station sent, marked "≈" (about): the energy into the pack plus the coolant heater
-plus the 12 V converter (its output ÷ 0.92), all of which the station feeds on DC. The charge's panel shows the pieces, and the most the station could
-have sent (pack volts × the amps the truck asked for). The A/C compressor that chills the battery isn't read yet, so the estimate is low when the
-battery was cooled. Charges recorded before the bridge read these (no `kwh_dcdc`) are priced at the pack's kWh and marked "≥" (at least). The billed kWh alone may be entered too: the rate box then prices it. The
+DC charge without it is priced at the truck's estimate of what the station sent, marked "≈" (about): the energy into the pack plus the coolant heater,
+the A/C compressor and the 12 V converter (its output ÷ 0.92), all of which the station feeds on DC. The charge's panel shows the pieces, and the most
+the station could have sent (pack volts × the amps the truck asked for). The compressor's energy (`kwh_cool`) is itself an estimate: the bridge reads
+its current (7C7 `99AB`) and converts it with a curve fitted against the pack's current on 2026-12-27. Records from before it was read are low when
+the battery was chilled. Charges recorded before the bridge read these (no `kwh_dcdc`) are priced at the pack's kWh and marked "≥" (at least). The billed kWh alone may be entered too: the rate box then prices it. The
 dashboard saves these in `journeys.json` under `charges` (`"cost"`, or `"price_kwh"` and `"kwh_billed"`) and keeps the previous file as
 `journeys.json.bak`; **Clear** goes back to the rate box. If `journeys.json` does not parse
 (say, half edited by hand), nothing is saved and the page says so.

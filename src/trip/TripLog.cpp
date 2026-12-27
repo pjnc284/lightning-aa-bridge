@@ -142,6 +142,8 @@ void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt) {
         const double e = std::max(0.0, s.heater_kw.v) * (double)dt / 3600000.0;
         r.kwh_heater = std::max(0.0, r.kwh_heater) + e; o.curve_htr_kwh += e; o.curve_htr_ms += dt;
     }
+    // the A/C compressor's energy, the same way (an estimate: see obd::Snapshot::ac_kw)
+    if (step) { const double kw = s.ac_kw(now); if (kw >= 0) r.kwh_cool = std::max(0.0, r.kwh_cool) + kw * (double)dt / 3600000.0; }
     // the battery's thermal mode: time heating (HEAT) and cooling (the coolant modes), for the record and the curve point
     if (step && s.thermal_mode.fresh(now, 20000)) {
         const int tm = (int)s.thermal_mode.v; const bool heat = tm == obd::THM_HEAT, cool = tm >= obd::THM_COOLANT_FLOW && tm <= obd::THM_COOLANT_MAX;
@@ -237,7 +239,7 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
         }
     }
     // What the station must have sent on DC: the pack's current plus the loads on the HV bus. The record keeps the pieces the bridge can read: the amps the pack
-    // asked for (a ceiling: a station gives that or less) and the DC/DC's output (the heater is kwh_heater). The A/C compressor is not read yet.
+    // asked for (a ceiling: a station gives that or less) and the DC/DC's output (the heater is kwh_heater, the A/C compressor kwh_cool).
     if (step && charging) {
         if (s.chg_a_req.fresh(now, 15000) && s.pack_v.fresh(now, 15000) && s.pack_v.v > 100) {
             if (r.kwh_req < 0) r.kwh_req = 0;
@@ -575,7 +577,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
     if (m.lat < -900) { m.lat = b.lat; m.lon = b.lon; }
     m.place_n = a.place > -0.5 ? a.place_n : b.place_n; m.place = known(a.place, b.place, -0.5);
-    m.kwh_heater = sum(a.kwh_heater, b.kwh_heater); m.heat_s = sum(a.heat_s, b.heat_s); m.cool_s = sum(a.cool_s, b.cool_s);
+    m.kwh_heater = sum(a.kwh_heater, b.kwh_heater); m.kwh_cool = sum(a.kwh_cool, b.kwh_cool); m.heat_s = sum(a.heat_s, b.heat_s); m.cool_s = sum(a.cool_s, b.cool_s);
     if (a.kind == Record::TRIP) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
         m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
@@ -625,7 +627,7 @@ static const XField XFIELDS[] = {
     {"place", &Record::place}, {"place_n", &Record::place_n},
     {"t_max_start_c", &Record::t_max_start_c}, {"t_max_end_c", &Record::t_max_end_c}, {"kwh_heater", &Record::kwh_heater},
     {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session}, {"lat", &Record::lat}, {"lon", &Record::lon},
-    {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc},
+    {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc}, {"kwh_cool", &Record::kwh_cool},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 

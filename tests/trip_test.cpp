@@ -23,7 +23,7 @@ struct In {
     double tpack = 25, text = 15, soc_target = 80, evse_v = 240, evse_a = 32;
     int chg = obd::CHG_NOT_READY, thermal = 0;
     bool awake = true, pack_fresh = true, new_pack = true, cable = false;
-    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN, a_req = NAN, pack_v = NAN, dcdc_a = NAN;   // the detail inputs: unset (NaN) = not answered
+    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN, a_req = NAN, pack_v = NAN, dcdc_a = NAN, comp = NAN;   // the detail inputs: unset (NaN) = not answered
 };
 
 struct Sim {
@@ -77,7 +77,7 @@ struct Sim {
         auto opt = [&](obd::Field& f, double v) { if (!std::isnan(v)) set(f, v); };
         opt(s.mod_v_min, in.cell_min); opt(s.mod_v_avg, in.cell_avg); opt(s.soc_spread, in.spread); opt(s.lv_v, in.lv);
         opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc); opt(s.port_v, in.port_v); opt(s.heater_kw, in.heater);
-        opt(s.chg_a_req, in.a_req); opt(s.pack_v, in.pack_v); opt(s.dcdc_out_a, in.dcdc_a);
+        opt(s.chg_a_req, in.a_req); opt(s.pack_v, in.pack_v); opt(s.dcdc_out_a, in.dcdc_a); opt(s.comp_a, in.comp);
 
         if (in.new_pack) last_pack = t;
 
@@ -1117,22 +1117,23 @@ int main() {
             const Record& r = s.done[0];
             CHECK(r.is_dc == 1 && r.place == 0 && r.kwh_wall == -1 && r.chargers == 0 && r.target_reached_s == -1);
             CHECK(near(r.taper_soc, 30 + 230 * 0.1, 0.25));                // 30 s after the drop at 200 s
-            CHECK(r.kwh_req == -1 && r.kwh_dcdc == -1);                     // not read: unknown, not zero
+            CHECK(r.kwh_req == -1 && r.kwh_dcdc == -1 && r.kwh_cool == -1);  // not read: unknown, not zero
         }
     }
     {   // ---- DC: the energy asked of the station and the DC/DC's, the pieces of what the station sent
         Sim s;
         In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -100; ch.dc = 1; ch.evse_v = 0; ch.evse_a = 0; ch.soc = 30;
-        ch.a_req = 300; ch.pack_v = 400; ch.dcdc_a = 50; ch.lv = 14; ch.heater = 3;
+        ch.a_req = 300; ch.pack_v = 400; ch.dcdc_a = 50; ch.lv = 14; ch.heater = 3; ch.comp = 8.5;   // the battery chilled: 99AB 8.5 A = 5.24 pack A at 400 V
         s.go(ch, 360);
         In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
         CHECK(s.done.size() == 1);
         if (!s.done.empty()) {
             const Record& r = s.done[0];
             CHECK(r.is_dc == 1 && near(r.kwh_req, 120.0 * 360 / 3600, 0.4) && near(r.kwh_dcdc, 0.7 * 360 / 3600, 0.01) && near(r.kwh_heater, 3.0 * 360 / 3600, 0.02));
+            CHECK(near(r.kwh_cool, 5.24 * 0.4 * 360 / 3600, 0.01));
             Record b = r; const Record m = mergeRecords(r, b);
-            CHECK(near(m.kwh_req, 2 * r.kwh_req, 1e-9) && near(m.kwh_dcdc, 2 * r.kwh_dcdc, 1e-9));
-            Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.kwh_req, r.kwh_req, 1e-6) && near(back.kwh_dcdc, r.kwh_dcdc, 1e-6));
+            CHECK(near(m.kwh_req, 2 * r.kwh_req, 1e-9) && near(m.kwh_dcdc, 2 * r.kwh_dcdc, 1e-9) && near(m.kwh_cool, 2 * r.kwh_cool, 1e-9));
+            Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.kwh_req, r.kwh_req, 1e-6) && near(back.kwh_dcdc, r.kwh_dcdc, 1e-6) && near(back.kwh_cool, r.kwh_cool, 1e-6));
         }
     }
     {   // ---- no home configured: a charge's place stays unknown

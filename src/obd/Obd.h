@@ -64,6 +64,9 @@ struct Snapshot {
     Field evse_v, evse_a, evse_hz;      // 485E /100 V, 485F A, 4860 /2 Hz: AC input
     Field evse_a2;       // A        485F on 7D2: the SECOND onboard charger's AC input (dual-charger trucks: 2023 Lightning ER, 80 A). Measured 2026-12-21
                          //          on an 80 A station: 7E2 39 A + 7D2 41 A; 7D2's own output (4850) was 24 A of the pack's 48 A. Never fresh on a one-charger truck
+    // The A/C compressor's draw from the HV bus, kW, estimated from 99AB by the curve fitted on 2026-12-27 (pack amps above the baseline against 99AB, one
+    // session at 55 F, parked; it includes a little blower power). -1 = not read.
+    double ac_kw(int64_t now) const;
     double evse_a_total(int64_t now) const { return (evse_a.fresh(now, 30000) ? evse_a.v : 0) + (evse_a2.fresh(now, 30000) ? evse_a2.v : 0); }
     Field pilot_duty;    // %        4861 /2: what the EVSE offers (amps = duty x 0.6 for 10..85 %)
     Field chg_out_v;     // V        484A /100
@@ -88,6 +91,9 @@ struct Snapshot {
     Field lv_quiescent_ma; // mA     4025
     Field lv_state;      // enum?    420A battery state detection status (raw)
     Field dcdc_out_a;    // A        4836
+    // A/C compressor (7C7, reply 7CF): 99AB signed / 32767 x 100. Found 2026-12-27: 0 off, ~27 at the start, ~5 at light load, ~10 at full speed.
+    // Not the HV current: at light load it reads ~5 A while the pack's current rises ~1 A, so ac_kw() goes by a curve fitted against the pack.
+    Field comp_a;        // A        99AB @7C7
     // environment / distance
     Field t_ext;         // C        DD05 @7E2
     Field t_int;         // C        DD04 @7E2

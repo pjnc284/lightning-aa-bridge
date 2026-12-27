@@ -244,7 +244,7 @@ def charge_detail(d, x, info):
                     known(p.get("heater_kw"), -0.5)])
     out = {"series": thin(pts, 400), "wall_est": bool(d.get("wall_est"))}
     for k, none in (("taper_soc", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_start_c", -900),
-                    ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5),
+                    ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5), ("kwh_cool", -0.5),
                     ("heat_s", -0.5), ("cool_s", -0.5), ("place", -0.5), ("place_n", -0.5), ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5),
                     ("soc_target", 0), ("target_reached_s", -0.5), ("precond_s", -0.5), ("evse_offer_a", 0), ("kwh_by_counter", -1e9),
                     ("cell_v_min", 0), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5), ("kwh_billed", -0.5), ("price_kwh", -0.5),
@@ -262,7 +262,7 @@ def leg_of(d, x, places, tr):
     net = (num(x.get("kwh_out")) or 0) - (num(x.get("kwh_regen")) or 0)
     return {"id": d["id"], "start": d["wall_start"], "end": end_of(d), "km": km, "drive_s": num(x.get("moving_s")) or d.get("duration_s") or 0,
             "duration_s": d.get("duration_s"), "kwh_net": round(net, 3), "kwh_out": num(x.get("kwh_out")), "kwh_regen": num(x.get("kwh_regen")),
-            "kwh_heater": known(x.get("kwh_heater"), -0.5), "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
+            "kwh_heater": known(x.get("kwh_heater"), -0.5), "kwh_cool": known(x.get("kwh_cool"), -0.5), "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
             "t_ext_avg_c": known(x.get("t_ext_avg_c"), -900), "t_ext_start_c": known(x.get("t_ext_start_c"), -900),
             "climb_m": known(x.get("climb_m"), -0.5), "max_kph": num(x.get("max_kph")),
             "from": places.name(start) or (x.get("from_name") if d.get("sample") else None),
@@ -274,18 +274,19 @@ DCDC_EFF = 0.92               # the DC/DC converter: its 12 V output over what i
 
 
 def station_estimate(x):
-    """DC: what the station must have sent, from the truck's own readings: into the pack, plus the coolant heater, plus the DC/DC (all on the HV bus
-    the station feeds). Only for records that read the DC/DC (newer bridges); the A/C compressor (chilling the battery) is not read yet, so on a hot
-    day this is low. req: the pack voltage times the amps the pack asked for, a ceiling (a station gives that or less). None when not DC or not known."""
+    """DC: what the station must have sent, from the truck's own readings: into the pack, plus the coolant heater, the A/C compressor (itself an
+    estimate, from 99AB) and the DC/DC (all on the HV bus the station feeds). Only for records that read the DC/DC (newer bridges); records from
+    before the compressor was read (no kwh_cool) are low when the battery was chilled. req: the pack voltage times the amps the pack asked for, a ceiling (a station gives that or less). None when not DC or not known."""
     if num(x.get("is_dc")) != 1 or num(x.get("session")) == 1:
         return None
     pack, dcdc = known(x.get("kwh_pack"), 0), known(x.get("kwh_dcdc"), -0.5)
     if pack is None or dcdc is None:
         return None
     heater = known(x.get("kwh_heater"), -0.5) or 0.0
+    ac = known(x.get("kwh_cool"), -0.5)
     dcdc_in = dcdc / DCDC_EFF
-    return {"kwh": round(pack + heater + dcdc_in, 2), "pack": round(pack, 2), "heater": round(heater, 2), "dcdc": round(dcdc_in, 2),
-            "req": known(x.get("kwh_req"), 0.05), "cool": (known(x.get("cool_s"), 0) or 0) > 60}
+    return {"kwh": round(pack + heater + (ac or 0.0) + dcdc_in, 2), "pack": round(pack, 2), "heater": round(heater, 2), "ac": None if ac is None else round(ac, 2),
+            "dcdc": round(dcdc_in, 2), "req": known(x.get("kwh_req"), 0.05), "cool": ac is None and (known(x.get("cool_s"), 0) or 0) > 60}
 
 
 def charge_of(d, x, ov, places, last_pos):

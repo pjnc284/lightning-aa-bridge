@@ -1185,7 +1185,11 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
                 if (nr >= 2) {
                     Cell pw = cell(Model::SLOT_POWER, "Power", "Power");                  // the heater's share in red beside the kW while it runs
                     const Model::EnergyRow* ht = rowOf(Model::SLOT_HEATER);
-                    if (ht && ht->level >= 0) { pw.sub1 = "heater"; pw.sub2 = ht->value + " kW"; pw.sub1tone = pw.sub2tone = 3; }
+                    const Model::EnergyRow* ac = rowOf(Model::SLOT_AC);                  // ... and the A/C compressor's in blue
+                    const bool h = ht && ht->level >= 0, a = ac && ac->level >= 0;
+                    if (h && a) { pw.sub1 = "heater " + ht->value; pw.sub2 = "A/C " + ac->value; pw.sub1tone = 3; pw.sub2tone = 2; }
+                    else if (h) { pw.sub1 = "heater"; pw.sub2 = ht->value + " kW"; pw.sub1tone = pw.sub2tone = 3; }
+                    else if (a) { pw.sub1 = "A/C"; pw.sub2 = ac->value + " kW"; pw.sub1tone = pw.sub2tone = 2; }
                     g.push_back(pw); g.push_back(cell(Model::SLOT_PACK_TRIP, "Pack temp, trip", "Pack temp"));
                     Cell pk = cell(Model::SLOT_PACK_V, "Pack", "Pack");                    // the cells and the module spread stacked beside the voltage
                     const Model::EnergyRow* ca = rowOf(Model::SLOT_CELL_AVG); const Model::EnergyRow* cd = rowOf(Model::SLOT_CELL_DELTA); const Model::EnergyRow* sp = rowOf(Model::SLOT_SPREAD);
