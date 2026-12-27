@@ -232,12 +232,12 @@ function drawProfile(el,d){const P=profilePoints(d),box=el.querySelector('.svg')
     const base=pn.signed||pn.zero?Y(Math.max(lo,0)):top+PH;
     segs.forEach(sg=>{const line=sg.map((p,k)=>(k?'L':'M')+X(p.t).toFixed(1)+','+Y(p[pn.k]).toFixed(1)).join(''),area=`${line}L${X(sg[sg.length-1].t).toFixed(1)},${base}L${X(sg[0].t).toFixed(1)},${base}Z`;
       if(pn.signed){s+=`<path d="${area}" fill="var(--series-1)" fill-opacity=".2" clip-path="url(#${id}a)"/><path d="${area}" fill="var(--regen)" fill-opacity=".25" clip-path="url(#${id}b)"/>
-        ${heatBand(sg,X,Y)}<path d="${line}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" clip-path="url(#${id}a)"/><path d="${line}" fill="none" stroke="var(--regen)" stroke-width="2" stroke-linejoin="round" clip-path="url(#${id}b)"/>`}
+        <path d="${line}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" clip-path="url(#${id}a)"/><path d="${line}" fill="none" stroke="var(--regen)" stroke-width="2" stroke-linejoin="round" clip-path="url(#${id}b)"/>`}
       else{const c=pn.k==='ft'?'var(--text-secondary)':pn.k==='htr'?'var(--heater)':'var(--series-1)';s+=(pn.k==='ft'||pn.k==='htr'?`<path d="${area}" fill="${c}" fill-opacity="${pn.k==='ft'?.14:.2}"/>`:'')+`<path d="${line}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>`}});
     s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${base}" y2="${base}" stroke="var(--text-secondary)"/><circle class="dot" data-k="${pn.k}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`});
   s+=`<line class="xh" x1="0" x2="0" y1="10" y2="${H-24}" stroke="var(--text-secondary)" visibility="hidden"/><rect class="hit" x="${m.l}" y="0" width="${pw}" height="${H-20}" fill="transparent"/></svg>`;
   box.innerHTML=s;
-  el.querySelector('.key').innerHTML=`<span>Power:</span><span><i style="background:var(--series-1)"></i>drawn from the battery</span><span><i style="background:var(--regen)"></i>regen (recovered)</span>${P.some(p=>p.htr>0.05)?'<span><i style="background:var(--heater)"></i>of that, the coolant heater</span>':''}`;
+  el.querySelector('.key').innerHTML=`<span>Power:</span><span><i style="background:var(--series-1)"></i>drawn from the battery</span><span><i style="background:var(--regen)"></i>regen (recovered)</span>`;
   const gapNote=P.slice(1).some((p,i)=>p.t-P[i].t>gapmin);
   el.querySelector('.note').textContent=`One point about every ${Math.round(gaps[Math.floor(gaps.length/2)]||10)} s, each the average over the seconds before it.`+(gapNote?' Breaks in a line: no power readings then.':'')+(!panels.some(p=>p.k==='ft')&&has('ft')?' Elevation hardly changed.':'')+(!has('ft')?' No elevation: no GPS, or location is off (include_track=0).':'');
   const svg=box.querySelector('svg'),xh=svg.querySelector('.xh'),hit=svg.querySelector('.hit'),dots=[...svg.querySelectorAll('.dot')];
@@ -249,12 +249,11 @@ function drawProfile(el,d){const P=profilePoints(d),box=el.querySelector('.svg')
   hit.onmouseleave=()=>{hideTip();xh.setAttribute('visibility','hidden');dots.forEach(dt=>dt.setAttribute('visibility','hidden'))};
   drawBands(el.querySelector('.bands'),P,gapmin)}
 // the battery's thermal mode behind the heater panel: each interval (from the point before to this point) the mode was HEAT (red) or cooling (teal) for half of it or more
-function modeShade(P,X,top,PH,gapmin){let out='';for(let i=1;i<P.length;i++){const p=P[i],a=P[i-1];if(p.t-a.t>gapmin)continue;const c=p.heat>=0.5?'var(--heater)':p.cool>=0.5?'var(--cool)':null;
-    if(c)out+=`<rect x="${X(a.t).toFixed(1)}" y="${top}" width="${Math.max(0.5,X(p.t)-X(a.t)).toFixed(1)}" height="${PH}" fill="${c}" fill-opacity=".13"/>`}return out}
-// the coolant heater's part of the power drawn: a red band from 0 up to the heater's kW (never above the total), only where it ran
-function heatBand(sg,X,Y){let out='',run=[];const flush=()=>{if(run.length>1){const top=run.map((p,k)=>(k?'L':'M')+X(p.t).toFixed(1)+','+Y(Math.min(Math.max(p.kw,0),p.htr)).toFixed(1)).join('');
-    out+=`<path d="${top}L${X(run[run.length-1].t).toFixed(1)},${Y(0)}L${X(run[0].t).toFixed(1)},${Y(0)}Z" fill="var(--heater)" fill-opacity=".55"/>`}run=[]};
-  sg.forEach(p=>{if(p.htr>0.05&&p.kw>0)run.push(p);else flush()});flush();return out}
+function modeShade(P,X,top,PH,gapmin){let out='',run=null;   // one block per run of the same mode (slices per interval left faint seams between them)
+  const flush=()=>{if(run)out+=`<rect x="${X(run.a).toFixed(1)}" y="${top}" width="${Math.max(0.5,X(run.b)-X(run.a)).toFixed(1)}" height="${PH}" fill="${run.c}" fill-opacity=".2"/>`;run=null};
+  for(let i=1;i<P.length;i++){const p=P[i],a=P[i-1],c=p.t-a.t>gapmin?null:p.heat>=0.5?'var(--heater)':p.cool>=0.5?'var(--cool)':null;
+    if(run&&(c!==run.c||a.t!==run.b))flush();if(c){if(!run)run={a:a.t,b:p.t,c};else run.b=p.t}}
+  flush();return out}
 // consumption by speed band: the energy and distance of each interval (from one point to the next) added up per band
 const BANDS=[[0,25,'under 25'],[25,40,'25\u201340'],[40,55,'40\u201355'],[55,65,'55\u201365'],[65,75,'65\u201375'],[75,1e9,'75+']];
 function drawBands(el,P,gapmin){const B=BANDS.map(b=>({lab:b[2],lo:b[0],hi:b[1],wh:0,mi:0,s:0}));
@@ -353,9 +352,9 @@ let ALL=[];
 // the others closed; what you open or close is remembered (this browser).
 const MSTATE=(()=>{try{return JSON.parse(localStorage.getItem('months')||'{}')}catch(e){return {}}})();   // key -> true open / false closed
 function monthOpen(key,newest){return key in MSTATE?MSTATE[key]:newest}
-function grouped(tab,rows,ts,sum,cols,rowHtml){const by=new Map();
+function grouped(tab,rows,ts,sum,cols,rowHtml){if(!rows.length)return '';const by=new Map();   // (an empty table: nothing; it used to throw and blank the page)
   for(const r of rows){const t=ts(r),d=new Date((t||0)*1000),k=t?d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'):'undated';if(!by.has(k))by.set(k,[]);by.get(k).push(r)}
-  const months=[...by.keys()],newestYear=months[0].slice(0,4);   // rows come newest first; earlier years fold under a row per year
+  const months=[...by.keys()],newestYear=(months.find(k=>k!=='undated')||'').slice(0,4);   // rows come newest first; earlier years fold under a row per year
   let h='',first=true,year=null,yopen=true,ykey='';
   for(const [k,rs] of by){const key=tab+':'+k,y=k.slice(0,4),older=k!=='undated'&&y!==newestYear;
     if(older&&y!==year){year=y;ykey=tab+':'+y;yopen=monthOpen(ykey,false);const all=months.filter(m=>m.startsWith(y)).flatMap(m=>by.get(m));
