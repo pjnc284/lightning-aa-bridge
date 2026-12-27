@@ -33,6 +33,7 @@ static const Menu::Pal kLight{
 #define kPaneBg (P_->paneBg)
 #define kChip (P_->chip)
 #define kWarm (P_->warm)
+static const Color kHeatRed{229, 72, 77, 255};   // the heater running (its kW and the Heater row): the red the trip graph shades heater power with
 
 enum Icon { ICON_NONE, ICON_AA, ICON_CAM, ICON_SPLIT, ICON_PIP, ICON_GEAR, ICON_MAX, ICON_CLOSE, ICON_FIT, ICON_FILL, ICON_MIRROR, ICON_FLIP, ICON_ZOOM, ICON_ZONE, ICON_PRECOND, ICON_RESET, ICON_ENERGY, ICON_RADIO, ICON_PLAY, ICON_STOP, ICON_MIN, ICON_PREV, ICON_NEXT, ICON_PAUSE, ICON_PHONE, ICON_VIZ, ICON_ART };
 enum Style { ST_BUTTON = 0, ST_SEGMENT = 1, ST_PANE = 2, ST_PILL = 3, ST_CHIP = 4 };
@@ -724,7 +725,6 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         if (m.trip_rows.empty()) c.text(mg, y + S(30), "No trips or charges recorded yet", S(26), kDim, Font::Regular);
         if (m.trip_pages > 1) { const std::string pg = "Page " + std::to_string(m.trip_page + 1) + " / " + std::to_string(m.trip_pages); c.text(mg, H_ - S(120) + S(26), pg, S(22), kDim, Font::Regular); }
         c.text(mg, H_ - S(28), m.energy_link, S(18), kDim, Font::Regular);
-        drawThermalBadge(c, m, mg + c.textWidth(m.energy_link, S(18), Font::Regular) + S(16), H_ - S(28), S(17), cw / 2);
         if (!m.build.empty()) { const int bw = c.textWidth(m.build, S(18), Font::Regular); c.text(mg + cw - bw, H_ - S(28), m.build, S(18), kDim, Font::Regular); }
         return;
     }
@@ -921,21 +921,25 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         const Model::EnergyRow& r = *shown[i];
         const int x = mg + col * (colw + S(24));
         c.fillRoundRect({x, rowy + rh - std::max(1, S(1)), colw, std::max(1, S(1))}, 0, kPillBorder);
-        const Color vc = r.level < 0 ? kOff : r.level == 1 ? kAccent : r.level == 2 ? kWarm : r.level == 3 ? kDim : kText;     // 3 = raw / undecoded value
+        const Color vc = r.level < 0 ? kOff : r.level == 1 ? kAccent : r.level == 2 ? kWarm : r.level == 3 ? kDim : r.level == 4 ? kHeatRed : kText;     // 3 = raw / undecoded value, 4 = the heater running
         const std::string v = r.level < 0 ? std::string("\xe2\x80\x94") : r.value;        // em dash for stale
         const int uw = r.unit.empty() || r.level < 0 ? 0 : c.textWidth(r.unit, S(18), Font::Regular) + S(6);
+        const bool pill = r.badge > 0 && r.level >= 0; const std::string ex = r.level < 0 || r.extra.empty() ? std::string() : "  " + r.extra;
         int vpx = vpx0, lp = lpx;
-        auto fits = [&] { return c.textWidth(r.label, lp, Font::Regular) + S(24) + uw + c.textWidth(v, vpx) <= colw; };
+        auto valw = [&] { const int pw = pill ? drawThermalPill(c, r.badge, 0, 0, vpx * 8 / 10, colw, false) : 0;   // the heating / cooling pill in place of the words
+                          return (pill && pw ? pw : c.textWidth(v, vpx)) + (ex.empty() ? 0 : c.textWidth(ex, vpx)); };
+        auto fits = [&] { return c.textWidth(r.label, lp, Font::Regular) + S(24) + uw + valw() <= colw; };
         while (!fits() && vpx > S(15)) vpx -= S(2);                                              // a long value shrinks until it fits beside its label instead of running over it...
         while (!fits() && lp > S(14)) lp -= S(2);                                                // ...and then the label does, so the two never overlap in a narrow column
         c.text(x, rowy + rh / 2, r.label, lp, kDim, Font::Regular);
-        const int vw = c.textWidth(v, vpx);
-        c.text(x + colw - uw - vw, rowy + rh / 2, v, vpx, vc);
+        const int vw = valw(), vx = x + colw - uw - vw, exw = ex.empty() ? 0 : c.textWidth(ex, vpx);
+        if (pill && drawThermalPill(c, r.badge, vx, rowy + rh / 2, vpx * 8 / 10, colw, false)) drawThermalPill(c, r.badge, vx, rowy + rh / 2, vpx * 8 / 10, colw);
+        else c.text(vx, rowy + rh / 2, v, vpx, vc);
+        if (exw) c.text(x + colw - uw - exw, rowy + rh / 2, ex, vpx, kHeatRed);
         if (uw) c.text(x + colw - uw + S(6), rowy + rh / 2 + S(3), r.unit, S(18), kDim, Font::Regular);
         if (++col >= cols) { col = 0; rowy += rh + rgap; }
     }
     c.text(mg, H_ - S(28), m.energy_link, S(18), kDim, Font::Regular);
-    drawThermalBadge(c, m, mg + c.textWidth(m.energy_link, S(18), Font::Regular) + S(16), H_ - S(28), S(17), cw / 2);
     if (!m.build.empty()) { const int bw = c.textWidth(m.build, S(18), Font::Regular); c.text(mg + cw - bw, H_ - S(28), m.build, S(18), kDim, Font::Regular); }
 }
 
@@ -1132,15 +1136,17 @@ void Menu::drawChargeCurve(Canvas& c, const Model& m, const Rect& box) {
 
 // The battery's thermal mode as a pill: a coloured dot and the words on a tint of the same colour (warm for heating, blue for cooling).
 // The short word when the long one does not fit in maxw; nothing when neither does.
-int Menu::drawThermalBadge(Canvas& c, const Model& m, int x, int cy, int px, int maxw) {
-    if (m.thermal <= 0) return 0;
-    const Color col = m.thermal == 1 ? kWarm : kAccent;
-    const char* longt = m.thermal == 1 ? "Battery heating" : "Battery cooling";
-    const char* shortt = m.thermal == 1 ? "Heating" : "Cooling";
+int Menu::drawThermalBadge(Canvas& c, const Model& m, int x, int cy, int px, int maxw) { return drawThermalPill(c, m.thermal, x, cy, px, maxw); }
+int Menu::drawThermalPill(Canvas& c, int thermal, int x, int cy, int px, int maxw, bool draw) {
+    if (thermal <= 0) return 0;
+    const Color col = thermal == 1 ? kWarm : kAccent;
+    const char* longt = thermal == 1 ? "Battery heating" : "Battery cooling";
+    const char* shortt = thermal == 1 ? "Heating" : "Cooling";
     const int padx = px * 6 / 10, dot = std::max(S(6), px * 45 / 100), h = px * 16 / 10;
     std::string t = longt; int tw = c.textWidth(t, px, Font::Regular), w = padx + dot + S(6) + tw + padx;
     if (w > maxw) { t = shortt; tw = c.textWidth(t, px, Font::Regular); w = padx + dot + S(6) + tw + padx; }
     if (w > maxw) return 0;
+    if (!draw) return w;
     c.fillRoundRect({x, cy - h / 2, w, h}, h / 2, col.withAlpha(0.22));
     c.fillRoundRect({x + padx, cy - dot / 2, dot, dot}, dot / 2, col);
     c.text(x + padx + dot + S(6), cy, t, px, kText, Font::Regular);
@@ -1151,7 +1157,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
     Color bg = kPaneBg; bg.a = 255;                              // opaque: live Android Auto must not show through the numbers
     fillPaneBg(c, r, radius, flat, bg);
     if (r.h < S(220)) {   // the slim bar: a grid of label-over-value cells (two rows when there is room), as many as fit; the numbers are small but the whole picture is there
-        struct Cell { std::string label, value, unit; Color col; std::string unit_short, sub1, sub2; int sub2tone = 0; };   // sub2tone: 0 dim, 1 heating, 2 cooling
+        struct Cell { std::string label, value, unit; Color col; std::string unit_short, sub1, sub2; int sub2tone = 0, sub1tone = 0; };   // sub tones: 0 dim, 1 heating, 2 cooling, 3 red (the heater running)
         std::vector<Cell> cs = {{m.energy_big_a_label, m.energy_big_a, "", kText}, {m.energy_big_b_label, m.energy_big_b, "", m.energy_big_b == "regen" ? kAccent : kText}};
         for (const auto& row : m.energy_rows)
             cs.push_back({row.label, row.level < 0 ? std::string("\xe2\x80\x94") : row.value, row.level < 0 ? std::string() : row.unit,
@@ -1177,7 +1183,10 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
             else {
                 g = {bat, cell(Model::SLOT_RANGE15, "Range, 15 mi avg", "Range 15 mi"), cell(Model::SLOT_RANGE_TRIP, "Range, trip avg", "Range trip")};
                 if (nr >= 2) {
-                    g.push_back(cell(Model::SLOT_POWER, "Power", "Power")); g.push_back(cell(Model::SLOT_INST, "mi/kWh, 30 s", "30 s"));
+                    Cell pw = cell(Model::SLOT_POWER, "Power", "Power");                  // the heater's share in red beside the kW while it runs
+                    const Model::EnergyRow* ht = rowOf(Model::SLOT_HEATER);
+                    if (ht && ht->level >= 0) { pw.sub1 = "heater"; pw.sub2 = ht->value + " kW"; pw.sub1tone = pw.sub2tone = 3; }
+                    g.push_back(pw); g.push_back(cell(Model::SLOT_PACK_TRIP, "Pack temp, trip", "Pack temp"));
                     Cell pk = cell(Model::SLOT_PACK_V, "Pack", "Pack");                    // the cells and the module spread stacked beside the voltage
                     const Model::EnergyRow* ca = rowOf(Model::SLOT_CELL_AVG); const Model::EnergyRow* cd = rowOf(Model::SLOT_CELL_DELTA); const Model::EnergyRow* sp = rowOf(Model::SLOT_SPREAD);
                     if (ca && ca->level >= 0) pk.sub1 = "cells " + ca->value + " V" + (cd && cd->level >= 0 ? "  \xce\x94 " + cd->value + " mV" : std::string());
@@ -1199,8 +1208,9 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
                     int sx = x + S(4) + c.textWidth(g[i].value, px);
                     if (!u.empty()) { c.text(sx + S(4), y + ch * 78 / 100, u, upx, kDim, Font::Regular); sx += uw; }
                     sx += S(10); const int room = x + cw - S(8) - sx;
-                    if (!g[i].sub1.empty()) c.text(sx, y + ch * 56 / 100, clipText(c, g[i].sub1, spx, room, Font::Regular), spx, kDim, Font::Regular);
-                    if (!g[i].sub2.empty()) c.text(sx, y + ch * 84 / 100, clipText(c, g[i].sub2, spx, room, Font::Regular), spx, g[i].sub2tone == 1 ? kWarm : g[i].sub2tone == 2 ? kAccent : kDim, Font::Regular);
+                    auto tone = [&](int t) { return t == 1 ? kWarm : t == 2 ? kAccent : t == 3 ? kHeatRed : kDim; };
+                    if (!g[i].sub1.empty()) c.text(sx, y + ch * 56 / 100, clipText(c, g[i].sub1, spx, room, Font::Regular), spx, tone(g[i].sub1tone), Font::Regular);
+                    if (!g[i].sub2.empty()) c.text(sx, y + ch * 84 / 100, clipText(c, g[i].sub2, spx, room, Font::Regular), spx, tone(g[i].sub2tone), Font::Regular);
                     continue;
                 }
                 const int upx = std::max(S(12), lpx); std::string u = g[i].unit;
@@ -1266,7 +1276,7 @@ void Menu::drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, 
         if (y + rh > r.y + r.h - pad) break;                                // what does not fit is simply not shown
         c.fillRoundRect({r.x + pad, y + rh - std::max(1, S(1)), iw, std::max(1, S(1))}, 0, kPillBorder);
         c.text(r.x + pad, y + rh / 2, row.label, rpx, kDim, Font::Regular);
-        const Color vc = row.level < 0 ? kOff : row.level == 1 ? kAccent : row.level == 2 ? kWarm : row.level == 3 ? kDim : kText;
+        const Color vc = row.level < 0 ? kOff : row.level == 1 ? kAccent : row.level == 2 ? kWarm : row.level == 3 ? kDim : row.level == 4 ? kHeatRed : kText;
         const std::string v = row.level < 0 ? std::string("\xe2\x80\x94") : row.value;
         const int uw = row.unit.empty() || row.level < 0 ? 0 : c.textWidth(row.unit, S(16), Font::Regular) + S(5), vw = c.textWidth(v, vpx);
         c.text(r.x + r.w - pad - uw - vw, y + rh / 2, v, vpx, vc);

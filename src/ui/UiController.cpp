@@ -339,7 +339,7 @@ void UiController::fillEnergyLocked(Model& m) const {
         else row("Charger max", s.chg_out_kw_max, 120000, f1(s.chg_out_kw_max.v), "kW");
         row("Coupler temp", dc ? s.coupler_dc1_c : s.coupler_ac_c, 60000, f0(degF(dc ? s.coupler_dc1_c.v : s.coupler_ac_c.v)), "\xc2\xb0" "F");
         row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
-        row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
+        thermalRowLocked(m, s, now, false);
         row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
         row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v) + " V  " + (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v) + " A", "", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
         row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
@@ -379,13 +379,18 @@ void UiController::fillEnergyLocked(Model& m) const {
         Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = unit; r.level = fresh ? level : -1; r.value = std::move(val); r.grid_only = grid_only; m.energy_rows.push_back(r); };
     // the readouts the old tiles had: the full page puts them in the graph's header (and shows them as rows only when there is no graph)
     slotRow("Power", Model::SLOT_POWER, s.pack_kw.fresh(now, 3000), s.pack_kw.v <= -0.5 ? "+" + f1(-s.pack_kw.v) : f1(s.pack_kw.v), "kW", s.pack_kw.v <= -0.5 ? 1 : 0);   // "+" = regen into the pack
+    if (pane) {                                                          // the slim bar: the heater's kW beside Power (only while it runs), the pack temperature since the trip began
+        if (heaterOn(s, now)) slotRow("Heater", Model::SLOT_HEATER, true, f1(std::max(0.0, s.heater_kw.v)), "kW", 4, true);
+        const trip::Record& ct = trip_view_.cur_trip; const bool tp = s.t_pack.fresh(now, 40000), from = trip_view_.trip_open && ct.t_pack_start_c > -900;
+        slotRow("Pack temp, trip", Model::SLOT_PACK_TRIP, tp, from ? f0(degF(ct.t_pack_start_c)) + " \xe2\x86\x92 " + f0(degF(s.t_pack.v)) : f0(degF(s.t_pack.v)), "\xc2\xb0" "F", 0, true);
+    }
     slotRow("mi/kWh, last 30 s", Model::SLOT_INST, cons_.have, std::isnan(cons_.inst) ? dash : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst), "", std::isnan(cons_.inst) ? -1 : cons_.inst < 0 ? 1 : 0);   // a dash while stopped
     // the critical rows, most important first
     slotRow("Range at 15 mi average", Model::SLOT_RANGE15, have15 && kwh_ok, have15 && kwh_ok ? f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) : "", have15 ? ("mi   " + f1(1000.0 / cons_.avg15) + " mi/kWh").c_str() : "mi", 0, true);   // the Range tile says it on the full page
     slotRow(trip_live ? "Range at this trip's average" : "Range at last trip's average", Model::SLOT_RANGE_TRIP, trip_mpk > 0 && kwh_ok, f0(s.energy_kwh.v * trip_mpk), trip_mpk > 0 ? ("mi   " + f1(trip_mpk) + " mi/kWh").c_str() : "mi");
     slotRow("Energy remaining", Model::SLOT_KWH, kwh_ok, f1(s.energy_kwh.v), "kWh", 0, true);
     if (!pane) {                                                         // the full Drive tab: the graph, then this trip's range and the thermal mode; the battery's own readings are on the Battery tab
-        row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v) + (s.heater_kw.fresh(now, 20000) && s.heater_kw.v > 0.05 ? "  \xc2\xb7  heater " + f1(s.heater_kw.v) + " kW" : std::string()), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
+        thermalRowLocked(m, s, now, true);
         if (veh_have_ && veh_.low_fuel.fresh(nowMs(), 60000) && veh_.low_fuel.v) { Model::EnergyRow r; r.label = "Low battery warning"; r.value = "YES"; r.level = 2; m.energy_rows.push_back(r); }
         m.truck_on = true;
         if (veh_have_ && veh_.gear.fresh(nowMs(), 60000)) m.truck_gear = veh_.gear.v;
@@ -419,7 +424,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     row("Battery (actual)", s.soc_hvb, 20000, f1(s.soc_hvb.v), "%", 3);   // the pack's own SOC (4801): not the dash's scale
     row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
     row("Preconditioning", s.chg_state, 20000, pre ? std::string("ON") : "off", "", pre ? 1 : 0);
-    row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
+    thermalRowLocked(m, s, now, false);
     row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v), "V", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
     row("12 V current", s.lv_a, 20000, (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v), "A");
     row("12 V charge", s.lv_soc, 20000, f0(s.lv_soc.v), "%", s.lv_soc.fresh(now, 20000) && s.lv_soc.v < 60 ? 2 : 0);
@@ -469,8 +474,8 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     row("Module SOC spread", s.soc_spread, 240000, f2(s.soc_spread.v), "%", s.soc_spread.fresh(now, 240000) && s.soc_spread.v > 2.0 ? 2 : 0);
     row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
     row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
-    row("Thermal mode", s.thermal_mode, 20000, obd::thermalModeName((int)s.thermal_mode.v), "", (int)s.thermal_mode.v != 0 ? 1 : 0);
-    row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", s.heater_kw.v > 0.05 ? 1 : 0);
+    thermalRowLocked(m, s, now, false);
+    row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", heaterOn(s, now) ? 4 : 0);   // red while it runs (battery or cabin heat)
     row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
     row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
@@ -484,6 +489,21 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     m.energy_link = obdLinkLocked(s);
 }
 
+// The heater (the coolant heater: it warms the battery and the cabin) is running: it draws power, or the truck says it is on.
+bool UiController::heaterOn(const obd::Snapshot& s, int64_t now) {
+    return s.heater_kw.fresh(now, 20000) && (s.heater_kw.v > 0.05 || (s.heater_mode.fresh(now, 20000) && (int)s.heater_mode.v == 1));
+}
+// The Thermal mode row of the full-page tabs: the battery heating / cooling pill while it heats or cools the pack, else the mode's name ("EQ", "Off");
+// with_heater adds the heater's kW after it, in red (the Drive tab).
+void UiController::thermalRowLocked(Model& m, const obd::Snapshot& s, int64_t now, bool with_heater) const {
+    Model::EnergyRow r; r.label = "Thermal mode";
+    const bool fresh = s.thermal_mode.fresh(now, 20000); const int tm = (int)s.thermal_mode.v;
+    r.badge = !fresh ? 0 : tm == obd::THM_HEAT ? 1 : tm >= obd::THM_COOLANT_FLOW && tm <= obd::THM_COOLANT_MAX ? 2 : 0;
+    r.value = r.badge == 1 ? "Battery heating" : r.badge == 2 ? "Battery cooling" : tm == obd::THM_EQUALIZE ? std::string("EQ") : obd::thermalModeName(tm);
+    r.level = fresh ? (tm != 0 ? 1 : 0) : -1;
+    if (with_heater && heaterOn(s, now)) { char b[48]; snprintf(b, sizeof b, "heater %.1f kW", std::max(0.0, s.heater_kw.v)); r.extra = b; }
+    m.energy_rows.push_back(r);
+}
 double UiController::tripAvgLocked(bool* live) const {
     *live = false;
     const trip::Record& c = trip_view_.cur_trip;
@@ -1152,7 +1172,7 @@ uint64_t UiController::liveSigLocked() const {
     const Model m = modelLocked(); std::string k; auto add = [&](const std::string& v) { k += v; k += '\x1f'; };
     add(m.energy_big_a_label); add(m.energy_big_a); add(m.energy_big_b_label); add(m.energy_big_b); add(m.energy_link);
     add(m.energy_sub_a); add(m.energy_sub_b); add(m.energy_sub_a2); add(m.energy_sub_b2); add(m.thermal_name); add(m.energy_gear + (m.energy_brake ? "B" : "")); add(std::to_string(m.charge_status * 2 + m.charge_status_ok) + m.charge_status_title + m.charge_status_sub);
-    for (const auto& r : m.energy_rows) { add(r.label); add(r.value); add(r.unit); add(std::to_string(r.level)); }
+    for (const auto& r : m.energy_rows) { add(r.label); add(r.value); add(r.unit); add(std::to_string(r.level * 10 + r.badge)); add(r.extra); }
     add(std::to_string(m.energy_tab) + "," + std::to_string(m.energy_dot_tab) + "," + std::to_string(m.truck_on) + "," + std::to_string(m.truck_gear) + "," + std::to_string(m.truck_brake) +  + "," + std::to_string(m.truck_port) + "," + std::to_string((int)m.mode) + "," + std::to_string(m.light));
     k.append((const char*)m.efficiency_bars.data(), m.efficiency_bars.size() * sizeof(float)); add(std::to_string(m.efficiency_avg));
     for (const auto& r : m.trip_rows) { add(r.title); add(r.summary); add(std::to_string(r.kind * 10 + r.level)); }

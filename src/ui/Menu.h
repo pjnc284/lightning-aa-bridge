@@ -82,9 +82,10 @@ struct Model {
     // slot: what the row is, for the layouts that place rows in fixed spots (the slim pane's grid, the Drive graph's header): see the SLOT_ constants
     // grid_only: only the slim pane's grid shows it (the full page and the tall pane say it elsewhere, in a tile's line)
     // level: 0 normal, 1 accent (regen / active), 2 warning, 3 dim (raw value), -1 stale (dash)
-    struct EnergyRow { std::string label, value, unit; int level = 0; int slot = 0; bool grid_only = false; };
+    struct EnergyRow { std::string label, value, unit; int level = 0; int slot = 0; bool grid_only = false; int badge = 0; std::string extra; };   // level 4: red (heater on); badge 1/2: the value is drawn as the battery heating / cooling pill; extra: a second part after the value, in red ("heater 6.3 kW")
     enum : int { SLOT_AVG5 = 1, SLOT_AVG15 = 2, SLOT_AVG30 = 3, SLOT_RANGE15 = 4, SLOT_POWER = 5, SLOT_INST = 6, SLOT_RANGE_TRIP = 7, SLOT_PACK_V = 8, SLOT_CELLS = 9,
-                 SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13, SLOT_CELL_AVG = 14 };
+                 SLOT_SPREAD = 10, SLOT_KWH = 11, SLOT_CELL_DELTA = 12, SLOT_CHG_STATUS = 13, SLOT_CELL_AVG = 14,
+                 SLOT_HEATER = 15, SLOT_PACK_TRIP = 16 };   // the slim bar's Power cell: heater kW (only while it runs); the pack temperature since the trip began
     std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (Drive: battery, range)
     std::string energy_sub_a, energy_sub_b;   // a smaller line under each large readout ("75.9 kWh remaining"); empty = none
     std::string energy_sub_a2, energy_sub_b2; // a second small line under it (Drive: pack / cell voltage, the truck's own range); empty = none
@@ -235,6 +236,7 @@ public:
     void drawEnergyPane(Canvas& c, const Model& m, const Rect& r, int radius, int flat = 0, bool four = false);   // flat: 1 = square bottom corners, 2 = square top corners (the inner edge of a stacked pane)
     void drawChargeCurve(Canvas& c, const Model& m, const Rect& box);   // a charge's detail: power into the pack over time, its average, the energy delivered; gaps and estimates marked
     int drawThermalBadge(Canvas& c, const Model& m, int x, int cy, int px, int maxw);   // the battery heating / cooling pill, left edge x, centred on cy; its width (0 = none, or no room)
+    int drawThermalPill(Canvas& c, int thermal, int x, int cy, int px, int maxw, bool draw = true);   // the pill for a thermal state (1 heating, 2 cooling); draw=false only measures it
     void drawRadioPane(Canvas& c, const Model& m0, const Rect& r, int radius, int flat = 0);
     bool winButtons(const Rect& cr, Rect b[4]) const;                          // the window / slim-bar layout's four button rects (the first and third unused when it has two); true = four
     int vizWidth(const Model& m, int areaW) const;                              // the visualiser's width at the far right of a pane area areaW wide (0 = none: not enabled or too narrow)

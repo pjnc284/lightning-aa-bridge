@@ -221,6 +221,35 @@ int main(int argc, char** argv) {
         }
         ui->setEnergy(snap(false)); wait(150);
     }
+    {   // the Thermal mode row: the heating / cooling pill in place of the words, else "EQ" / "Off"; the Drive tab adds the heater's kW in red; the Battery tab's Heater row is red while it runs
+        auto heat = [&](double mode, double kw, double hmode) { obd::Snapshot q = snap(false); auto set = [&](obd::Field& f, double v) { f.v = v; f.at_ms = q.now_ms; f.ok = true; };
+                                                                set(q.thermal_mode, mode); set(q.heater_kw, kw); set(q.heater_mode, hmode); return q; };
+        ui->command("mode energy"); wait(200); tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);
+        ui->setEnergy(heat(15, 6.3, 1)); wait(150);
+        { const Model m = ui->modelSnapshot(); const auto* t = row(m, "Thermal mode"); CHECK(t && t->badge == 1 && t->value == "Battery heating" && t->extra == "heater 6.3 kW"); }
+        ui->setEnergy(heat(4, 0, 0)); wait(150);
+        { const Model m = ui->modelSnapshot(); const auto* t = row(m, "Thermal mode"); CHECK(t && t->badge == 2 && t->value == "Battery cooling" && t->extra.empty()); }
+        ui->setEnergy(heat(1, 2.0, 1)); wait(150);                                    // equalizing, the cabin heat on: no pill, the heater still in red
+        { const Model m = ui->modelSnapshot(); const auto* t = row(m, "Thermal mode"); CHECK(t && t->badge == 0 && t->value == "EQ" && t->extra == "heater 2.0 kW"); }
+        ui->setEnergy(heat(0, 0, 0)); wait(150);
+        { const Model m = ui->modelSnapshot(); const auto* t = row(m, "Thermal mode"); CHECK(t && t->badge == 0 && t->value == "Off" && t->extra.empty()); }
+        tap(*ui, ID_ETAB0 + 3); CHECK(ui->energyTab() == 3);
+        ui->setEnergy(heat(15, 4.1, 1)); wait(150);
+        { const Model m = ui->modelSnapshot(); const auto* t = row(m, "Thermal mode"); const auto* h = row(m, "Heater"); CHECK(t && t->badge == 1 && t->extra.empty() && h && h->level == 4); }
+        ui->setEnergy(heat(0, 0, 0)); wait(150);
+        { const Model m = ui->modelSnapshot(); const auto* h = row(m, "Heater"); CHECK(h && h->level == 0); }
+        tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);
+        // the slim pane: the heater's kW for the Power cell (only while it runs), the pack temperature from the trip's start
+        trip::TripView tv; tv.have = tv.trip_open = true; tv.cur_trip.dist_km = 5; tv.cur_trip.t_pack_start_c = 6.0; ui->setTripView(tv);
+        ui->command("mode split"); wait(300);
+        ui->setEnergy(heat(15, 6.3, 1)); wait(150);
+        { const Model m = ui->modelSnapshot(); const Model::EnergyRow* h = nullptr; const Model::EnergyRow* p = nullptr;
+          for (const auto& r : m.energy_rows) { if (r.slot == Model::SLOT_HEATER) h = &r; if (r.slot == Model::SLOT_PACK_TRIP) p = &r; }
+          CHECK(h && h->value == "6.3" && h->level == 4 && p && p->value == "43 \xe2\x86\x92 75"); }
+        ui->setEnergy(heat(0, 0, 0)); wait(150);
+        { const Model m = ui->modelSnapshot(); bool h = false; for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_HEATER) h = true; CHECK(!h); }
+        ui->setTripView(trip::TripView{}); ui->command("mode energy"); wait(300); ui->setEnergy(snap(false)); wait(150);
+    }
     ui->stop();
     if (shots) {   // the Drive tab as the controller builds it, in the truck's frame and window: full page (drive-full.ppm) and the split view's slim pane (drive-split-*.ppm)
         const std::string spf = "/tmp/energy-tabs-shots-prefs.conf"; put(spf, "start_mode=energy\npane_content=1\n");
@@ -229,13 +258,17 @@ int main(int argc, char** argv) {
         trip::Consumption::View v; v.have = true; v.inst = 455;
         const float drive[30] = {410, 455, 520, 610, 580, 470, 390, 120, -160, -240, 60, 380, 430, 445, 470, 520, 690, 760, 640, 500, 430, 410, 395, 280, 150, 330, 460, 500, 480, 455};
         v.bars.assign(drive, drive + 30); double sum = 0; for (float b : drive) sum += b; v.avg15 = sum / 30; v.avg5 = 420; v.avg30 = 470;
-        trip::TripView tv; tv.have = tv.trip_open = true; tv.cur_trip.dist_km = 24.1; tv.cur_trip.kwh_out = 7.4; tv.cur_trip.kwh_regen = 0.9;
+        trip::TripView tv; tv.have = tv.trip_open = true; tv.cur_trip.dist_km = 24.1; tv.cur_trip.kwh_out = 7.4; tv.cur_trip.kwh_regen = 0.9; tv.cur_trip.t_pack_start_c = 4.0;
         obd::Snapshot s = snap(false); auto set = [&](obd::Field& f, double x) { f.v = x; f.at_ms = s.now_ms; f.ok = true; };
         set(s.pack_kw, 31.2); set(s.mod_v_min, 3.651); set(s.mod_v_avg, 3.662); set(s.soc_spread, 0.42);
+        if (getenv("ENERGY_TABS_HEATER")) { set(s.heater_kw, atof(getenv("ENERGY_TABS_HEATER"))); set(s.heater_mode, 1); set(s.t_min, 4); set(s.t_max, 6); set(s.t_coolant_in, 13); set(s.soh, 100); }   // screenshots with the heater running
         su->setConsumption(v); su->setTripView(tv);
-        for (int i = 0; i < 6; ++i) { s.now_ms = steadyMs(); for (obd::Field* f : {&s.soc, &s.energy_kwh, &s.pack_v, &s.pack_kw, &s.mod_v_min, &s.mod_v_avg, &s.soc_spread, &s.lv_v, &s.t_pack}) f->at_ms = s.now_ms; su->setEnergy(s); wait(250); }
+        for (int i = 0; i < 6; ++i) { s.now_ms = steadyMs(); for (obd::Field* f : {&s.soc, &s.energy_kwh, &s.pack_v, &s.pack_kw, &s.mod_v_min, &s.mod_v_avg, &s.soc_spread, &s.lv_v, &s.t_pack, &s.thermal_mode, &s.heater_kw, &s.heater_mode, &s.t_min, &s.t_max, &s.t_coolant_in, &s.soh}) if (f->ok) f->at_ms = s.now_ms; su->setEnergy(s); wait(250); }
         const int W = 1042, H = 1080; Canvas c(W, H);   // the overlay is the window
         { Menu mn(W, H); Model m = su->modelSnapshot(); mn.render(c, m, 1000); mn.render(c, m, 1100); dump(std::string(shots) + "/drive-full.ppm", c); }
+        tap(*su, ID_ETAB0 + 3); su->setEnergy(s); wait(300);
+        { Menu mn(W, H); Model m = su->modelSnapshot(); Canvas cb(W, H); mn.render(cb, m, 1000); mn.render(cb, m, 1100); dump(std::string(shots) + "/battery-full.ppm", cb); }
+        tap(*su, ID_ETAB0); wait(200);
         for (const char* sp : {"0.83", "0.72"}) {   // Split with the Energy pane at two divider positions
             su->command("mode split"); su->command(std::string("split ") + sp); wait(300);
             Menu mn(W, H); Model m = su->modelSnapshot(); Canvas cc(W, H); mn.render(cc, m, 1000); mn.render(cc, m, 1100);
