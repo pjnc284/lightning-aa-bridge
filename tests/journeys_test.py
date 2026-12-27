@@ -137,6 +137,36 @@ class Sample(unittest.TestCase):
             self.assertLessEqual(abs(leg["soc_end"] - c["soc_start"]), 0.5)
         self.assertTrue(all(len(l["eff"]) > 50 for l in j["legs"]) and len(j["timeline"]) > 100 and len(j["route"]) == 4)
 
+    def test_a_charge_stop_carries_its_session(self):
+        J = journeys.build(journeys.make_sample(T0 + 3 * 86400), {"stations": []}, journeys.Places())
+        dc, ac = J[0]["charges"][0], J[0]["charges"][3]
+        D = dc["detail"]
+        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated]
+        t, kw, soc, tp, est = D["series"][-1]
+        self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1))
+        self.assertEqual([p[0] for p in D["series"]], sorted(p[0] for p in D["series"]))
+        self.assertIsNotNone(D["t_pack_start_c"]); self.assertEqual(D["soc_target"], 100)
+        self.assertEqual((ac["detail"]["chargers"], ac["detail"]["evse_a_max"]), (1, 32))
+        self.assertIsNone(ac["detail"]["taper_soc"])
+
+    def test_a_leg_carries_its_drive(self):
+        J = journeys.build(journeys.make_sample(T0 + 3 * 86400), {}, journeys.Places())
+        D = J[0]["legs"][0]["detail"]
+        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est]
+        self.assertTrue(all(len(p) == 11 for p in D["series"]))
+        self.assertTrue(any(p[1] < 0 for p in D["series"]) and any(p[6] and p[6] >= 0.5 for p in D["series"]))   # regen, and the pack heating at the start
+        self.assertEqual((D["heat_s"], D["cool_s"]), (1500, 0))
+        self.assertIsNotNone(D["t_pack_end_c"]); self.assertGreater(D["kwh_out"], J[0]["legs"][0]["kwh_net"])
+
+    def test_a_station_found_by_name_stations_gives_its_address(self):
+        R = journeys.make_sample(T0 + 3 * 86400)
+        c = next(r for r in R if r["id"] == "sample-c2"); c["data"].pop("station", None); c["data"].pop("network", None)
+        c["data"]["lat"], c["data"]["lon"] = 35.6, -78.5
+        st = {"network": "IONNA", "name": "Garner, NC", "lat": 35.6001, "lon": -78.5001, "radius_m": 300, "title": "Garner Rechargery", "address": "1 Main St", "dc_plugs": 10}
+        j = journeys.build(R, {"stations": [st]}, journeys.Places())[0]
+        D = next(x for x in j["charges"] if x["id"] == "sample-c2")["detail"]
+        self.assertEqual((D["title"], D["address"], D["dc_plugs"]), ("Garner Rechargery", "1 Main St", 10))
+
     def test_the_sample_never_joins_real_records(self):
         R = journeys.make_sample(T0 + 3 * 86400)
         real = road()

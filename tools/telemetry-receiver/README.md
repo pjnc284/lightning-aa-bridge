@@ -49,6 +49,13 @@ the grouping is worked out from the records each time (`journeys.py`; tests in `
 A journey's page shows the totals; each leg with its mi/kWh along the drive (distance over energy across 2-minute stretches), average speed, battery,
 the coolant heater's share, regen and outside temperature; the charge stops between the legs; the route (the GPS track drawn without map tiles, so nothing
 about it is sent anywhere); the battery % and pack temperature over the whole trip with the charging shaded; and the fast charges' power by battery %.
+Click a leg to open it: power (drawn and regen), speed, elevation, the coolant heater with the battery's HEAT / cooling time shaded, battery %, pack and
+outside temperature over the drive on one time axis, and its readings: times, moving and total time, average and top speed, climb and descent, efficiency,
+energy drawn, regen and the heater's share, how long the battery heated or cooled, battery %, the truck's range estimate and temperatures.
+Click a charge stop (or its card under the fast-charge chart) to open it: power into the pack, battery % and pack temperature over the session on one
+time axis, its power by battery % (DC), and its readings: times, energy into the pack and from the station (AC), range added at the trip's efficiency,
+average and peak power, where the power began to taper (DC), the station's amps and volts (AC), temperatures, the station's address and cost. The page's
+address then names the open leg or stop (`&leg=<id>`, `&charge=<id>`), so a link opens it. One is open at a time.
 
 Map background: by default the route is drawn on its own, and nothing is downloaded. Start the dashboard with `--map osm` to draw it over OpenStreetMap
 (or `--map https://.../{z}/{x}/{y}.png` for another tile server). The browser then downloads the map pictures for the area shown, so that server sees

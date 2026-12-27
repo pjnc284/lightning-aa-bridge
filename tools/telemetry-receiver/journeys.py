@@ -183,6 +183,45 @@ def thin(pts, n):
     return [pts[int(i * step)] for i in range(n)] + [pts[-1]]
 
 
+def leg_detail(d, x):
+    """What a leg's panel shows beyond its row: the drive over time (seconds in, kW (+ drawn, - regen), km/h, altitude m, outside C, heater kW, the share of
+    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated) and its other readings; unknown values are None."""
+    pts = []
+    for p in columns(x.get("curve")):
+        t, kw = num(p.get("t_s")), num(p.get("kw"))
+        if t is None or kw is None:
+            continue
+        pts.append([t, round(kw, 2), known(p.get("kph"), -0.5), known(p.get("alt_m"), -900), known(p.get("t_ext_c"), -900), known(p.get("heater_kw"), -0.5),
+                    known(p.get("heat_f"), -0.5), known(p.get("cool_f"), -0.5), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0])
+    out = {"series": thin(pts, 500), "wall_est": bool(d.get("wall_est")), "end_reason": d.get("end_reason")}
+    for k, none in (("moving_s", -0.5), ("fast_s", -0.5), ("kwh_out", -0.5), ("kwh_stopped", -0.5), ("peak_kw", -1e9), ("peak_regen_kw", -1e9),
+                    ("descent_m", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_end_c", -900),
+                    ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5), ("odo_start_km", -0.5), ("odo_end_km", -0.5),
+                    ("range_start_km", -0.5), ("range_end_km", -0.5), ("heat_s", -0.5), ("cool_s", -0.5), ("precond_s", -0.5)):
+        out[k] = known(x.get(k), none)
+    return out
+
+
+def charge_detail(d, x, info):
+    """What a charge stop's panel shows beyond the stop line: the session over time (seconds in, kW into the pack, battery %, pack temperature) and its
+    other readings; unknown values are None."""
+    pts = []
+    for p in columns(x.get("curve")):
+        t, kw = num(p.get("t_s")), num(p.get("kw"))
+        if t is None or kw is None:
+            continue
+        pts.append([t, round(kw, 2), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0])
+    out = {"series": thin(pts, 400), "wall_est": bool(d.get("wall_est"))}
+    for k, none in (("taper_soc", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_start_c", -900),
+                    ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5),
+                    ("heat_s", -0.5), ("cool_s", -0.5), ("place", -0.5), ("place_n", -0.5), ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5),
+                    ("soc_target", 0), ("target_reached_s", -0.5), ("precond_s", -0.5), ("evse_offer_a", 0)):
+        out[k] = known(x.get(k), none)
+    for k in ("title", "address", "dc_plugs"):
+        out[k] = info.get(k)
+    return out
+
+
 def build(records, ov, places):
     trips_by_id = {}
     out = []
@@ -225,7 +264,8 @@ def build(records, ov, places):
                        "t_ext_avg_c": known(x.get("t_ext_avg_c"), -900), "t_ext_start_c": known(x.get("t_ext_start_c"), -900),
                        "climb_m": known(x.get("climb_m"), -0.5), "max_kph": num(x.get("max_kph")),
                        "from": places.name(start) or (x.get("from_name") if d.get("sample") else None),
-                       "to": places.name(end) or (x.get("to_name") if d.get("sample") else None), "eff": thin(efficiency_series(d), 240)}
+                       "to": places.name(end) or (x.get("to_name") if d.get("sample") else None), "eff": thin(efficiency_series(d), 240),
+                       "detail": leg_detail(d, x)}
                 legs.append(leg)
                 if tr:
                     route.append({"leg": len(legs) - 1, "pts": [[round(a, 5), round(b, 5)] for _, a, b in thin(tr, 400)]})
@@ -240,7 +280,11 @@ def build(records, ov, places):
                     for st in ov.get("stations") or []:
                         try:
                             if haversine_km(pos, (float(st["lat"]), float(st["lon"]))) * 1000 <= float(st.get("radius_m", 400)):
-                                info.setdefault("network", st.get("network")); info["name"] = st.get("name"); break
+                                info.setdefault("network", st.get("network")); info["name"] = st.get("name")
+                                for k in ("title", "address", "dc_plugs"):          # what name_stations.py found out about the station
+                                    if st.get(k) is not None:
+                                        info.setdefault(k, st.get(k))
+                                break
                         except (KeyError, TypeError, ValueError):
                             continue
                 if not info.get("name"):
@@ -251,7 +295,8 @@ def build(records, ov, places):
                      "kwh_pack": num(x.get("kwh_pack")), "kwh_wall": known(x.get("kwh_wall"), -0.5), "peak_kw": num(x.get("peak_kw")),
                      "avg_kw": num(x.get("avg_kw")), "charge_s": num(x.get("charge_s")), "end_reason": d.get("end_reason"),
                      "network": info.get("network"), "name": info.get("name"), "cost": num(info.get("cost")),
-                     "pos": [round(pos[0], 4), round(pos[1], 4)] if pos else None, "curve": thin(curve, 200)}
+                     "pos": [round(pos[0], 4), round(pos[1], 4)] if pos else None, "curve": thin(curve, 200),
+                     "detail": charge_detail(d, x, info)}
                 charges.append(c)
                 spans.append([t0, end_of(d)])
         if not legs:
