@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tools/telemetry-receiver/journeys.py: trips and charges grouped into long trips. Standard library only.
+"""Tests for tools/telemetry-receiver/journeys.py: drives and charges grouped into trips from home and back; and the dashboard's endpoints. Standard library only.
 
     python3 tests/journeys_test.py
 """
@@ -29,7 +29,7 @@ def charge(i, start, dur, dc=1, place=0, session=0, lat=None, lon=None):
 
 
 def road():
-    """Drive 200 km, fast charge, drive 200 km, short drive at the destination; the next morning a drive home and a charge at home."""
+    """Drive 200 km, fast charge, drive 200 km, a short drive at the destination; the next morning a drive home and a charge at home."""
     t = T0
     a = trip(1, t, 7200, 200, track=[[0, 35.0, -80.0, 0, 100, 0], [7200, 36.0, -79.0, 0, 100, 0]]); t += 7200 + 300
     b = charge(2, t, 2400); t += 2400 + 200
@@ -39,60 +39,116 @@ def road():
     return [a, b, c, d, e, f]
 
 
+def trips(J):
+    return [j for j in J if j["kind"] == "trip"]
+
+
+def singles(J):
+    return [j["charge"]["id"] for j in J if j["kind"] == "charge"]
+
+
 class Grouping(unittest.TestCase):
     def build(self, recs, ov=None, places=None):
         return journeys.build(recs, ov or {}, places or journeys.Places())
 
     def test_a_road_trip(self):
         J = self.build(road())
-        self.assertEqual(len(J), 1)                              # the next morning's drive home is a journey of its own, too short to be a long trip
-        j = J[0]
-        self.assertEqual([l["id"] for l in j["legs"]], ["t1", "t3"])
+        T = trips(J)
+        self.assertEqual(len(T), 2)                              # no positions: the night away (a stop over 2 h) ends the first; the drive home is the second
+        j = T[1]
+        self.assertEqual([l["id"] for l in j["legs"]], ["t1", "t3", "t4"])   # every drive is a leg, the short one too
         self.assertEqual([c["id"] for c in j["charges"]], ["c2"])
-        self.assertEqual((j["short_drives"], j["fast_charges"], j["fast_s"]), (1, 1, 2400))
+        self.assertEqual((j["fast_charges"], j["fast_s"], j["long"]), (1, 2400, True))
         self.assertAlmostEqual(j["km"], 408)
-        self.assertEqual([k for k, _ in j["order"]], ["leg", "charge", "leg", "short"])
+        self.assertEqual([k for k, _ in j["order"]], ["leg", "charge", "leg", "leg"])
         self.assertEqual(j["charges"][0]["pos"], [36.0, -79.0])     # no position of its own: where the drive before it ended
         self.assertEqual(j["charging"], [[j["charges"][0]["start"], j["charges"][0]["end"]]])
+        self.assertEqual(([l["id"] for l in T[0]["legs"]], T[0]["charges"], T[0]["long"]), (["t5"], [], False))
+        self.assertEqual(singles(J), ["c6"])                         # the charge at home is not part of a trip
 
-    def test_overnight_stop_splits(self):
+    def test_a_charge_away_keeps_the_trip_going_overnight(self):
         r = road()
-        late = trip(9, r[3]["wall_end"] + 9 * 3600, 9000, 260)
-        J = self.build(r + [late])
-        self.assertEqual(sorted(j["id"] for j in J), ["t1", "t9"])
+        hotel = charge(7, r[3]["wall_end"] + 600, 30000, dc=0, place=0)
+        T = trips(self.build(r + [hotel]))
+        self.assertEqual([[l["id"] for l in j["legs"]] for j in T], [["t1", "t3", "t4", "t5"]])
+        self.assertEqual([c["id"] for c in T[0]["charges"]], ["c2", "c7"])
 
-    def test_charge_at_home_ends_the_journey(self):
+    def test_a_workday(self):
+        """Drive to work, charge there 5 h, move to another spot, work 2.5 h more, drive home and plug in: one trip."""
+        t = T0
+        recs = [trip(1, t, 1800, 30), charge(2, t + 2100, 5 * 3600, dc=0, place=2)]
+        t += 2100 + 5 * 3600 + 300
+        recs += [trip(3, t, 300, 0.4), trip(4, t + 300 + int(2.5 * 3600), 1800, 30)]
+        recs.append(charge(5, t + 300 + int(2.5 * 3600) + 2100, 4 * 3600, dc=0, place=1))
+        J = self.build(recs)
+        self.assertEqual([([l["id"] for l in j["legs"]], [c["id"] for c in j["charges"]]) for j in trips(J)], [(["t1", "t3", "t4"], ["c2"])])
+        self.assertEqual(singles(J), ["c5"])
+        recs[2] = trip(3, t, 900, 12)                                # a real drive away (12 km) and 2.5 h somewhere unknown: the trip ends there
+        self.assertEqual(len(trips(self.build(recs))), 2)
+
+    def test_a_weekend_at_home_2(self):
+        """Friday to Home 2 and charge; Saturday drives (one with a 3 h stop) and another charge there; Sunday back to Home 1 and charge: one trip."""
+        def home(i, start, dur, n):
+            c = charge(i, start, dur, dc=0, place=1); c["data"]["place_n"] = n
+            return c
+        H, t = 3600, T0
+        recs = [trip(1, t, 2 * H, 180), home(2, t + 2 * H + 600, 5 * H, 2),
+                trip(3, t + 20 * H, 900, 10), trip(4, t + 21 * H, 900, 10), home(5, t + 21.5 * H, 3 * H, 2),
+                trip(6, t + 27 * H, 1200, 15), trip(7, t + 30 * H, 1200, 15),
+                trip(8, t + 44 * H, 2 * H, 180), home(9, t + 46.2 * H, 8 * H, 1), trip(10, t + 60 * H, 900, 10)]
+        J = self.build(recs)
+        T = trips(J)
+        self.assertEqual([[l["id"] for l in j["legs"]] for j in T], [["t10"], ["t1", "t3", "t4", "t6", "t7", "t8"]])
+        self.assertEqual([c["id"] for c in T[1]["charges"]], ["c2", "c5"])
+        self.assertEqual(singles(J), ["c9"])                                 # back at Home 1: that charge is not part of the trip
+        self.assertEqual((T[1]["open"], T[0]["open"]), (False, False))
+        J = self.build(recs[:7])                                             # the records stop on Saturday: the trip is not back home yet
+        self.assertEqual([j["open"] for j in trips(J)], [True])
+        J = self.build(recs, {"base_home": 2})                               # Home 2 as the base instead
+        self.assertEqual(sorted(singles(J)), ["c2", "c5"])
+
+    def test_tracks_tell_home(self):
+        home, shop = (35.0, -80.0), (35.05, -80.05)
+        t = T0
+        recs = [charge(1, t, 3600, dc=0, place=1, lat=home[0], lon=home[1]),
+                trip(2, t + 4000, 900, 8, track=[[0, home[0], home[1], 0, 50, 0], [900, shop[0], shop[1], 0, 50, 0]]),
+                trip(3, t + 4000 + 900 + 3 * 3600, 900, 8, track=[[0, shop[0], shop[1], 0, 50, 0], [900, home[0], home[1], 0, 50, 0]]),   # 3 h at the shop: still one trip
+                trip(4, t + 4000 + 2 * 900 + 3 * 3600 + 1200, 600, 5, track=[[0, home[0], home[1], 0, 50, 0], [600, home[0] + 0.0005, home[1], 0, 50, 0]])]
+        T = trips(self.build(recs))
+        self.assertEqual(sorted([l["id"] for l in j["legs"]] for j in T), [["t2", "t3"], ["t4"]])   # back home ended the first: 20 min later is a new trip
+        T = trips(self.build(recs, {"join_before": ["t4"]}))
+        self.assertEqual([[l["id"] for l in j["legs"]] for j in T], [["t2", "t3", "t4"]])
+
+    def test_charge_at_home_ends_the_trip(self):
         t = T0
         recs = [trip(1, t, 9000, 260), charge(2, t + 9300, 30000, dc=0, place=1), trip(3, t + 9300 + 30000 + 600, 9000, 260)]
         J = self.build(recs)
-        self.assertEqual(len(J), 2)
-        self.assertEqual([c["id"] for c in J[1]["charges"]], ["c2"])     # the first journey (listed last: newest first) ends with the home charge
+        self.assertEqual([[l["id"] for l in j["legs"]] for j in trips(J)], [["t3"], ["t1"]])
+        self.assertEqual(singles(J), ["c2"])
 
-    def test_short_with_a_fast_charge_counts(self):
-        t = T0
-        J = self.build([trip(1, t, 3600, 90), charge(2, t + 3700, 1200), trip(3, t + 5000, 600, 15)])
-        self.assertEqual(len(J), 1)
-        J = self.build([trip(1, t, 3600, 90), charge(2, t + 3700, 1200, dc=0)])
-        self.assertEqual(J, [])
-
-    def test_conditioning_and_undated_records_are_left_out(self):
+    def test_conditioning_log_and_undated(self):
         r = road()
         r.insert(2, charge(7, r[1]["wall_start"] + 100, 600, session=1))
         r.append(dict(trip(8, 0, 100, 300), wall_start=None))
-        j = self.build(r)[0]
-        self.assertEqual([c["id"] for c in j["charges"]], ["c2"])
+        r.append(dict(charge(9, T0 - 86400, 3600, dc=0, place=2), source="log"))
+        J = self.build(r)
+        self.assertEqual([c["id"] for c in trips(J)[1]["charges"]], ["c2"])
+        self.assertEqual(sorted(singles(J)), ["c6", "c7", "c9"])
+        c7 = next(j["charge"] for j in J if j["id"] == "c7")
+        self.assertTrue(c7["cond"] and not c7["log"])
+        self.assertTrue(next(j["charge"] for j in J if j["id"] == "c9")["log"])
 
     def test_overrides(self):
         r = road()
         ov = {"names": {"t1": "To the coast"}, "charges": {"c2": {"cost": 30.65}},
               "stations": [{"network": "IONNA", "name": "South Hill, VA", "lat": 36.0005, "lon": -79.0, "radius_m": 300}]}
-        j = self.build(r, ov)[0]
+        j = trips(self.build(r, ov))[1]
         self.assertEqual((j["name"], j["cost"]), ("To the coast", 30.65))
         self.assertEqual((j["charges"][0]["network"], j["charges"][0]["name"]), ("IONNA", "South Hill, VA"))
-        J = self.build(r, {"split_before": ["t3"]})                   # split at the second leg: the first half still has its fast charge, the second has none
-        self.assertEqual([[l["id"] for l in j["legs"]] for j in J], [["t1"]])
-        J = self.build(r, {"exclude": ["c2"], "join_before": ["t5"]})    # the drive home joins it, whatever the gap
-        self.assertEqual([l["id"] for l in J[0]["legs"]], ["t1", "t3", "t5"])
+        T = trips(self.build(r, {"split_before": ["t3"]}))
+        self.assertEqual([[l["id"] for l in j["legs"]] for j in T], [["t5"], ["t3", "t4"], ["t1"]])
+        T = trips(self.build(r, {"exclude": ["c2"], "join_before": ["t5"]}))    # the drive home joins it, whatever the gap
+        self.assertEqual([[l["id"] for l in j["legs"]] for j in T], [["t1", "t3", "t4", "t5"]])
 
     def test_place_names(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
@@ -100,10 +156,11 @@ class Grouping(unittest.TestCase):
                 f.write("\t".join([str(i), n, n, "", str(la), str(lo), "P", "PPL", "US", "", a1] + [""] * 8) + "\n")
             f.write("\t".join(["9", "Old Mill Cemetery", "x", "", "36.0001", "-79.0", "S", "CMTY", "US", "", "NC"] + [""] * 8) + "\n")   # not a town: never a name
         try:
-            j = self.build(road(), places=journeys.Places(f.name))[0]
+            j = trips(self.build(road(), places=journeys.Places(f.name)))[1]
         finally:
             os.unlink(f.name)
-        self.assertEqual((j["from"], j["to"]), ("Startville, NC", "Endburg, VA"))
+        self.assertEqual(j["from"], "Startville, NC")
+        self.assertEqual(j["towns"], ["Midtown, NC", "Endburg, VA"])
         self.assertEqual(j["charges"][0]["name"], "Midtown, NC")
         self.assertEqual((j["legs"][1]["from"], j["legs"][1]["to"]), ("Midtown, NC", "Endburg, VA"))
 
@@ -115,10 +172,14 @@ class Grouping(unittest.TestCase):
         self.assertAlmostEqual(e[-1][1], 100 / 30 * journeys.KM, places=1)
         self.assertEqual(journeys.efficiency_series(trip(2, T0, 10, 1)), [])   # no profile
 
-    def test_summary_has_no_series(self):
-        s = journeys.summary(self.build(road())[0])
-        self.assertNotIn("timeline", s)
-        self.assertEqual((s["legs_n"], s["charges_n"]), (2, 1))
+    def test_summary(self):
+        J = self.build(road())
+        s = journeys.summary(trips(J)[1])
+        self.assertNotIn("timeline", s); self.assertNotIn("legs", s)
+        self.assertEqual((s["legs_n"], s["charges_n"]), (3, 1))
+        self.assertEqual([c["id"] for c in s["stops"]], ["c2"]); self.assertNotIn("detail", s["stops"][0])
+        c = next(j for j in J if j["kind"] == "charge")
+        self.assertIs(journeys.summary(c), c)                          # a single charge goes whole: its panel opens in the list
 
 
 class Sample(unittest.TestCase):
@@ -128,9 +189,9 @@ class Sample(unittest.TestCase):
         J = journeys.build(R, {}, journeys.Places())
         self.assertEqual(len(J), 1)
         j = J[0]
-        self.assertTrue(j["sample"])
+        self.assertTrue(j["sample"] and j["long"])
         self.assertEqual((len(j["legs"]), len(j["charges"]), j["fast_charges"]), (4, 4, 3))
-        self.assertEqual((j["from"], j["to"]), ("Oakridge", "Summit City"))
+        self.assertEqual((j["from"], j["to"], j["towns"]), ("Oakridge", "Summit City", ["Millbrook", "Prairie View", "Ridgefield"]))
         self.assertEqual([c["network"] for c in j["charges"]], ["VoltStop", "ChargeLine", "PlugPoint", "Hotel"])
         self.assertGreater(j["cost"], 50)
         for leg, c in zip(j["legs"], j["charges"]):                       # each stop starts where the leg before it left the battery
@@ -141,9 +202,9 @@ class Sample(unittest.TestCase):
         J = journeys.build(journeys.make_sample(T0 + 3 * 86400), {"stations": []}, journeys.Places())
         dc, ac = J[0]["charges"][0], J[0]["charges"][3]
         D = dc["detail"]
-        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated]
-        t, kw, soc, tp, est = D["series"][-1]
-        self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1))
+        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW]
+        t, kw, soc, tp, est, kwh, htr = D["series"][-1]
+        self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1) and kwh > 50 and htr is None)
         self.assertEqual([p[0] for p in D["series"]], sorted(p[0] for p in D["series"]))
         self.assertIsNotNone(D["t_pack_start_c"]); self.assertEqual(D["soc_target"], 100)
         self.assertEqual((ac["detail"]["chargers"], ac["detail"]["evse_a_max"]), (1, 32))
@@ -152,8 +213,9 @@ class Sample(unittest.TestCase):
     def test_a_leg_carries_its_drive(self):
         J = journeys.build(journeys.make_sample(T0 + 3 * 86400), {}, journeys.Places())
         D = J[0]["legs"][0]["detail"]
-        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est]
-        self.assertTrue(all(len(p) == 11 for p in D["series"]))
+        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est, kWh]
+        self.assertTrue(all(len(p) == 12 for p in D["series"]))
+        self.assertAlmostEqual(D["series"][-1][11], J[0]["legs"][0]["kwh_net"], delta=0.5)
         self.assertTrue(any(p[1] < 0 for p in D["series"]) and any(p[6] and p[6] >= 0.5 for p in D["series"]))   # regen, and the pack heating at the start
         self.assertEqual((D["heat_s"], D["cool_s"]), (1500, 0))
         self.assertIsNotNone(D["t_pack_end_c"]); self.assertGreater(D["kwh_out"], J[0]["legs"][0]["kwh_net"])
@@ -174,7 +236,7 @@ class Sample(unittest.TestCase):
         for r in real:
             r["wall_start"] += shift; r["wall_end"] += shift
         J = journeys.build(R + real, {}, journeys.Places())
-        self.assertEqual(sorted((j["sample"], len(j["legs"])) for j in J), [(False, 2), (True, 4)])
+        self.assertEqual(sorted((j["sample"], len(j["legs"])) for j in trips(J)), [(False, 1), (False, 3), (True, 4)])
 
     def test_add_and_remove_touch_only_the_sample(self):
         with tempfile.TemporaryDirectory() as d:
@@ -217,11 +279,98 @@ class Sample(unittest.TestCase):
                 self.assertEqual(post("add"), 200)
                 recs = json.load(urllib.request.urlopen(url + "/api/records", timeout=10))
                 self.assertEqual(sum(1 for r in recs if r.get("sample")), 8)
-                J = json.load(urllib.request.urlopen(url + "/api/journeys", timeout=10))
+                J = json.load(urllib.request.urlopen(url + "/api/trips", timeout=10))
                 self.assertEqual([j["sample"] for j in J], [True])
+                j = json.load(urllib.request.urlopen(url + "/api/trip?id=sample-t1", timeout=10))
+                self.assertEqual(len(j["legs"]), 4)
+                self.assertIn(b"F-150 Lightning: trips and charges", urllib.request.urlopen(url + "/", timeout=10).read())
+                r = urllib.request.urlopen(url + "/journeys?id=sample-t1", timeout=10)     # the old long trips page sends you on
+                self.assertTrue(r.geturl().endswith("/?trip=sample-t1"))
                 self.assertEqual(post("remove"), 200)
                 self.assertEqual(json.load(urllib.request.urlopen(url + "/api/records", timeout=10)), [])
                 self.assertEqual(post("nonsense"), 400)
+            finally:
+                srv.shutdown()
+
+
+class Editing(unittest.TestCase):
+    def test_a_price_set_for_one_charge(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "journeys.json"), "w").write('{"stations": [{"name": "Mine", "lat": 1, "lon": 2}]}')
+            journeys.set_charge_price(d, "c2", price_kwh=0.48, kwh_billed=76.5)
+            ov = journeys.load_overrides(d)
+            self.assertEqual((ov["charges"], ov["stations"][0]["name"]), ({"c2": {"price_kwh": 0.48, "kwh_billed": 76.5}}, "Mine"))   # what was there stays
+            self.assertTrue(os.path.exists(os.path.join(d, "journeys.json.bak")))
+            c = trips(journeys.build(road(), ov, journeys.Places()))[1]["charges"][0]
+            self.assertEqual((c["cost"], c["cost_src"], c["kwh_billed"], c["billed_set"]), (round(0.48 * 76.5, 2), "price", 76.5, True))   # DC: what the station billed, not the pack's 70
+            journeys.set_charge_price(d, "c2", price_kwh=0.48)            # no kWh billed: no billed figure is made up (the page marks the cost "at least")
+            c = trips(journeys.build(road(), journeys.load_overrides(d), journeys.Places()))[1]["charges"][0]
+            self.assertEqual((c["kwh_billed"], c["cost"]), (None, round(0.48 * 70, 2)))
+            ac = charge(7, T0, 3600, dc=0); ac["data"]["kwh_wall"] = 80.0
+            journeys.set_charge_price(d, "c7", price_kwh=0.30)            # AC: the truck measured what came from the station
+            c = journeys.build([ac], journeys.load_overrides(d), journeys.Places())[0]["charge"]
+            self.assertEqual((c["kwh_billed"], c["cost"]), (80.0, 24.0))
+            journeys.set_charge_price(d, "c7")
+            journeys.set_charge_price(d, "c2", cost=31.5)
+            self.assertEqual(journeys.load_overrides(d)["charges"], {"c2": {"cost": 31.5}})
+            journeys.set_charge_price(d, "c2")                            # cleared: the rate boxes price it again
+            self.assertNotIn("charges", journeys.load_overrides(d))
+            journeys.set_base_home(d, 2)
+            self.assertEqual(journeys.load_overrides(d)["base_home"], 2)
+            journeys.set_base_home(d, 1)
+            self.assertNotIn("base_home", journeys.load_overrides(d))
+
+    def test_the_station_estimate_on_dc(self):
+        dc = charge(8, T0, 1800, dc=1); dc["data"].update({"kwh_pack": 60.0, "kwh_heater": 1.5, "kwh_dcdc": 0.46, "kwh_req": 66.0})
+        c = journeys.build([dc], {}, journeys.Places())[0]["charge"]
+        self.assertEqual((c["kwh_est"], c["est"]["dcdc"], c["est"]["req"], c["kwh_billed"]), (62.0, 0.5, 66.0, None))   # 60 + 1.5 + 0.46 / 0.92
+        c = journeys.build([dc], {"charges": {"c8": {"price_kwh": 0.5}}}, journeys.Places())[0]["charge"]
+        self.assertEqual(c["cost"], 31.0)                                 # a price alone: the estimate, not the pack's 60
+        c = journeys.build([dc], {"charges": {"c8": {"price_kwh": 0.5, "kwh_billed": 63.0}}}, journeys.Places())[0]["charge"]
+        self.assertEqual(c["cost"], 31.5)                                 # the bill wins
+        old = charge(9, T0, 1800, dc=1); old["data"]["kwh_pack"] = 60.0   # an older record: no DC/DC reading, no estimate
+        self.assertIsNone(journeys.build([old], {}, journeys.Places())[0]["charge"]["kwh_est"])
+        ac = charge(10, T0, 1800, dc=0); ac["data"].update({"kwh_pack": 10.0, "kwh_dcdc": 0.2})
+        self.assertIsNone(journeys.build([ac], {}, journeys.Places())[0]["charge"]["kwh_est"])
+
+    def test_a_broken_file_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "journeys.json")
+            open(p, "w").write('{"stations": [')                        # being edited by hand, say
+            self.assertRaises(ValueError, journeys.set_charge_price, d, "c2", 1.0)
+            self.assertEqual(open(p).read(), '{"stations": [')
+
+    def test_the_endpoints(self):
+        import json, threading, urllib.request, urllib.error
+        from http.server import ThreadingHTTPServer
+        import dashboard
+        with tempfile.TemporaryDirectory() as d:
+            journeys.add_sample(d, T0)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(d))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = "http://127.0.0.1:%d" % srv.server_port
+
+            def post(path, body, header=True):
+                h = {"Content-Type": "application/json"}
+                if header:
+                    h["X-Dashboard"] = "1"
+                req = urllib.request.Request(url + path, data=json.dumps(body).encode(), headers=h, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.status
+                except urllib.error.HTTPError as e:
+                    return e.code
+            try:
+                self.assertEqual(post("/api/charge", {"id": "sample-c2", "cost": 12.0}, header=False), 403)
+                self.assertFalse(os.path.exists(os.path.join(d, "journeys.json")))
+                self.assertEqual(post("/api/charge", {"id": "nope", "cost": 12.0}), 404)
+                self.assertEqual(post("/api/charge", {"id": "sample-c2", "cost": -1}), 400)
+                self.assertEqual(post("/api/charge", {"id": "sample-c2", "cost": "12"}), 400)
+                self.assertEqual(post("/api/charge", {"id": "sample-c2", "price_kwh": 0.5}), 200)
+                self.assertEqual(journeys.load_overrides(d)["charges"], {"sample-c2": {"price_kwh": 0.5}})
+                self.assertEqual(post("/api/settings", {"base_home": 0}), 400)
+                self.assertEqual(post("/api/settings", {"base_home": 2}), 200)
+                self.assertEqual(json.load(urllib.request.urlopen(url + "/api/settings", timeout=10)), {"base_home": 2})
             finally:
                 srv.shutdown()
 
@@ -237,9 +386,9 @@ class MapOption(unittest.TestCase):
 
     def test_the_page_gets_the_tiles_only_when_asked(self):
         import dashboard
-        self.assertIn("const TILES=null;", dashboard.journeys_page())
-        self.assertIn('const TILES="https://tile.openstreetmap.org/{z}/{x}/{y}.png";', dashboard.journeys_page(dashboard.tile_url("osm")))
-        page = dashboard.journeys_page("https://x.example/{z}/{x}/{y}</script><b>")
+        self.assertIn("const TILES=null;", dashboard.page())
+        self.assertIn('const TILES="https://tile.openstreetmap.org/{z}/{x}/{y}.png";', dashboard.page(dashboard.tile_url("osm")))
+        page = dashboard.page("https://x.example/{z}/{x}/{y}</script><b>")
         self.assertIn('const TILES="https://x.example/{z}/{x}/{y}\\u003c/script>\\u003cb>";', page)            # cannot end the script early
         self.assertEqual(page.count("</script>"), 1)
 

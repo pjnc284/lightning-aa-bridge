@@ -35,27 +35,71 @@ The receiver never logs request bodies or the Authorization header (locations an
 
 ## Dashboard
 
-`dashboard.py` shows what the receiver stored: totals, efficiency per trip, consumption against outside temperature, and tables of trips and charges, including two checks: the distance the bridge added up from speed and time against the odometer's change, and the net kWh it measured from the battery against the drop in the truck's own energy-remaining reading (+ = the bridge counted more). A trip's detail row shows its profile (power, speed, elevation, outside temperature and the coolant heater on one time axis, one panel each, hover for the readings) and its consumption by speed range, the regen in kWh and as a share, the coolant heater's energy and the battery heating time. A charge's detail row shows its charge curve (kW over time, the average, kWh delivered; hover for the readings at any moment), or a note when there is none. Standard library only, and read-only.
+`dashboard.py` shows what the receiver stored, on one page (`dashboard.html`). At the top: the totals, efficiency per trip and consumption against
+outside temperature. Below, by month: every trip, and every charge that is not part of one. Standard library only, and read-only.
 
     python dashboard.py --data /srv/aa-bridge      # then open http://127.0.0.1:8098/
 
-### Long trips
+### Trips
 
-`/journeys` (the "Long trips" link) groups the trips and charges into journeys: drive, charge, drive ... arrive. Records belong together while each starts
-within 2 hours of the end of the one before; an overnight stop or a charge at home ends the journey. It counts as a long trip with 150 mi of driving, or 50 mi
-with a DC fast charge on the way. Drives under 10 mi are counted as short drives rather than legs. Plugged-in conditioning is left out. Nothing is stored:
-the grouping is worked out from the records each time (`journeys.py`; tests in `tests/journeys_test.py`).
+A trip leaves home and comes back: one or more legs (the bridge's drives) and the charges on the way, AC or DC. Home is Home 1 (the first `home=` in
+the Pi's config). With two homes, **Trips from** at the top picks the other; the dashboard saves it in `journeys.json` as `"base_home"`, which is left
+out while it is Home 1. A charge at another home is part of the trip, and the truck counts as away until it
+is back at Home 1, so a weekend at Home 2 (the drive there, the drives and charges there, the drive back) is one trip. A trip still away when the records
+end is marked *not back home yet*. `journeys.py` works this out from the
+records each time; nothing is stored (tests in `tests/journeys_test.py`). A trip ends:
 
-A journey's page shows the totals; each leg with its mi/kWh along the drive (distance over energy across 2-minute stretches), average speed, battery,
-the coolant heater's share, regen and outside temperature; the charge stops between the legs; the route (the GPS track drawn without map tiles, so nothing
-about it is sent anywhere); the battery % and pack temperature over the whole trip with the charging shaded; and the fast charges' power by battery %.
-Click a leg to open it: power (drawn and regen), speed, elevation, the coolant heater with the battery's HEAT / cooling time shaded, battery %, pack and
-outside temperature over the drive on one time axis, and its readings: times, moving and total time, average and top speed, climb and descent, efficiency,
-energy drawn, regen and the heater's share, how long the battery heated or cooled, battery %, the truck's range estimate and temperatures.
-Click a charge stop (or its card under the fast-charge chart) to open it: power into the pack, battery % and pack temperature over the session on one
-time axis, its power by battery % (DC), and its readings: times, energy into the pack and from the station (AC), range added at the trip's efficiency,
-average and peak power, where the power began to taper (DC), the station's amps and volts (AC), temperatures, the station's address and cost. The page's
-address then names the open leg or stop (`&leg=<id>`, `&charge=<id>`), so a link opens it. One is open at a time.
+- at a charge at home (a home in the Pi's `place=` lines). That charge is listed on its own, not as part of the trip;
+- at a drive whose GPS track ends at home: within 300 m of where the truck charged at home (or of where the drive before such a charge ended). This needs `include_track=1`;
+- where it is not known where the truck stopped: at a stop of more than 2 hours. A stop with a charge away from home, or after a track that ended away, does not end it.
+  Neither does the stop after a move of under 1 mi from such a stop: charging at work, moving to another spot, working on, then driving home is one trip.
+
+Plugged-in conditioning, the charge log's sessions, and charges not on a trip are listed on their own; click one to open it in place. A trip with 150 mi of
+driving, or 50 mi with a DC fast charge, is marked *long trip*. Costs are what is known: `journeys.json`, the charge log, or the sample. Otherwise a charge is
+priced at the rate box of its place (Home, Home 2 ..., Work, Away). To price one charge, open it and click **Set price** on its Cost line: a total, or a
+price per kWh times the kWh the station billed. A station bills by its own meter. On AC the truck measures that too (at the charger's input), so the
+billed kWh may be left empty. On DC the truck only knows what went into the pack, which is less than the station delivered (charging losses, and heating
+or cooling the battery), so a DC price needs the kWh billed from the receipt or the station's app; the charge then shows what share reached the pack. A
+DC charge without it is priced at the truck's estimate of what the station sent, marked "≈" (about): the energy into the pack plus the coolant heater
+plus the 12 V converter (its output ÷ 0.92), all of which the station feeds on DC. The charge's panel shows the pieces, and the most the station could
+have sent (pack volts × the amps the truck asked for). The A/C compressor that chills the battery isn't read yet, so the estimate is low when the
+battery was cooled. Charges recorded before the bridge read these (no `kwh_dcdc`) are priced at the pack's kWh and marked "≥" (at least). The billed kWh alone may be entered too: the rate box then prices it. The
+dashboard saves these in `journeys.json` under `charges` (`"cost"`, or `"price_kwh"` and `"kwh_billed"`) and keeps the previous file as
+`journeys.json.bak`; **Clear** goes back to the rate box. If `journeys.json` does not parse
+(say, half edited by hand), nothing is saved and the page says so.
+
+Click a trip to open its page (`?trip=<id>`). It shows the totals; each leg with its mi/kWh along the drive (distance over energy across 2-minute
+stretches), average speed, battery, the coolant heater's share, regen and outside temperature; the charge stops between the legs; a compare chart over
+the whole trip; the route (the GPS track drawn without map tiles, so nothing about it is sent anywhere); the battery % and pack temperature over the
+whole trip with the charging shaded; and the fast charges' power by battery %.
+
+Click a leg to open it. It shows:
+- power (drawn and regen), speed, elevation, the coolant heater with the battery's HEAT / cooling time shaded, battery %, and pack and outside temperature, over the drive on one time axis;
+- its readings: times, moving and total time, average and top speed, climb and descent, efficiency, energy drawn, regen and the heater's share, how long the battery heated or cooled, battery %, the truck's range estimate, temperatures and cell voltages;
+- the checks: the bridge's distance against the odometer, and its net kWh against the drop in the truck's energy-remaining reading. That second check reads n/a when the pack warmed or cooled 14 °F or more;
+- a data-quality line, and its own compare chart.
+
+Click a charge stop (or its card under the fast-charge chart) to open it. It shows:
+- power into the pack, battery % and pack temperature over the session on one time axis, and its power by battery % (DC);
+- its readings: times, energy into the pack and from the station (AC), range added at the trip's efficiency, average and peak power, where the power began to taper (DC), the station's amps and volts (AC), temperatures, the station's address, place and cost;
+- the truck's energy counter, cell voltages, and a compare chart.
+
+The page's address then names the open leg or stop (`&leg=<id>`, `&charge=<id>`), so a link opens it. One is open at a time. The old `/journeys` address
+now redirects to the main page.
+
+**Compare.** Each compare chart has two modes:
+- **Over distance / Over time:** pick up to four readings and they are drawn on one plot. Each line is scaled to its own range, which is shown on its button, so the shapes line up. There is no second axis; hover for the values.
+- **Against each other:** plot one reading across and one up. Each dot is a reading, and a line shows the average at each step across.
+
+Drive readings: power, speed, efficiency (mi/kWh over 2 minutes), elevation, outside temperature, coolant heater, battery %, energy remaining, energy used
+and pack temperature. Energy remaining is estimated: the truck's reading at the start of each leg, less what the bridge measured used since. The buttons
+set common pairs: speed vs efficiency, efficiency and elevation, efficiency and outside temperature, battery % vs energy remaining, power and speed, and
+pack temperature and heater.
+
+Charge readings: power, battery %, energy added, pack temperature and coolant heater. The buttons: charge speed vs battery %, charge speed vs pack
+temperature, power with battery % and pack temperature, and energy added vs battery %.
+
+The choice is kept in this browser, separately for drives and for charges.
 
 Map background: by default the route is drawn on its own, and nothing is downloaded. Start the dashboard with `--map osm` to draw it over OpenStreetMap
 (or `--map https://.../{z}/{x}/{y}.png` for another tile server). The browser then downloads the map pictures for the area shown, so that server sees
@@ -63,14 +107,14 @@ roughly where the trip went; the track itself is not sent. Mind the server's usa
 shown on the map).
 
 Town names need a GeoNames city list, looked up locally: download `cities15000.zip` from https://download.geonames.org/export/dump/, unzip it, and start
-the dashboard with `--places cities15000.txt`. Without it the legs are numbered.
+the dashboard with `--places cities15000.txt`. Without it the legs are numbered, and a trip is named after its charge stops or its distance.
 
 Corrections and what the truck cannot know go in `<data>/journeys.json` (all optional; keys are record ids):
 
 ```json
 {"names":   {"<first record id>": "Christmas trip"},
- "split_before": ["<id>"], "join_before": ["<id>"], "exclude": ["<id>"],
- "charges":  {"<charge id>": {"network": "IONNA", "name": "South Hill, VA", "cost": 30.65}},
+ "split_before": ["<id>"], "join_before": ["<id>"], "exclude": ["<id>"], "base_home": 1,
+ "charges":  {"<charge id>": {"network": "IONNA", "name": "South Hill, VA", "cost": 30.65}, "<charge id>": {"price_kwh": 0.48, "kwh_billed": 61.2}},
  "stations": [{"network": "EVgo", "name": "Graham, NC", "lat": 36.07, "lon": -79.40, "radius_m": 400}]}
 ```
 A station names every charge within its radius, so a station entered once names every later visit.
@@ -88,9 +132,9 @@ position (its own, or where the drive before it ended) to those services, once; 
 where both found nothing is remembered (`station_misses`) and not asked again. Charges without a position (from before the bridge kept one) are listed to
 be named by hand. `--ac` includes AC charges away from home; `--places` names OpenStreetMap results that have no address. Tests: `tests/name_stations_test.py`.
 
-**Sample.** "Add a sample long trip" on the Long trips page writes a made-up road trip (four legs, three DC fast charges and an AC charge at the destination,
-with invented towns, networks and prices) to `<data>/sample/`. Its trips and charges also show on the main page, marked *sample*, and count in its totals
-while it is there. "Remove sample" (on either page) deletes `sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
+**Sample.** "Add a sample trip" writes a made-up road trip to `<data>/sample/`: four legs, three DC fast charges and an AC charge at the destination,
+with invented towns, networks and prices. It shows in the list marked *sample*, and counts in the totals while it is there. "Remove sample" deletes
+`sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
 from its own pages (they need a header another site's page cannot send).
 
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.

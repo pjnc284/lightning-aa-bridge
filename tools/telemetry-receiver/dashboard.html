@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F-150 Lightning: trips and charges</title>
+<style>
+.viz-root{color-scheme:light;--surface-0:#f6f6f4;--surface-1:#fff;--border:#e3e3e0;--grid:#ececea;--text-primary:#191919;--text-secondary:#666;
+  --series-1:#257de0;--series-2:#f47230;--regen:#1a9a3c;--heater:#d63c3c;--cool:#0e93ad;--good:#0aac23;--warning:#b77d00;--critical:#dc3c3d}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{color-scheme:dark;--surface-0:#111;--surface-1:#191919;--border:#2c2c2c;
+  --grid:#262626;--text-primary:#efefef;--text-secondary:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--regen:#3cbf5e;--heater:#f0605e;--cool:#3cc3dc;--warning:#fbb315;--critical:#eb6263}}
+:root[data-theme="dark"] .viz-root{color-scheme:dark;--surface-0:#111;--surface-1:#191919;--border:#2c2c2c;--grid:#262626;--text-primary:#efefef;
+  --text-secondary:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--regen:#3cbf5e;--heater:#f0605e;--cool:#3cc3dc;--warning:#fbb315;--critical:#eb6263}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.viz-root{background:var(--surface-0);color:var(--text-primary);min-height:100vh;padding:24px 28px 40px}
+header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+h1{font-size:20px;margin:0;font-weight:650}
+h2{font-size:15px;margin:0 0 2px;font-weight:620}
+.sub{color:var(--text-secondary);font-size:13px}
+.controls{margin-left:auto;display:flex;gap:8px;align-items:center}
+button,select{font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:5px 10px;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.tile,.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px}
+.tile{padding:12px 14px}
+.tile .k{color:var(--text-secondary);font-size:12.5px}
+.tile .v{font-size:24px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .u{font-size:13px;color:var(--text-secondary);font-weight:400;margin-left:3px}
+.tile .n{font-size:12px;color:var(--text-secondary)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;margin-bottom:16px}
+.card{padding:14px 16px;position:relative}
+.card .sub{margin-bottom:8px}
+svg{display:block;width:100%;overflow:visible}
+svg text{fill:var(--text-secondary);font-size:11.5px}
+.tip{position:fixed;pointer-events:none;background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12.5px;
+  box-shadow:0 4px 14px rgba(0,0,0,.18);display:none;z-index:9;white-space:nowrap;color:var(--text-primary)}
+.tip b{font-weight:620}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+th{color:var(--text-secondary);font-weight:500;font-size:12px;position:sticky;top:0;background:var(--surface-1)}
+th:first-child,td:first-child{text-align:left}
+.scroll{overflow-x:auto}
+.flag{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--text-primary)}
+.flag i{font-style:normal;font-weight:700}
+.flag.sample{border:1px dashed var(--text-secondary);border-radius:6px;padding:0 6px;color:var(--text-secondary)} .flag.warn i{color:var(--warning)} .flag.bad i{color:var(--critical)} .flag.ok i{color:var(--good)}
+.muted{color:var(--text-secondary)}
+.empty{padding:40px;text-align:center;color:var(--text-secondary)}
+tr.row{cursor:pointer} tr.row:hover td{background:var(--grid)} tr.row td:first-child::before{content:"\25b8";display:inline-block;width:14px;color:var(--text-secondary)}
+tr.row.open td:first-child::before{content:"\25be"}
+tr.mrow td{text-align:left;cursor:pointer;background:var(--surface-0);font-weight:620;padding:8px 10px;border-bottom:1px solid var(--border)}
+tr.mrow:hover td{background:var(--grid)} tr.mrow .caret::before{content:"\25b8";display:inline-block;width:16px;color:var(--text-secondary)} tr.mrow.open .caret::before{content:"\25be"}
+tr.mrow.inyear td{padding-left:26px;font-weight:560} tr.mrow.yrow td{font-weight:680}
+tr.mrow .msum{font-weight:400;color:var(--text-secondary);margin-left:14px}
+tr.detail td{background:var(--surface-0);text-align:left;white-space:normal;padding:10px 14px 14px}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 22px}
+.dgrid div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--border);padding:3px 0}
+.dgrid span:first-child{color:var(--text-secondary)}
+.dgrid h3{grid-column:1/-1;font-size:12px;font-weight:620;margin:8px 0 2px;color:var(--text-primary);border:0}
+.curve{grid-column:1/-1;margin:2px 0 10px;max-width:980px}
+.curve .head{display:flex;gap:22px;flex-wrap:wrap;align-items:baseline;margin-bottom:4px}
+.curve .head b{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums} .curve .head span{color:var(--text-secondary);font-size:12.5px}
+.curve .note{color:var(--text-secondary);font-size:12px;margin-top:4px}
+.prof{grid-column:1/-1;margin:2px 0 10px;max-width:1100px;display:grid;grid-template-columns:minmax(0,3fr) minmax(240px,1fr);gap:18px;align-items:start}
+@media (max-width:900px){.prof{grid-template-columns:1fr}}
+.prof h4{font-size:12.5px;font-weight:620;margin:0 0 2px} .prof .note{color:var(--text-secondary);font-size:12px;margin-top:4px}
+.prof .key{display:flex;gap:14px;flex-wrap:wrap;color:var(--text-secondary);font-size:12px;margin-bottom:4px} .prof .key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+label.rate{display:inline-flex;align-items:center;gap:5px;color:var(--text-secondary);font-size:13px}
+label.rate input{width:64px;font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:4px 7px}
+</style>
+<style>
+.viz-root{--series-3:#00b894;--series-4:#f2a600}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{--series-3:#00a888;--series-4:#d28e05}}
+:root[data-theme="dark"] .viz-root{--series-3:#00a888;--series-4:#d28e05}
+a{color:var(--series-1);text-decoration:none}a:hover{text-decoration:underline}
+.leg{display:grid;grid-template-columns:minmax(170px,1.1fr) minmax(260px,2fr) repeat(6,minmax(70px,.6fr));gap:6px 16px;align-items:center;padding:14px 2px}
+.leg .nm{font-weight:650;font-size:16px;line-height:1.25}
+.leg .st .v{font-size:21px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.leg .st .v .u{font-size:12.5px;font-weight:500;color:var(--text-secondary);margin-left:2px}
+.leg .st .k{font-size:12.5px;color:var(--text-secondary)}
+.stop{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--surface-0);border:1px solid var(--border);border-radius:10px;padding:8px 14px;margin:2px 0;
+  font-variant-numeric:tabular-nums}
+.stop .dot{width:11px;height:11px;border-radius:50%;background:var(--series-2);flex:none}
+.stop .who{font-weight:600}.stop .who .muted{font-weight:400}
+.stop .nums{margin-left:auto;display:flex;gap:22px;color:var(--text-secondary);flex-wrap:wrap}
+.ccards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;margin-top:12px}
+.ccard{background:var(--surface-1);border:1px solid var(--border);border-left-width:5px;border-radius:10px;padding:9px 13px;font-variant-numeric:tabular-nums}
+.ccard .t{font-weight:650}.ccard .row{display:flex;gap:18px;flex-wrap:wrap;margin-top:3px}
+.badge{display:inline-block;border:1px dashed var(--text-secondary);border-radius:6px;padding:0 6px;font-size:12px;color:var(--text-secondary);margin-left:8px;vertical-align:1px}
+.badge.long{border-style:solid}
+.note{background:var(--surface-1);border:1px dashed var(--text-secondary);border-radius:10px;padding:9px 14px;margin-bottom:14px;color:var(--text-secondary)}
+.map .tiles{opacity:.95}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .map .tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.85)}}
+:root[data-theme="dark"] .map .tiles{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.85)}
+.legend{display:flex;gap:16px;align-items:center;font-size:12.5px;color:var(--text-secondary);margin:2px 0 6px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
+button.stop{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}button.stop:hover{border-color:var(--text-secondary)}
+.stop .caret{color:var(--text-secondary);font-size:12px;width:12px;flex:none;transition:transform .15s}.stop[aria-expanded="true"] .caret{transform:rotate(90deg)}
+.stop[aria-expanded="true"]{border-bottom-left-radius:0;border-bottom-right-radius:0;margin-bottom:0}
+.cpanel{background:var(--surface-0);border:1px solid var(--border);border-top:none;border-radius:0 0 10px 10px;padding:12px 16px 14px;margin:0 0 4px}
+.cgrid{display:grid;grid-template-columns:minmax(280px,1fr) minmax(320px,1.6fr);gap:14px 26px}
+.cpanel h3,tr.detail h3{font-size:13.5px;margin:0 0 4px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-variant-numeric:tabular-nums;align-content:start}
+.facts .h{grid-column:1/-1;font-weight:650;margin-top:8px}.facts .h:first-child{margin-top:0}.facts .k{color:var(--text-secondary)}
+.leg.open-able{cursor:pointer;border-radius:10px;padding-left:8px;padding-right:8px}.leg.open-able:hover{background:var(--surface-0)}
+.leg .caret{color:var(--text-secondary);font-size:12px;display:inline-block;width:14px;transition:transform .15s}.leg[aria-expanded="true"] .caret{transform:rotate(90deg)}
+.leg[aria-expanded="true"]{background:var(--surface-0);border:1px solid var(--border);border-bottom:none;border-radius:10px 10px 0 0}
+.ccard{cursor:pointer}.ccard:hover{border-color:var(--text-secondary)}
+@media (max-width:1100px){.cgrid{grid-template-columns:1fr}}
+@media (max-width:1100px){.leg{grid-template-columns:1fr 1fr 1fr 1fr}.leg .spark{grid-column:1/-1}}
+/* the list: trips (open their page) and single charges (open in place) */
+table.list td{vertical-align:middle}
+table.list td.nm{text-align:left;white-space:normal;min-width:220px}
+table.list td.nm a{font-weight:620}
+table.list .kind{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:0}
+tr.row.trip td:first-child::before{content:"\2192"}
+tr.detail td>.cin{max-width:1250px}
+/* compare: one chart, the readings chosen */
+.cmp{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}
+.card>.cmp:first-of-type{border-top:0;padding-top:0;margin-top:6px}
+.cbar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:8px}
+.cbar .lab{color:var(--text-secondary);font-size:12.5px;margin-right:2px}
+.chip{font-size:12.5px;padding:3px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;line-height:1.5}
+.chip[aria-pressed="true"]{border-color:var(--text-primary);font-weight:600}
+.chip:disabled{opacity:.4;cursor:default}
+.chip i{width:10px;height:10px;border-radius:3px;display:inline-block;border:1px solid var(--border)}
+.chip .rng{color:var(--text-secondary);font-weight:400}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;padding:4px 10px;font-size:12.5px}
+.seg button[aria-pressed="true"]{background:var(--text-primary);color:var(--surface-1)}
+.cbar select{font-size:12.5px;padding:3px 6px}
+.cbar .sp{flex:1}
+.costform[hidden]{display:none}
+.costform{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:6px}
+.costform input{width:84px;font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:3px 7px}
+.costform .err{color:var(--critical)}
+</style></head>
+<body><div class="viz-root">
+<header><h1 id="title">F-150 Lightning: trips and charges</h1><span class="sub" id="subtitle"></span>
+<div class="controls"><button id="sample" type="button" hidden></button><a id="back" href="./" hidden style="font-weight:600">All trips</a>
+<select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+<label class="rate" id="basebox" hidden title="Trips start from and end at this home; a charge at the other home is part of a trip (saved in journeys.json)">Trips from <select id="base" style="padding:4px 6px"></select></label><span id="rates" style="display:contents"></span><button id="theme" type="button" title="Light / dark">Theme</button></div></header>
+<main id="main"><div class="empty">Loading\u2026</div></main>
+<div class="tip" id="tip"></div>
+</div>
+<script>
+const TILES=/*TILES*/null;   // a map tile URL ({z}/{x}/{y}) when the dashboard was started with --map, else no background
+const KM=0.621371,F=c=>c*9/5+32,$=s=>document.querySelector(s),tip=$('#tip');
+const fmt=(v,d=1)=>v==null||!isFinite(v)?'\u2014':v.toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+const hm=s=>{if(!(s>0))return '\u2014';const mn=Math.round(s/60),h=Math.floor(mn/60),m=mn%60;return h?`${h} h ${m} min`:`${m} min`};
+const dstr=s=>new Date(s*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+const tstr=s=>new Date(s*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const clock=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=v=>typeof v==='number'&&isFinite(v)?v:null;
+const SER=['var(--series-1)','var(--series-2)','var(--series-3)','var(--series-4)'];
+function showTip(e,html){tip.innerHTML=html;tip.style.display='block';const w=tip.offsetWidth,h=tip.offsetHeight;
+  let x=e.clientX+14,y=e.clientY+14;if(x+w>innerWidth-8)x=e.clientX-w-14;if(y+h>innerHeight-8)y=e.clientY-h-14;tip.style.left=x+'px';tip.style.top=y+'px'}
+function hideTip(){tip.style.display='none'}
+function niceMax(v){if(!(v>0))return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));for(const m of[1,1.5,2,2.5,3,4,5,6,8,10])if(m*p>=v)return m*p;return 10*p}
+function ticks(lo,hi,n=4){const s=niceMax((hi-lo)/n),a=[];for(let v=Math.ceil(lo/s)*s;v<=hi+1e-9;v+=s)a.push(+v.toFixed(6));return a}
+const HASH=location.hash.slice(1).split(/[&,;]/).filter(Boolean);   // #light, #dark, #rates=0.13/0/0.48 (home/work/away)
+for(const h of HASH)if(h==='light'||h==='dark')document.documentElement.dataset.theme=h;
+$('#theme').onclick=()=>{const r=document.documentElement,c=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=c==='dark'?'light':'dark'};
+const eff=(km,kwh)=>km>0&&kwh>0?km*KM/kwh:null;
+const stat=(v,u,k)=>`<div class="st"><div class="v">${v}${u?`<span class="u">${u}</span>`:''}</div><div class="k">${k}</div></div>`;
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+
+// ---- rates and costs: a charge's cost is what is known (journeys.json, the charge log, the sample), else its kWh at the rate of its place ----------------
+const rate=k=>num(parseFloat(localStorage.getItem(k)));
+const homeKey=n=>n>1?'rateHome'+n:'rateHome';   // home 1 keeps the plain key; a home without its own rate uses home 1's
+let HOMES=1;
+const RATES={home:n=>rate(homeKey(n||1))??rate('rateHome'),work:()=>rate('rateWork'),away:()=>rate('rateAway')};
+const homeName=n=>HOMES>1?'Home '+(n||1):'Home';
+const placeName=c=>c.place===1?homeName(c.place_n):c.place===2?(c.place_n>1?'Work '+c.place_n:'Work'):c.place===0?'Away':null;
+// The energy a station bills is its own meter's: on AC the truck measures it too (at the charger's input); on DC it only knows what went into the pack, less
+// than was delivered (charging losses, heating or cooling the battery). A DC charge without the kWh billed (Set price) is priced at the station estimate
+// (pack + heater + DC/DC, newer records: "about") or else at the pack's kWh ("at least").
+function costOf(c){if(c.cond)return null;const nb=c.dc===1&&c.kwh_billed==null,est=nb&&c.kwh_est>0,low=nb&&!est;
+  if(c.cost!=null)return {v:c.cost,low:low&&c.cost_src==='price',est:est&&c.cost_src==='price'};
+  const billed=c.kwh_billed??(c.kwh_wall>0&&c.dc!==1?c.kwh_wall:est?c.kwh_est:c.kwh_pack),r=c.place===2?RATES.work():c.place===0?RATES.away():RATES.home(c.place===1?c.place_n:1);
+  return r!=null&&billed>0?{v:billed*r,guess:c.place==null,rate:true,low,est}:null}
+function sumCost(S){let v=0,n=0,g=false,low=false,est=false;for(const c of S){const k=costOf(c);if(k){v+=k.v;n++;g=g||!!k.guess;low=low||!!k.low;est=est||!!k.est}}return n?{v,n,g,low,est}:null}
+const approx=k=>k.low?'\u2265 ':k.est?'\u2248 ':'';
+const costTxt=k=>k?(k.est&&!k.low?'<span title="About: priced at the truck\'s estimate of what the station sent (into the pack, plus the heater and the 12 V converter). Enter the kWh billed with Set price for the exact figure.">\u2248 </span>':'')+(k.low?'<span title="At least: priced at the kWh that went into the pack; the station billed more (losses, heating or cooling the battery). Enter the kWh billed with Set price.">\u2265 </span>':'')+'$'+fmt(k.v,2)+(k.guess?'<span class="muted" title="Place not known: priced at the home rate">?</span>':''):'\u2014';
+const chargeName=c=>c.cond?'Plugged-in conditioning':[c.network,c.name||placeName(c)].filter(Boolean).join(' \u00b7 ')||(c.dc===1?'Fast charge':'Charge');
+const kindDot=c=>`<span class="kind" style="background:${c.dc===1?'var(--series-2)':'var(--text-secondary)'}"></span>`;
+{const r=HASH.find(h=>h.startsWith('rates='));if(r){const v=r.slice(6).split('/');['rateHome','rateWork','rateAway'].forEach((k,i)=>{if(v[i])localStorage.setItem(k,v[i])})}}
+function buildRates(){   // Home (or Home 1, Home 2 ...), Work, Away; rebuilt only when the number of homes changes
+  const box=$('#rates'),want=String(HOMES);if(box.dataset.n===want)return;box.dataset.n=want;
+  const items=[];for(let n=1;n<=HOMES;n++)items.push([homeKey(n),homeName(n),'Electricity price at '+homeName(n).toLowerCase()+', per kWh'+(n>1?' (empty: the same as home 1)':''),'0.13']);
+  items.push(['rateWork','Work','Price at work, per kWh (0 if it is free)','0.00'],['rateAway','Away','Price anywhere else (public chargers), per kWh','0.48']);
+  box.innerHTML=items.map(([k,l,t,ph])=>`<label class="rate" title="${t}">${l} $<input id="${k}" type="number" step="0.01" min="0" placeholder="${ph}"></label>`).join('');
+  for(const [k] of items){const el=document.getElementById(k);el.value=localStorage.getItem(k)||'';el.oninput=()=>{if(el.value==='')localStorage.removeItem(k);else localStorage.setItem(k,el.value);redraw()}}}
+
+// ---- data quality ---------------------------------------------------------------------------------------------------------------------------------------
+const FLAGS=[[1,'power sign unsure'],[2,'power lost mid-record'],[4,'distance disagrees with odometer'],[8,'GPS track cut'],[16,'little power data']];
+function flagList(flags,truncated,west){const out=[];FLAGS.forEach(([b,t])=>{if(flags&b)out.push(t)});if(truncated&&!(flags&2))out.push('cut short');if(west)out.push('start time estimated');return out}
+function flagCell(f,sample,log){if(sample)return '<span class="flag sample" title="Part of the sample trip: made up, not recorded. Remove it with the button at the top.">sample</span>';
+  if(log)return '<span class="muted" title="Entered from your charge log; the time of day is not known">charge log</span>';
+  return f.length?`<span class="flag warn" title="${esc(f.join('; '))}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
+
+// ---- trip names -----------------------------------------------------------------------------------------------------------------------------------------
+function jname(j){if(j.name)return j.name;const t=(j.towns||[]).map(s=>s.split(',')[0]).filter((s,i,a)=>a.indexOf(s)===i);if(t.length)return t.join(' \u00b7 ');
+  const S=j.stops||j.charges||[],oh=S.filter(c=>c.place===1&&c.place_n>1).map(c=>homeName(c.place_n)),st=S.filter(c=>c.name&&c.place!==1).map(c=>c.name.split(',')[0]);
+  const all=[...oh,...st].filter((s,i,a)=>a.indexOf(s)===i);if(all.length)return (oh.length?'':'Via ')+all.join(' \u00b7 ');const n=j.legs_n??j.legs.length;return n>1?`${n} legs, ${fmt(j.km*KM,0)} mi`:`Drive, ${fmt(j.km*KM,1)} mi`}
+const legName=(l,i)=>l.from&&l.to?`${l.from.split(',')[0]} \u2192 ${l.to.split(',')[0]}`:`Leg ${i+1}`;
+
+// ---- the list: the heading (tiles and the two graphs), then every trip and every charge not on a trip, by month ------------------------------------------
+let DATA=null;const OPEN=new Set();
+const MSTATE=(()=>{try{return JSON.parse(localStorage.getItem('months')||'{}')}catch(e){return {}}})();   // key -> true open / false closed
+function monthOpen(key,newest){return key in MSTATE?MSTATE[key]:newest}
+function grouped(tab,rows,ts,sum,cols,rowHtml){if(!rows.length)return '';const by=new Map();
+  for(const r of rows){const t=ts(r),d=new Date((t||0)*1000),k=t?d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'):'undated';if(!by.has(k))by.set(k,[]);by.get(k).push(r)}
+  const months=[...by.keys()],newestYear=(months.find(k=>k!=='undated')||'').slice(0,4);   // rows come newest first; earlier years fold under a row per year
+  let h='',first=true,year=null,yopen=true,ykey='';
+  for(const [k,rs] of by){const key=tab+':'+k,y=k.slice(0,4),older=k!=='undated'&&y!==newestYear;
+    if(older&&y!==year){year=y;ykey=tab+':'+y;yopen=monthOpen(ykey,false);const all=months.filter(m=>m.startsWith(y)).flatMap(m=>by.get(m));
+      h+=`<tr class="mrow yrow${yopen?' open':''}" data-m="${ykey}"><td colspan="${cols}"><span class="caret"></span>${y}<span class="msum">${sum(all)}</span></td></tr>`}
+    if(!older){yopen=true;ykey=''}
+    const open=monthOpen(key,first),yg=ykey?` data-yg="${ykey}"`:'';first=false;
+    const lab=k==='undated'?'No date':new Date(+k.slice(0,4),+k.slice(5)-1,1).toLocaleDateString(undefined,{month:'long',year:'numeric'});
+    h+=`<tr class="mrow${open?' open':''}${ykey?' inyear':''}" data-m="${key}"${yg}${yopen?'':' hidden'}><td colspan="${cols}"><span class="caret"></span>${lab}<span class="msum">${sum(rs)}</span></td></tr>`;
+    h+=rs.map(rowHtml).join('').replace(/<tr class="(row|detail)/g,m=>`<tr data-mg="${key}"${yg}${open&&yopen?'':' hidden'} class="${m.slice(11)}`)}
+  return h}
+const tripStat=j=>{const mi=j.km*KM,net=j.kwh_net;return {j,mi,net,mpk:net>0.05&&mi>0?mi/net:null,whmi:mi>0?net*1000/mi:null,tAvg:j.t_ext_c!=null?F(j.t_ext_c):null}};
+function listSum(rs){const T=rs.filter(i=>i.kind==='trip'),mi=T.reduce((a,j)=>a+j.km*KM,0),kwh=T.reduce((a,j)=>a+(j.kwh_net||0),0);
+  const C=[...rs.filter(i=>i.kind==='charge'&&!i.charge.cond).map(i=>i.charge),...T.flatMap(j=>j.stops)],ck=C.reduce((a,c)=>a+(c.kwh_pack||0),0),k=sumCost(C);
+  return [T.length?`${plural(T.length,'trip')} \u00b7 ${fmt(mi,0)} mi${kwh>0?' \u00b7 '+fmt(mi/kwh,2)+' mi/kWh':''}`:'',C.length?`${plural(C.length,'charge')} \u00b7 ${fmt(ck,0)} kWh${k?' \u00b7 $'+fmt(k.v,2):''}`:''].filter(Boolean).join(' \u00b7 ')}
+function stopsCell(S){if(!S.length)return '<span class="muted">none</span>';const dc=S.filter(c=>c.dc===1).length,ac=S.length-dc,kwh=S.reduce((a,c)=>a+(c.kwh_pack||0),0);
+  return `${[dc?dc+' DC':'',ac?ac+' AC':''].filter(Boolean).join(', ')} \u00b7 ${fmt(kwh,0)} kWh`}
+function list(){
+  document.title='F-150 Lightning: trips and charges';$('#title').textContent='F-150 Lightning: trips and charges';$('#back').hidden=true;$('#range').hidden=false;
+  const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0,I=DATA.filter(i=>!days||(i.start||0)>=since);
+  const T=I.filter(i=>i.kind==='trip'),S=I.filter(i=>i.kind==='charge').map(i=>i.charge),C=[...S.filter(c=>!c.cond),...T.flatMap(j=>j.stops)];
+  const main=$('#main');if(!I.length){main.innerHTML='<div class="card empty">No trips or charges in this range yet.</div>';return}
+  const TS=T.map(tripStat).reverse(),miles=TS.reduce((a,t)=>a+t.mi,0),net=T.reduce((a,j)=>a+(j.kwh_net>0?j.kwh_net:0),0),regen=T.reduce((a,j)=>a+(j.kwh_regen||0),0),out=T.reduce((a,j)=>a+(j.kwh_out||0),0);
+  const drive=T.reduce((a,j)=>a+(j.drive_s||0),0),avg=net>0?miles/net:null,added=C.reduce((a,c)=>a+(c.kwh_pack||0),0),k=sumCost(C);
+  const costKwh=C.filter(c=>costOf(c)).reduce((a,c)=>a+(c.kwh_pack||0),0),perMile=k&&costKwh>0&&avg?k.v/costKwh/avg:RATES.home()!=null&&avg?RATES.home()/avg:null;
+  const tiles=[['Distance',fmt(miles,0),'mi',`${plural(T.length,'trip')}, ${hm(drive)} driving`],['Efficiency',fmt(avg,2),'mi/kWh',net>0?fmt(net*1000/miles,0)+' Wh/mi, all trips':''],
+    ['Energy used',fmt(net,1),'kWh',`net of ${fmt(regen,1)} kWh regen`],['Regen recovered',out>0?fmt(regen/out*100,0):'\u2014','%','of the energy the motors drew'],
+    ['Charged',fmt(added,1),'kWh',`${plural(C.length,'session')} (into the pack)`],['Charging cost',k?approx(k)+'$'+fmt(k.v,2):'\u2014','',k?`${k.n} of ${C.length} sessions priced`:'set the rates at the top'],
+    ['Cost per mile',perMile!=null?'$'+fmt(perMile,3):'\u2014','',perMile!=null?(costKwh>0?'from what charging cost':'at the home rate'):'set the rates at the top']];
+  let h='<div class="tiles">'+tiles.map(([k,v,u,n])=>`<div class="tile"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div><div class="n">${n}</div></div>`).join('')+'</div>';
+  h+=`<div class="grid2"><div class="card"><h2>Efficiency per trip</h2><div class="sub">mi/kWh, oldest left${TS.length>60?`; the newest 60 of ${TS.length} trips`:''}; dashed line is the average over all ${TS.length>60?'the':'these'} miles</div><div id="bars"></div></div>
+    <div class="card"><h2>Consumption vs outside temperature</h2><div class="sub">Wh/mi against the trip's average outside temperature; bigger dot, longer trip</div><div id="scat"></div></div></div>`;
+  h+=`<div class="card"><h2>Trips and charges</h2><div class="sub">Newest first. A trip leaves home and comes back: its legs and the charges on the way. Click a trip for its legs, charge stops and graphs; click a charge (at home, or one not on a trip) to open it here.</div><div class="scroll"><table class="list"><thead><tr>
+    <th>Start</th><th style="text-align:left">Trip</th><th>Distance</th><th>Driving</th><th>mi/kWh</th><th>Used</th><th>Charging</th><th>Battery</th><th>Cost</th><th>Data</th></tr></thead><tbody>`;
+  h+=grouped('list',I,i=>i.start,listSum,10,i=>{
+    if(i.kind==='trip'){const t=tripStat(i),f=flagList(i.flags.reduce((a,b)=>a|b,0),i.truncated,false);
+      return `<tr class="row trip" data-trip="${esc(i.id)}"><td>${tstr(i.start)}</td><td class="nm"><a href="?trip=${encodeURIComponent(i.id)}">${esc(jname(i))}</a>${i.long?'<span class="badge long" title="150 mi or more of driving, or 50 mi with a DC fast charge">long trip</span>':''}${i.open?'<span class="badge" title="The records end with the truck away from home: this trip goes on until it is back">not back home yet</span>':''}<div class="sub" style="margin:0">${plural(i.legs_n,'leg')}${i.charges_n?' \u00b7 '+plural(i.charges_n,'charge'):''}</div></td>
+        <td>${fmt(t.mi,t.mi<10?1:0)} mi</td><td>${hm(i.drive_s)}</td><td><b>${fmt(t.mpk,2)}</b></td><td>${fmt(i.kwh_net,1)} kWh</td><td>${stopsCell(i.stops)}</td>
+        <td>${i.soc_start!=null&&i.soc_end!=null?`${fmt(i.soc_start,0)} \u2192 ${fmt(i.soc_end,0)}%`:'\u2014'}</td><td>${costTxt(sumCost(i.stops))}</td><td>${flagCell(f,i.sample)}</td></tr>`}
+    const c=i.charge,open=OPEN.has(c.id),kwh=c.cond?c.kwh_wall:c.kwh_pack;
+    return `<tr class="row${open?' open':''}" data-id="${esc(c.id)}"><td>${c.log?new Date(c.start*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):tstr(c.start)}</td>
+      <td class="nm">${c.cond?'':kindDot(c)}${esc(chargeName(c))} <span class="muted">${c.cond?'':c.dc===1?'DC':c.dc===0?'AC':''}</span></td><td class="muted">\u2014</td><td class="muted">\u2014</td><td class="muted">\u2014</td><td class="muted">\u2014</td>
+      <td>${hm(c.charge_s||c.duration_s)} \u00b7 ${fmt(kwh,1)} kWh${c.cond?' <span class="muted">from the station</span>':''}</td><td>${c.soc_start!=null?`${fmt(c.soc_start,0)} \u2192 ${fmt(c.soc_end,0)}%`:'\u2014'}</td>
+      <td>${costTxt(costOf(c))}</td><td>${flagCell(flagList(c.flags,c.truncated,false),c.sample,c.log)}</td></tr>
+      <tr class="detail" data-for="${esc(c.id)}"${open?'':' hidden'}><td colspan="10"><div class="cin"></div></td></tr>`});
+  h+='</tbody></table></div></div>';
+  main.innerHTML=h;
+  const byId=Object.fromEntries(S.map(c=>[c.id,c]));
+  const fill=tr=>{const c=byId[tr.dataset.for],el=tr.querySelector('.cin');if(c&&!el.innerHTML)(c.log?logPanel:chargePanel)(el,c,null)};
+  const rowShown=x=>!(x.classList.contains('detail')&&!OPEN.has(x.dataset.for))&&(!x.dataset.mg||main.querySelector(`tr.mrow[data-m="${x.dataset.mg}"]`).classList.contains('open'));
+  main.querySelectorAll('tr.mrow').forEach(r=>r.onclick=()=>{const key=r.dataset.m,open=!r.classList.contains('open');MSTATE[key]=open;localStorage.setItem('months',JSON.stringify(MSTATE));
+    r.classList.toggle('open',open);
+    if(r.classList.contains('yrow'))main.querySelectorAll(`tr[data-yg="${key}"]`).forEach(x=>{x.hidden=!open||(!x.classList.contains('mrow')&&!rowShown(x))});
+    else main.querySelectorAll(`tr[data-mg="${key}"]`).forEach(x=>{x.hidden=!open||!rowShown(x)});
+    main.querySelectorAll('tr.detail:not([hidden])').forEach(fill)});
+  main.querySelectorAll('tr.row.trip').forEach(r=>r.onclick=e=>{if(e.target.tagName!=='A')location.search='?trip='+encodeURIComponent(r.dataset.trip)});
+  main.querySelectorAll('tr.row[data-id]').forEach(r=>r.onclick=()=>{const id=r.dataset.id,d=main.querySelector(`tr.detail[data-for="${CSS.escape(id)}"]`);
+    if(OPEN.has(id)){OPEN.delete(id);d.hidden=true;r.classList.remove('open')}else{OPEN.add(id);d.hidden=false;r.classList.add('open');fill(d)}});
+  main.querySelectorAll('tr.detail:not([hidden])').forEach(fill);
+  barChart($('#bars'),TS.slice(-60),avg);scatter($('#scat'),TS)}
+
+// bars: one per trip, mi/kWh, newest on the right; dashed line = the distance-weighted average
+function barChart(el,T,avg){if(!T.length){el.innerHTML='<div class="empty">No trips in this range</div>';return}const W=el.clientWidth||600,H=230,m={l:40,r:12,t:12,b:34},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  const ymax=niceMax(Math.max(...T.map(t=>t.mpk||0),avg||0)*1.1),Y=v=>m.t+ph-(v/ymax)*ph,slot=pw/T.length,bw=Math.max(4,Math.min(48,slot-2*Math.max(2,slot*.18)));
+  let s=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Efficiency per trip, miles per kWh">`;
+  ticks(0,ymax).forEach(v=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end">${fmt(v,v%1?1:0)}</text>`});
+  T.forEach((t,i)=>{const cx=m.l+slot*(i+.5),x=cx-bw/2;
+    if(t.mpk!=null){const y=Y(t.mpk),h=m.t+ph-y,r=Math.min(4,bw/2,h);
+      s+=`<path d="M${x},${m.t+ph}V${y+r}Q${x},${y} ${x+r},${y}H${x+bw-r}Q${x+bw},${y} ${x+bw},${y+r}V${m.t+ph}Z" fill="var(--series-1)"/>`}
+    if(T.length<=16||i%Math.ceil(T.length/16)===0)s+=`<text x="${cx}" y="${H-m.b+16}" text-anchor="middle">${new Date(t.j.start*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</text>`;
+    s+=`<rect data-i="${i}" x="${m.l+slot*i}" y="${m.t}" width="${slot}" height="${ph}" fill="transparent" style="cursor:pointer"/>`});
+  if(avg){const y=Y(avg);s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${y}" y2="${y}" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="${W-m.r}" y="${y-6}" text-anchor="end" style="fill:var(--text-primary)">average ${fmt(avg,2)}</text>`}
+  s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph}" y2="${m.t+ph}" stroke="var(--text-secondary)"/></svg>`;el.innerHTML=s;
+  el.querySelectorAll('rect[data-i]').forEach(r=>{const t=T[+r.dataset.i];r.onmousemove=e=>showTip(e,`<b>${esc(jname(t.j))}</b><br>${tstr(t.j.start)}<br>${fmt(t.mpk,2)} mi/kWh \u00b7 ${fmt(t.whmi,0)} Wh/mi<br>${fmt(t.mi,1)} mi, ${fmt(t.net,1)} kWh net${t.tAvg!=null?'<br>'+fmt(t.tAvg,0)+' \u00b0F outside':''}`);r.onmouseleave=hideTip;
+    r.onclick=()=>location.search='?trip='+encodeURIComponent(t.j.id)})}
+// scatter: Wh/mi against the average outside temperature; dot area grows with the trip's distance
+function scatter(el,T){const P=T.filter(t=>t.whmi!=null&&t.tAvg!=null&&t.whmi>0);if(!P.length){el.innerHTML='<div class="empty">No trips with an outside temperature yet</div>';return}
+  const W=el.clientWidth||600,H=230,m={l:44,r:14,t:12,b:34},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  let tlo=Math.min(...P.map(p=>p.tAvg)),thi=Math.max(...P.map(p=>p.tAvg));if(thi-tlo<20){const c=(tlo+thi)/2;tlo=c-10;thi=c+10}tlo=Math.floor(tlo/10)*10;thi=Math.ceil(thi/10)*10;
+  const ymax=niceMax(Math.max(...P.map(p=>p.whmi))*1.1),X=v=>m.l+(v-tlo)/(thi-tlo)*pw,Y=v=>m.t+ph-(v/ymax)*ph,maxMi=Math.max(...P.map(p=>p.mi));
+  let s=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Wh per mile against outside temperature">`;
+  ticks(0,ymax).forEach(v=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-8}" y="${Y(v)+4}" text-anchor="end">${fmt(v,0)}</text>`});
+  ticks(tlo,thi,5).forEach(v=>{s+=`<text x="${X(v)}" y="${H-m.b+16}" text-anchor="middle">${fmt(v,0)}\u00b0F</text>`});
+  s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph}" y2="${m.t+ph}" stroke="var(--text-secondary)"/>`;
+  P.forEach((p,i)=>{const r=4+8*Math.sqrt(p.mi/maxMi);s+=`<circle cx="${X(p.tAvg)}" cy="${Y(p.whmi)}" r="${r}" fill="var(--series-1)" fill-opacity=".85" stroke="var(--surface-1)" stroke-width="2"/>
+    <circle data-i="${i}" cx="${X(p.tAvg)}" cy="${Y(p.whmi)}" r="${Math.max(r,12)}" fill="transparent" style="cursor:pointer"/>`});
+  el.innerHTML=s+'</svg>';
+  el.querySelectorAll('circle[data-i]').forEach(c=>{const p=P[+c.dataset.i];c.onmousemove=e=>showTip(e,`<b>${esc(jname(p.j))}</b><br>${tstr(p.j.start)}<br>${fmt(p.whmi,0)} Wh/mi at ${fmt(p.tAvg,0)} \u00b0F<br>${fmt(p.mi,1)} mi`);c.onmouseleave=hideTip;
+    c.onclick=()=>location.search='?trip='+encodeURIComponent(p.j.id)})}
+
+// a charge's cost line, with "Set price": a total for this charge, or a price per kWh, saved in journeys.json
+function costRow(c){const k=costOf(c),kwh=c.kwh_billed??(c.kwh_wall>0?c.kwh_wall:c.dc===1&&c.kwh_est>0?c.kwh_est:c.kwh_pack),per=k&&kwh>0?k.v/kwh:null,mine=c.cost_src==='set'||c.cost_src==='price'||c.billed_set;
+  const how=c.cost_src==='price'?`$${fmt(c.price_kwh,3)}/kWh, set here`:c.cost_src==='set'?'set here':c.cost_src==='log'?'from your charge log':c.cost_src==='sample'?'made up':k&&k.rate?`at your ${c.place===2?'work':c.place===0?'away':placeName(c)?.toLowerCase()||'home'} rate`:'';
+  return `<span class="costv">${k?costTxt(k)+(per&&c.cost_src!=='price'?` <span class="muted">($${fmt(per,2)}/kWh${how?', '+how:''})</span>`:how?` <span class="muted">(${how})</span>`:''):'<span class="muted">not priced: set the rates at the top, or this charge\'s price</span>'}</span>
+    <button type="button" class="chip" data-setcost title="Set what this charge cost, or its price per kWh and the kWh the station billed">${mine?'Change':'Set price'}</button>
+    <div class="costform" hidden><label>Total $<input type="number" step="0.01" min="0" data-f="cost" placeholder="${k?fmt(k.v,2):'0.00'}"></label><span class="muted">or</span>
+      <label>$<input type="number" step="0.001" min="0" data-f="price_kwh" placeholder="0.48"${c.price_kwh!=null?` value="${c.price_kwh}"`:''}> per kWh</label>
+      <label>\u00d7 <input type="number" step="0.01" min="0" data-k="kwh_billed" placeholder="${c.dc===1?(c.kwh_est>0?'\u2248 '+fmt(c.kwh_est,1):'receipt'):fmt(kwh,1)}"${c.billed_set?` value="${c.kwh_billed}"`:''}> kWh billed</label>
+      <button type="button" data-act="save">Save</button>${mine?'<button type="button" data-act="clear" title="Forget what was set here: the rate box prices it again">Clear</button>':''}<button type="button" data-act="cancel">Cancel</button>
+      <span class="muted" style="flex-basis:100%">${c.dc===1?`kWh billed: the station's figure, on its receipt or in its app. The truck measured ${fmt(c.kwh_pack,1)} kWh into the pack; the station delivers more (charging losses, and heating or cooling the battery)${c.kwh_est>0?`: about ${fmt(c.kwh_est,1)} kWh by the truck's readings, so a price per kWh alone uses that`:''}. With only the kWh billed, the rate box prices it.`:`Leave kWh billed empty to use the ${fmt(c.kwh_wall,1)} kWh the truck measured from the station.`}</span><span class="err"></span></div>`}
+function wireCost(el,c){const b=el.querySelector('[data-setcost]');if(!b)return;const f=el.querySelector('.costform'),ins=[...f.querySelectorAll('input[data-f]')],kb=f.querySelector('input[data-k]'),err=f.querySelector('.err');
+  b.onclick=e=>{e.stopPropagation();f.hidden=!f.hidden;if(!f.hidden)ins[0].focus()};
+  ins.forEach(i=>i.oninput=()=>{if(i.value!=='')ins.filter(o=>o!==i).forEach(o=>o.value='')});   // one or the other
+  const send=async body=>{err.textContent='';try{const r=await fetch('api/charge',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify(Object.assign({id:c.id},body))});
+      if(!r.ok)throw new Error((await r.text()).trim());OPEN.add(c.id);load()}catch(x){err.textContent=x.message}};
+  f.onclick=e=>e.stopPropagation();
+  f.querySelector('[data-act="save"]').onclick=()=>{const v={};for(const i of ins)if(i.value!=='')v[i.dataset.f]=parseFloat(i.value);if(kb.value!=='')v.kwh_billed=parseFloat(kb.value);
+    if(!Object.keys(v).length){err.textContent='enter a total, a price per kWh, or the kWh billed';return}if(Object.values(v).some(x=>!(x>=0)))return void(err.textContent='not an amount');
+    if(v.price_kwh!=null&&c.dc===1&&!(v.kwh_billed>0)&&!(c.kwh_est>0)){err.textContent="a DC price needs the kWh the station billed (its receipt or app): the pack's kWh leaves out the losses";kb.focus();return}
+    send(v)};
+  f.querySelector('[data-act="clear"]')?.addEventListener('click',()=>send({cost:null,price_kwh:null,kwh_billed:null}));
+  f.querySelector('[data-act="cancel"]').onclick=()=>{f.hidden=true;err.textContent=''};
+  [...ins,kb].forEach(i=>i.onkeydown=e=>{if(e.key==='Enter')f.querySelector('[data-act="save"]').click();if(e.key==='Escape')f.querySelector('[data-act="cancel"]').click()})}
+// a charge from the charge log: what it has
+function logPanel(el,c){const D=c.detail||{},k=costOf(c),F_=[],h=t=>F_.push(`<div class="h">${t}</div>`),r=(a,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${a}</div><div>${v}</div>`)};
+  h('From your charge log');r('Station',esc(c.name||'')||'\u2014');r('Place',placeName(c));r('Odometer',D.odo_start_km?fmt(D.odo_start_km*KM,1)+' mi':null);r('Battery',`${fmt(c.soc_start,0)} \u2192 ${fmt(c.soc_end,0)}%`);
+  h('Energy');r('Billed by the station',D.kwh_billed!=null?fmt(D.kwh_billed,2)+' kWh':null);r('Into the pack',c.kwh_pack>0?fmt(c.kwh_pack,1)+' kWh':null);
+  r('Lost in charging',c.kwh_wall>0.3&&c.kwh_pack>0&&c.kwh_wall>c.kwh_pack?fmt((c.kwh_wall-c.kwh_pack)/c.kwh_wall*100,1)+'%':null);
+  h('Time and cost');r('Charging',hm(c.charge_s));r('Average power',c.avg_kw>0?fmt(c.avg_kw,1)+' kW':null);r('Price',D.price_kwh!=null?'$'+fmt(D.price_kwh,2)+' / kWh':null);r('Paid',costRow(c));
+  el.innerHTML=`<div class="facts" style="max-width:620px">${F_.join('')}</div>`;wireCost(el,c)}
+
+// ---- one trip: its legs and the charges on the way, the readings to compare, the route, the battery ------------------------------------------------------
+function detail(j){
+  document.title=jname(j);$('#title').textContent=jname(j);const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),same=dstr(j.start)===dstr(j.end);
+  $('#subtitle').textContent=(same?`${dstr(j.start)} \u00b7 ${tm(j.start)} to ${tm(j.end)}`:`${tstr(j.start)} to ${tstr(j.end)}`)+(j.open?' \u00b7 not back home yet':'');
+  $('#back').hidden=false;$('#range').hidden=true;
+  const dcs=j.charges.filter(c=>c.dc===1),legs=j.legs,byId=Object.fromEntries([...legs.map((l,i)=>[l.id,['leg',l,i]]),...j.charges.map((c,i)=>[c.id,['charge',c,i]])]);
+  const tiles=[[fmt(j.km*KM,0),'mi','Distance'],[hm(j.drive_s),'','Driving'],[fmt(eff(j.km_legs,j.kwh_legs),2),'mi/kWh','Efficiency'],[fmt(j.kwh_net,0),'kWh','Used while driving'],
+    [String(j.fast_charges),'',`Fast charge${j.fast_charges===1?'':'s'}${j.fast_charges?', '+hm(j.fast_s):''}`]];
+  const ck=j.charges.filter(c=>!c.cond).reduce((a,c)=>a+(c.kwh_pack||0),0),k=sumCost(j.charges);
+  if(j.charges.length)tiles.push([fmt(ck,0),'kWh',`Charged, ${plural(j.charges.length,'session')}`]);
+  if(k)tiles.push([approx(k)+'$'+fmt(k.v,2),'',k.n<j.charges.length?`Charging cost, ${k.n} of ${j.charges.length} priced`:'Charging cost']);
+  let rows='';
+  for(const [kind,id] of j.order){const e=byId[id];if(!e)continue;
+    if(e[0]==='leg'){const l=e[1],i=e[2],e2=eff(l.km,l.kwh_net),clim=l.kwh_heater!=null&&l.kwh_net>0?l.kwh_heater/l.kwh_net*100:null,
+        mph=l.drive_s>0?l.km*KM/(l.drive_s/3600):null,t=l.t_ext_avg_c??l.t_ext_start_c;
+      rows+=`<div class="leg open-able" data-key="L${i}" role="button" tabindex="0" aria-expanded="false" title="Show this leg over time and its details"><div><div class="nm"><span class="caret">\u25b6</span>${esc(legName(l,i))}</div><div class="sub">${fmt(l.km*KM,0)} mi \u00b7 ${hm(l.drive_s)}</div></div>
+        <div class="spark" data-leg="${i}"></div>${stat(fmt(e2,2),'','mi/kWh')}${stat(fmt(mph,0),'mph','Average')}
+        ${stat(l.soc_start!=null&&l.soc_end!=null?`${fmt(l.soc_start,0)} \u2192 ${fmt(l.soc_end,0)}`:'\u2014','%','Battery')}
+        ${stat(fmt(clim,0),'%','Heater','The coolant heater\'s share of the energy used')}${stat(fmt(l.kwh_regen,1),'kWh','Regen')}${stat(t!=null?fmt(F(t),0):'\u2014','\u00b0F','Outside')}</div><div class="cpanel" data-key="L${i}" hidden></div>`}
+    else{const c=e[1],kwh=c.dc===1?c.kwh_pack:(c.kwh_wall??c.kwh_pack);
+      rows+=`<button type="button" class="stop" data-key="C${e[2]}" aria-expanded="false" title="Show this charge's curve and details"><span class="caret">\u25b6</span><span class="dot" style="background:${c.dc===1?'var(--series-2)':'var(--text-secondary)'}"></span><span class="who">${esc(chargeName(c))}
+        <span class="muted">${c.dc===1?'DC':c.dc===0?'AC':''}</span></span><span class="nums"><span>${c.soc_start!=null?fmt(c.soc_start,0):'?'} \u2192 ${c.soc_end!=null?fmt(c.soc_end,0):'?'}%</span>
+        <span>${hm(c.duration_s)}</span><span>${fmt(kwh,0)} kWh</span>${c.dc===1?`<span>${fmt(c.peak_kw,0)} kW peak</span>`:''}${costOf(c)?`<span>${costTxt(costOf(c))}</span>`:''}</span></button><div class="cpanel" data-key="C${e[2]}" hidden></div>`}}
+  $('#main').innerHTML=(j.sample?`<div class="note">A made-up sample, to show what a trip with charge stops looks like: the towns, networks and prices are invented. <b>Remove sample</b> at the top deletes it.</div>`:'')+`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
+    <div class="card" style="margin-bottom:16px"><h2>The legs</h2><div class="sub">Each leg: mi/kWh along the drive (over 2-minute stretches), dashed = the leg's average. Between them, the charge stops. Click a leg or a stop to see it over time, with its details and its own compare chart.</div>${rows}</div>
+    <div class="card" style="margin-bottom:16px"><h2>Compare over the trip</h2><div class="sub">Pick the readings to see together${legs.length>1?', across all the legs (the dashed lines are the stops between them)':''}, or plot one against another.</div><div class="tcmp cmp"></div></div>
+    <div class="grid2"><div class="card"><h2>Route</h2><div class="sub">${TILES?'The GPS track over OpenStreetMap; dots are charge stops. The map pictures are downloaded from the map server, which sees the area shown (your track itself stays here).':'The GPS track; dots are charge stops. No map background (start the dashboard with --map osm for one): nothing about the route is sent anywhere.'}</div><div class="map"></div></div>
+      <div class="card"><h2>Battery over the trip</h2><div class="legend"><span><i style="background:var(--series-2);opacity:.25"></i>Charging</span></div><div class="tl"></div></div></div>
+    ${dcs.length?`<div class="card"><h2>Fast charging: power by battery %</h2><div class="sub">kW into the pack at each battery %, one line per stop.</div><div class="cc"></div>
+      <div class="ccards">${dcs.map((c,i)=>{const k=costOf(c),per=k&&c.kwh_pack>0?k.v/c.kwh_pack:null;return `<div class="ccard" data-open="C${j.charges.indexOf(c)}" title="Show this charge's curve and details" style="border-left-color:${SER[i%4]}"><div class="t">${esc(c.network?c.network+' \u00b7 ':'')}<span class="muted">${esc(c.name||'Stop '+(i+1))}</span></div>
+        <div class="row"><span><b>${fmt(c.soc_start,0)} \u2192 ${fmt(c.soc_end,0)}</b>%</span><span><b>${hm(c.duration_s)}</b></span><span><b>${fmt(c.kwh_pack,0)}</b> kWh</span><span><b>${fmt(c.peak_kw,0)}</b> kW peak</span></div>
+        <div class="row"><span><b>${fmt(c.avg_kw,0)}</b> kW avg</span>${k?`<span><b>${costTxt(k)}</b> \u00b7 $${fmt(per,2)}/kWh</span>`:''}</div></div>`}).join('')}</div></div>`:''}`;
+  document.querySelectorAll('.spark').forEach(el=>spark(el,legs[+el.dataset.leg]));
+  driveCompare($('.tcmp'),legs,'drive',j);drawMap($('.map'),j);timeline($('.tl'),j);if(dcs.length)chargeCurves($('.cc'),dcs);
+  // one leg or stop open at a time; a click on the open one closes it; a fast-charge card below always opens its stop (and scrolls to it). The page's address names it.
+  const item=key=>key[0]==='L'?legs[+key.slice(1)]:j.charges[+key.slice(1)];
+  const open=(key,scroll)=>{const was=document.querySelector(`[data-key="${key}"][aria-expanded]`)?.getAttribute('aria-expanded')==='true',want=scroll||!was;
+    document.querySelectorAll('[data-key][aria-expanded]').forEach(b=>{const k=b.dataset.key,on=want&&k===key,p=document.querySelector(`.cpanel[data-key="${k}"]`);
+      if(on===(b.getAttribute('aria-expanded')==='true')&&!(on&&!p.innerHTML))return;
+      b.setAttribute('aria-expanded',on);p.hidden=!on;if(on){if(k[0]==='L')legPanel(p,item(k),+k.slice(1),j);else chargePanel(p,item(k),j)}else p.innerHTML=''});
+    if(want&&scroll)document.querySelector(`[data-key="${key}"][aria-expanded]`)?.scrollIntoView({behavior:'smooth',block:'start'});
+    const u=new URL(location.href);u.searchParams.delete('charge');u.searchParams.delete('leg');if(want)u.searchParams.set(key[0]==='L'?'leg':'charge',item(key).id);history.replaceState(null,'',u)};
+  document.querySelectorAll('[data-key][aria-expanded]').forEach(b=>{b.onclick=()=>open(b.dataset.key,false);if(b.tagName!=='BUTTON')b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(b.dataset.key,false)}}});
+  document.querySelectorAll('.ccard[data-open]').forEach(cd=>cd.onclick=()=>open(cd.dataset.open,true));
+  const q=new URLSearchParams(location.search),wl=legs.findIndex(l=>l.id===q.get('leg')),wc=j.charges.findIndex(c=>c.id===q.get('charge'));
+  if(wl>=0)open('L'+wl,false);else if(wc>=0)open('C'+wc,false);
+}
+
+// ---- one charge stop, opened: what happened over the session (power, battery %, pack temperature on one time axis) and its other readings ----------------
+function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
+  const jeff=j?eff(j.km_legs,j.kwh_legs):null,kwh=c.kwh_pack,ck=costOf(c),per=ck&&kwh>0?ck.v/kwh:null,tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+  const F_=[];const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
+  h(c.cond?'Plugged in, not charging':'Session');if(c.cond)r('What',"keeping the battery warm, or warming it and the cabin for a departure time");r('Time',`${tm(c.start)} to ${tm(c.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Plugged in',hm(c.duration_s));
+  if(c.charge_s>0&&Math.abs(c.charge_s-(c.duration_s||0))>90)r('Charging',hm(c.charge_s));if(D.precond_s>0)r('Preconditioning',hm(D.precond_s));
+  r('Ended',{target:'at the target',unplugged:'unplugged',ended:'ended',shutdown:'the Pi switched off',held:'went quiet (truck asleep)'}[c.end_reason]||esc(c.end_reason||''));
+  h('Battery');r('Battery',`${pair(c.soc_start,c.soc_end,'%')}${D.soc_target?` <span class="muted">(target ${fmt(D.soc_target,0)}%)</span>`:''}`);
+  r('Into the pack',kwh!=null?fmt(kwh,1)+' kWh':null);
+  if(dc&&!c.cond)r('From the station',c.kwh_billed!=null?`${fmt(c.kwh_billed,1)} kWh billed`+(kwh>0?` <span class="muted">(${fmt(kwh/c.kwh_billed*100,0)}% reached the pack)</span>`:''):c.est?`\u2248 ${fmt(c.est.kwh,1)} kWh <span class="muted">estimated: enter the kWh billed with Set price for the station's figure</span>`:'<span class="muted">not measured on DC: enter the kWh billed with Set price</span>');
+  if(dc&&c.est){const E=c.est;r('Estimate',`${fmt(E.pack,1)} into the pack + ${fmt(E.heater,2)} heater + ${fmt(E.dcdc,2)} 12 V converter = ${fmt(E.kwh,1)} kWh`+(E.cool?' <span class="muted">(the battery was cooled too: the A/C compressor isn\'t read yet, so this is low)</span>':'')+(c.kwh_billed>0?` <span class="muted">(${fmt(E.kwh/c.kwh_billed*100,0)}% of the bill)</span>`:''));
+    if(E.req)r('Asked of the station',`${fmt(E.req,1)} kWh <span class="muted">(pack voltage \u00d7 the amps the truck requested: the most it could have sent${E.req<E.kwh?'; less than the estimate, so the request is not the whole draw':''})</span>`)}
+  if(!dc)r('From the station',c.kwh_wall!=null?fmt(c.kwh_wall,1)+' kWh'+(kwh>0&&c.kwh_wall>0?` <span class="muted">(${fmt(kwh/c.kwh_wall*100,0)}% reached the pack)</span>`:''):null);
+  if(kwh>0&&jeff)r('Range added',`about ${fmt(kwh*jeff,0)} mi <span class="muted">at this trip's ${fmt(jeff,2)} mi/kWh</span>`);
+  r('Pack temperature',D.t_pack_start_c!=null||D.t_pack_end_c!=null?pair(te(D.t_pack_start_c),te(D.t_pack_end_c),' \u00b0F')+(D.t_pack_max_c!=null?` <span class="muted">(warmest ${fmt(F(D.t_pack_max_c),0)})</span>`:''):null);
+  r('Outside',D.t_ext_start_c!=null?pair(te(D.t_ext_start_c),te(D.t_ext_end_c),' \u00b0F'):null);
+  h('Power');r('Average / peak',`${fmt(c.avg_kw,1)} / ${fmt(c.peak_kw,1)} kW`);
+  if(dc)r('Power started to taper at',D.taper_soc!=null?fmt(D.taper_soc,0)+'%':null);
+  else{r('Onboard chargers',D.chargers!=null?String(D.chargers):null);r('Station',D.evse_v_avg?fmt(D.evse_v_avg,0)+' V':null);r('Amps, average / max',D.evse_a_max?`${D.evse_a_avg?fmt(D.evse_a_avg,0):'\u2014'} / ${fmt(D.evse_a_max,0)} A`:null);r('Station offered',D.evse_offer_a?fmt(D.evse_offer_a,0)+' A':null)}
+  h('Where');r('Station',esc([c.network,D.title||c.name].filter(Boolean).join(' \u00b7 '))||null);r('Address',D.address?esc(D.address):null);r('Fast-charge plugs',D.dc_plugs!=null?String(D.dc_plugs):null);
+  r('Place',placeName(c));
+  if(!c.cond)r('Cost',costRow(c));
+  h('Checks');r('Truck energy counter',D.kwh_by_counter!=null?fmt(D.kwh_by_counter,1)+' kWh'+(kwh>0.5?` <span class="muted">(bridge ${fmt(kwh,1)} kWh into the pack)</span>`:''):null);
+  r('Lowest module voltage',D.cell_v_min!=null?fmt(D.cell_v_min,3)+' V':null);r('Module SOC spread at end',D.soc_spread_end!=null?fmt(D.soc_spread_end,2)+'%':null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
+  {const f=flagList(c.flags,c.truncated,D.wall_est);r('Data',c.sample?'<span class="muted">made up (sample)</span>':f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
+  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the session</h3><div class="sub">${S.length>2?'One time axis: power into the pack, the battery %, the pack temperature. Dashed: estimated while the truck gave no readings.':''}</div><div class="cser"></div>${dc&&c.curve.length>2?'<h3 style="margin-top:12px">Power by battery %</h3><div class="c1"></div>':''}</div></div><div class="cmp"></div>`;
+  if(S.length>2)timeChart(el.querySelector('.cser'),S,c.start,[
+      {get:q=>q[1],name:'Power',u:'kW into the pack',c:'var(--series-2)',zero:true,area:true,tip:q=>fmt(q[1],1)+' kW'},
+      {get:q=>q[2],name:'Battery',u:'%',c:'var(--series-1)',pct:true,ref:D.soc_target?{v:D.soc_target,label:'target '+fmt(D.soc_target,0)+'%'}:null,tip:q=>'battery '+fmt(q[2],0)+'%'},
+      {get:q=>q[3]==null?null:F(q[3]),name:'Pack temperature',u:'\u00b0F',c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[3]),0)+' \u00b0F'}],q=>q[4]);else el.querySelector('.cser').innerHTML='<div class="sub">No curve for this charge.</div>';
+  if(dc&&c.curve.length>2)chargeCurves(el.querySelector('.c1'),[c],230,'var(--series-2)');
+  chargeCompare(el.querySelector('.cmp'),c);wireCost(el,c)}
+// ---- one leg, opened: the drive over time (power, speed, elevation, heater with the battery's mode shaded, battery %, pack and outside temperature) and its readings
+function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
+  const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),mi=l.km*KM,e2=eff(l.km,l.kwh_net),F_=[];
+  const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
+  h('Drive');r('Time',`${tm(l.start)} to ${tm(l.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Distance',fmt(mi,1)+' mi');
+  r('Moving / total',`${hm(D.moving_s??l.drive_s)} / ${hm(l.duration_s)}`);r('Average speed',l.drive_s>0?fmt(mi/(l.drive_s/3600),0)+' mph <span class="muted">while moving</span>':null);
+  r('Top speed',l.max_kph!=null?fmt(l.max_kph*KM,0)+' mph':null);r('Over 65 mph',D.fast_s>0?hm(D.fast_s):null);
+  r('Climb / descent',l.climb_m!=null?`${fmt(l.climb_m*3.28084,0)} / ${D.descent_m!=null?fmt(D.descent_m*3.28084,0):'\u2014'} ft`:null);
+  h('Energy');r('Efficiency',e2!=null?`${fmt(e2,2)} mi/kWh <span class="muted">(${fmt(l.kwh_net*1000/mi,0)} Wh/mi)</span>`:null);
+  r('Used, net',fmt(l.kwh_net,1)+' kWh'+(D.kwh_out!=null?` <span class="muted">(${fmt(D.kwh_out,1)} drawn, ${fmt(l.kwh_regen,1)} back from regen)</span>`:''));
+  r('Regen',l.kwh_regen!=null&&D.kwh_out>0?`${fmt(l.kwh_regen,1)} kWh <span class="muted">(${fmt(l.kwh_regen/D.kwh_out*100,0)}% of what the motors drew)</span>`:null);
+  r('Coolant heater',l.kwh_heater!=null?(l.kwh_heater<0.005?'off':`${fmt(l.kwh_heater,2)} kWh`+(l.kwh_net>0.1?` <span class="muted">(${fmt(l.kwh_heater/l.kwh_net*100,0)}% of the energy used)</span>`:'')):null);
+  r('Battery mode',D.heat_s>0||D.cool_s>0?[D.heat_s>0?'heating '+hm(D.heat_s):'',D.cool_s>0?'cooling '+hm(D.cool_s):''].filter(Boolean).join(', '):D.heat_s===0&&D.cool_s===0?'neither heating nor cooling':null);
+  r('Used while stopped',D.kwh_stopped>0.05?fmt(D.kwh_stopped,2)+' kWh':null);r('Peak power / regen',D.peak_kw!=null?`${fmt(D.peak_kw,0)} / ${D.peak_regen_kw!=null?fmt(Math.abs(D.peak_regen_kw),0):'\u2014'} kW`:null);
+  h('Battery');r('Battery',pair(l.soc_start,l.soc_end,'%'));r('Remaining',D.kwh_remaining_start!=null?pair(D.kwh_remaining_start,D.kwh_remaining_end,' kWh'):null);
+  r("Truck's range estimate",D.range_start_km!=null?pair(D.range_start_km*KM,D.range_end_km!=null?D.range_end_km*KM:null,' mi'):null);
+  r('Pack temperature',D.t_pack_start_c!=null||D.t_pack_end_c!=null?pair(te(D.t_pack_start_c),te(D.t_pack_end_c),' \u00b0F')+(D.t_pack_max_c!=null?` <span class="muted">(warmest ${fmt(F(D.t_pack_max_c),0)})</span>`:''):null);
+  r('Outside',l.t_ext_start_c!=null?pair(te(l.t_ext_start_c),te(D.t_ext_end_c),' \u00b0F')+(l.t_ext_avg_c!=null?` <span class="muted">(average ${fmt(F(l.t_ext_avg_c),0)})</span>`:''):null);
+  r('Lowest module voltage',D.cell_v_min!=null?fmt(D.cell_v_min,3)+' V':null);r('Widest module gap',D.cell_delta_max_mv!=null?fmt(D.cell_delta_max_mv,0)+' mV':null);
+  r('Module SOC spread at end',D.soc_spread_end!=null?fmt(D.soc_spread_end,2)+'%':null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
+  // the bridge's own measurements against the truck's: distance (speed x time) against the odometer, net kWh against the drop in "energy remaining"
+  // (no yardstick when the pack warmed or cooled 14 F or more: the truck's reading rises as a cold pack warms)
+  const odo=D.odo_start_km!=null&&D.odo_end_km!=null?(D.odo_end_km-D.odo_start_km)*KM:null,cnt=D.kwh_remaining_start!=null&&D.kwh_remaining_end!=null?D.kwh_remaining_start-D.kwh_remaining_end:null;
+  const warm=D.t_pack_start_c!=null&&D.t_pack_end_c!=null&&Math.abs(D.t_pack_end_c-D.t_pack_start_c)>=8,pc=v=>(v>0?'+':'')+fmt(v*100,1)+'%';
+  h('Checks');r('Odometer',odo!=null?`${fmt(odo,1)} mi`+(odo>0.5?` <span class="muted">(bridge ${pc((mi-odo)/odo)})</span>`:''):null);
+  r('Truck energy counter',cnt!=null?`${fmt(cnt,1)} kWh used `+(warm?'<span class="muted" title="The pack warmed or cooled 14 \u00b0F or more: the truck\'s reading rises as a cold pack warms, so it is no yardstick">(n/a: pack temperature changed)</span>':cnt>0.3?`<span class="muted">(bridge ${pc((l.kwh_net-cnt)/cnt)})</span>`:''):null);
+  {const f=flagList(l.flags,l.truncated,D.wall_est);r('Data',f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(power readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
+  const has=k=>S.filter(q=>q[k]!=null).length>1,span=(k,f=x=>x)=>{const v=S.map(q=>q[k]).filter(x=>x!=null).map(f);return v.length?Math.max(...v)-Math.min(...v):0};
+  const thm=S.some(q=>q[6]>=0.5||q[7]>=0.5),P=[{get:q=>q[1],name:'Power',u:'kW \u00b7 above 0 drawn, below 0 regen',c:'var(--series-1)',neg:'var(--regen)',signed:true,area:true,tip:q=>q[1]<0?fmt(-q[1],1)+' kW regen':fmt(q[1],1)+' kW drawn'}];
+  if(has(2))P.push({get:q=>q[2]==null?null:q[2]*KM,name:'Speed',u:'mph',c:'var(--series-1)',zero:true,tip:q=>fmt(q[2]*KM,0)+' mph'});
+  if(has(3)&&span(3)*3.28084>=15)P.push({get:q=>q[3]==null?null:q[3]*3.28084,name:'Elevation',u:'ft',c:'var(--text-secondary)',area:true,tip:q=>fmt(q[3]*3.28084,0)+' ft'});
+  if(S.some(q=>q[5]>0.05)||thm)P.push({get:q=>q[5],name:'Coolant heater',u:'kW'+(thm?' \u00b7 shaded: battery mode HEAT (red) or cooling (teal)':''),c:'var(--heater)',zero:true,area:true,min:1,
+    shade:q=>q[6]>=0.5?'var(--heater)':q[7]>=0.5?'var(--cool)':null,tip:q=>(q[5]>0.05?'heater '+fmt(q[5],1)+' kW':'')+(q[6]>=0.5?' \u00b7 battery mode HEAT':q[7]>=0.5?' \u00b7 battery cooling':'')});
+  if(has(8))P.push({get:q=>q[8],name:'Battery',u:'%',c:'var(--series-1)',pct:true,tip:q=>'battery '+fmt(q[8],0)+'%'});
+  if(has(9))P.push({get:q=>q[9]==null?null:F(q[9]),name:'Pack temperature',u:'\u00b0F',c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[9]),0)+' \u00b0F'});
+  if(has(4)&&span(4,F)>=2)P.push({get:q=>q[4]==null?null:F(q[4]),name:'Outside',u:'\u00b0F',c:'var(--series-4)',tip:q=>fmt(F(q[4]),0)+' \u00b0F outside'});
+  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the leg</h3><div class="sub">${S.length>2?'One time axis for all the readings; hover for the values at a moment.':''}</div><div class="cser"></div></div></div><div class="cmp"></div>`;
+  if(S.length>2){timeChart(el.querySelector('.cser'),S,l.start,P,q=>q[10]);driveCompare(el.querySelector('.cmp'),[l],'drive',null)}else el.querySelector('.cser').innerHTML='<div class="sub">No profile for this leg: recorded before the bridge kept one.</div>'}
+// Small multiples on one time axis (seconds into the record), one panel per reading, with one crosshair and tooltip across them. P: {get, name, u, c (colour),
+// zero (from 0) | signed (0 in the middle, neg colour below) | pct (0..100 at most), area, min (smallest top of the scale), ref {v, label}, shade (q -> colour), tip}.
+// est(q): the point was estimated (drawn dashed).
+function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},pw=W-m.l-m.r,PH=P.length>4?78:96,GAP=30,tmax=Math.max(60,S[S.length-1][0]),X=t=>m.l+t/tmax*pw;
+  const H=P.length*(PH+GAP)+22,step=[300,600,900,1200,1800,3600,7200].find(s=>tmax/s<=7)||7200,tl=s=>{const mn=Math.round(s/60);return mn<60?mn+' min':Math.floor(mn/60)+' h'+(mn%60?' '+mn%60:'')};
+  const gaps=S.slice(1).map((q,i)=>q[0]-S[i][0]).sort((a,b)=>a-b),gapmin=Math.max(45,3*(gaps[Math.floor(gaps.length/2)]||10)),id='t'+Math.random().toString(36).slice(2,8);
+  let s='<defs>';
+  P.forEach((p,k)=>{const top=k*(PH+GAP)+14,v=S.map(p.get).filter(x=>x!=null);let lo=Math.min(...v),hi=Math.max(...v);
+    if(p.signed){hi=niceMax(Math.max(hi,1)*1.05);lo=lo<0?-niceMax(-lo*1.1):0}else if(p.zero){lo=0;hi=niceMax(Math.max(hi,p.min||1)*1.05)}
+    else{const pad=Math.max((hi-lo)*.15,p.pct?3:2);lo=Math.floor(lo-pad);hi=Math.ceil(hi+pad);if(p.pct){lo=Math.max(0,lo);hi=Math.min(100,hi)}}
+    Object.assign(p,{top,lo,hi,Y:x=>top+(hi-x)/(hi-lo||1)*PH});
+    if(p.signed)s+=`<clipPath id="${id}a${k}"><rect x="0" y="0" width="${W}" height="${p.Y(0)}"/></clipPath><clipPath id="${id}b${k}"><rect x="0" y="${p.Y(0)}" width="${W}" height="${H}"/></clipPath>`});
+  s+='</defs>';
+  P.forEach((p,k)=>{const{top,lo,hi,Y}=p,base=Y(Math.max(lo,0)),brk=n=>n&&S[n][0]-S[n-1][0]>gapmin;
+    if(p.shade){let run=null;const fl=()=>{if(run)s+=`<rect x="${X(run.a).toFixed(1)}" y="${top}" width="${Math.max(.5,X(run.b)-X(run.a)).toFixed(1)}" height="${PH}" fill="${run.c}" fill-opacity=".2"/>`;run=null};
+      for(let n=1;n<S.length;n++){const c=brk(n)?null:p.shade(S[n]);if(run&&(c!==run.c||S[n-1][0]!==run.b))fl();if(c){if(!run)run={a:S[n-1][0],b:S[n][0],c};else run.b=S[n][0]}}fl()}
+    ticks(lo,hi,2).forEach(t=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(t)+4}" text-anchor="end">${fmt(t,0)}</text>`});
+    s+=`<text x="${m.l}" y="${top-4}" style="fill:var(--text-primary);font-weight:600">${p.name}<tspan style="fill:var(--text-secondary);font-weight:400"> ${p.u}</tspan></text>`;
+    if(p.ref&&p.ref.v>=lo&&p.ref.v<=hi)s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(p.ref.v)}" y2="${Y(p.ref.v)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/><text x="${W-m.r}" y="${Y(p.ref.v)-4}" text-anchor="end">${p.ref.label}</text>`;
+    let solid='',dash='',area='',run=[];
+    for(let n=1;n<S.length;n++){const a=S[n-1],b=S[n],va=p.get(a),vb=p.get(b);if(va==null||vb==null||brk(n))continue;const seg=`M${X(a[0]).toFixed(1)},${Y(va).toFixed(1)}L${X(b[0]).toFixed(1)},${Y(vb).toFixed(1)}`;
+      if(est&&est(a)&&est(b))dash+=seg;else solid+=seg}
+    if(p.area){const fl=()=>{if(run.length>1)area+=`M${X(run[0][0]).toFixed(1)},${base}`+run.map(q=>`L${X(q[0]).toFixed(1)},${Y(p.get(q)).toFixed(1)}`).join('')+`L${X(run[run.length-1][0]).toFixed(1)},${base}Z`;run=[]};
+      S.forEach((q,n)=>{if(p.get(q)==null||brk(n))fl();if(p.get(q)!=null)run.push(q)});fl()}   // one shape per stretch with readings (a shape per step left seams)
+    const draw=(clip,c,op)=>(area?`<path d="${area}" fill="${c}" fill-opacity="${op}"${clip}/>`:'')+`<path d="${solid}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${clip}/>`+(dash?`<path d="${dash}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="5 5"${clip}/>`:'');
+    s+=p.signed?draw(` clip-path="url(#${id}a${k})"`,p.c,.18)+draw(` clip-path="url(#${id}b${k})"`,p.neg,.25):draw('',p.c,p.c==='var(--text-secondary)'?.12:.18);
+    s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${base}" y2="${base}" stroke="var(--text-secondary)"/><circle class="dot" data-k="${k}" r="4" fill="${p.c}" stroke="var(--surface-0)" stroke-width="2" visibility="hidden"/>`});
+  for(let t=0;t<=tmax;t+=step)s+=`<text x="${Math.min(X(t),W-m.r-18)}" y="${H-4}" text-anchor="${t?'middle':'start'}">${t?tl(t):'0'}</text>`;
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Readings over time">${s}<line class="xh" y1="8" y2="${H-20}" stroke="var(--text-secondary)" visibility="hidden"/><rect class="hit" x="${m.l}" y="0" width="${pw}" height="${H-18}" fill="transparent"/></svg>`;
+  const svg=el.querySelector('svg'),xh=svg.querySelector('.xh'),dots=[...svg.querySelectorAll('.dot')];
+  svg.querySelector('.hit').onmousemove=e=>{const r=svg.getBoundingClientRect(),t=((e.clientX-r.left)*W/r.width-m.l)/pw*tmax;let b=S[0];for(const q of S)if(Math.abs(q[0]-t)<Math.abs(b[0]-t))b=q;
+    xh.setAttribute('x1',X(b[0]));xh.setAttribute('x2',X(b[0]));xh.setAttribute('visibility','visible');
+    dots.forEach(d=>{const p=P[+d.dataset.k],v=p.get(b);if(v==null){d.setAttribute('visibility','hidden');return}d.setAttribute('cx',X(b[0]));d.setAttribute('cy',p.Y(v));d.setAttribute('fill',p.signed&&v<0?p.neg:p.c);d.setAttribute('visibility','visible')});
+    const lines=P.map(p=>p.get(b)!=null||p.shade?p.tip(b):'').filter(Boolean);
+    showTip(e,`<b>${new Date((start+b[0])*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})} \u00b7 ${b[0]?tl(b[0]):'0'} in</b>${est&&est(b)?' <span class="muted">(estimated)</span>':''}<br>${lines.join('<br>')}`)};
+  svg.querySelector('.hit').onmouseleave=()=>{xh.setAttribute('visibility','hidden');dots.forEach(d=>d.setAttribute('visibility','hidden'));hideTip()}}
+
+
+// ---- compare: one chart for the readings you pick --------------------------------------------------------------------------------------------------------
+// "Over distance" / "Over time": up to four readings on one plot, each line scaled to its own range (shown on its button), so their shapes line up; no
+// second axis. "Against each other": one reading across, one up, a dot per reading and the average up at each step across. A reading keeps its colour while
+// it is picked (slots 1-4 in the order picked). The choice is kept per kind (drive, charge) in this browser.
+const DRIVE_M=[{k:'kw',name:'Power',u:'kW',d:0,zero:true},{k:'mph',name:'Speed',u:'mph',d:0,zero:true},{k:'eff',name:'Efficiency',u:'mi/kWh',d:2,zero:true,robust:true,note:'over 2-minute stretches; the scale leaves out the briefest highs and lows'},
+  {k:'ft',name:'Elevation',u:'ft',d:0},{k:'tf',name:'Outside',u:'\u00b0F',d:0},{k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},
+  {k:'rem',name:'Energy remaining',u:'kWh',d:1,note:"the truck's reading at the start of each leg, less what the bridge measured used since"},{k:'used',name:'Energy used',u:'kWh',d:1,zero:true},
+  {k:'tp',name:'Pack temperature',u:'\u00b0F',d:0}];
+const DRIVE_P=[{name:'Speed vs efficiency',mode:'xy',x:'mph',y:'eff'},{name:'Efficiency and elevation',mode:'line',sel:['eff','ft']},{name:'Efficiency and outside temperature',mode:'line',sel:['eff','tf']},
+  {name:'Battery % vs energy remaining',mode:'xy',x:'rem',y:'soc'},{name:'Power and speed',mode:'line',sel:['kw','mph']},{name:'Pack temperature and heater',mode:'line',sel:['tp','htr']}];
+const CHARGE_M=[{k:'kw',name:'Power',u:'kW into the pack',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},{k:'kwh',name:'Energy added',u:'kWh',d:1,zero:true},{k:'tp',name:'Pack temperature',u:'\u00b0F',d:0},
+  {k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true}];
+const CHARGE_P=[{name:'Charge speed vs battery %',mode:'xy',x:'soc',y:'kw'},{name:'Charge speed vs pack temperature',mode:'xy',x:'tp',y:'kw'},{name:'Power, battery % and pack temperature',mode:'line',sel:['kw','soc','tp']},
+  {name:'Energy added vs battery %',mode:'xy',x:'soc',y:'kwh'}];
+// the drive readings of legs, one row per point: miles from the start of the first leg given, the trip's energy used so far, mi/kWh over 2 minutes
+function driveRows(legs){const rows=[];let mi0=0,used0=0;
+  legs.forEach((l,i)=>{const S=(l.detail||{}).series||[],rs=(l.detail||{}).kwh_remaining_start;let mi=0,win=[];const part=[];
+    S.forEach((q,n)=>{const dtt=n?q[0]-S[n-1][0]:0,ok=dtt>0&&dtt<=120&&q[2]!=null;
+      if(ok){mi+=q[2]*KM*dtt/3600;win.push([q[0],q[2]*KM*dtt/3600,(q[1]||0)*dtt/3600])}else if(n)win=[];
+      while(win.length&&q[0]-win[0][0]>120)win.shift();
+      const wm=win.reduce((a,w)=>a+w[1],0),wk=win.reduce((a,w)=>a+w[2],0),u=q[11];
+      part.push({seg:i,t:l.start+q[0],mi,kw:q[1],mph:q[2]!=null?q[2]*KM:null,eff:wk>0.03&&wm>0.05&&win.length>=3?Math.min(6,wm/wk):null,ft:q[3]!=null?q[3]*3.28084:null,
+        tf:q[4]!=null?F(q[4]):null,htr:q[5],soc:q[8],tp:q[9]!=null?F(q[9]):null,used:u!=null?used0+u:null,rem:rs!=null&&u!=null?rs-u:null,est:q[10]})});
+    const sc=mi>0.05&&l.km>0?l.km*KM/mi:1;part.forEach(r=>{r.mi=mi0+r.mi*sc;rows.push(r)});   // the integrated speed, scaled to the leg's distance
+    mi0+=l.km>0?l.km*KM:mi;used0+=l.kwh_net||0});
+  return rows}
+function chargeRows(c){return ((c.detail||{}).series||[]).map(q=>({seg:0,t:c.start+q[0],kw:q[1],soc:q[2],tp:q[3]!=null?F(q[3]):null,est:q[4],kwh:q[5],htr:q[6]}))}
+const CMP={};
+// cfg: {kind, rows, metrics, presets, xs: [{k, name, fmt, tickfmt}], marks(xk) -> [{x, label}], spans(xk) -> [[a, b]], when(row)}
+function compare(el,cfg){const M=cfg.metrics.filter(m=>cfg.rows.filter(r=>r[m.k]!=null).length>2),has=k=>M.some(m=>m.k===k),P=cfg.presets.filter(p=>p.mode==='xy'?has(p.x)&&has(p.y):p.sel.every(has));
+  if(M.length<2||cfg.rows.length<3){el.innerHTML='';return}
+  let st=CMP[cfg.kind];if(!st){try{st=JSON.parse(localStorage.getItem('cmp:'+cfg.kind)||'null')}catch(e){st=null}}
+  const fromPreset=p=>({mode:p.mode,slots:p.mode==='line'?[...p.sel,null,null,null,null].slice(0,4):[],x:p.x||M[0].k,y:p.y||M[1].k,xk:st?.xk||cfg.xs[0].k,preset:p.name,slotsKeep:null});
+  if(!st)st=P.length?fromPreset(P[0]):{mode:'line',slots:[M[0].k,M[1].k,null,null],x:M[0].k,y:M[1].k,xk:cfg.xs[0].k};
+  if(!cfg.xs.some(x=>x.k===st.xk))st.xk=cfg.xs[0].k;
+  const save=()=>{CMP[cfg.kind]=st;localStorage.setItem('cmp:'+cfg.kind,JSON.stringify(st))};
+  const metric=k=>M.find(m=>m.k===k),range=m=>{const v=cfg.rows.map(r=>r[m.k]).filter(x=>x!=null).sort((a,b)=>a-b);let lo=v[0],hi=v[v.length-1];
+    if(m.robust&&v.length>20){lo=v[Math.floor(v.length*.02)];hi=v[Math.ceil(v.length*.98)-1]}   // a few spikes (a short stretch downhill) would flatten the rest
+    if(m.zero&&lo>-0.05*Math.abs(hi))lo=0;if(hi-lo<1e-6){lo-=1;hi+=1}return [lo,hi]};
+  function ui(){const sel=st.slots.map(k=>k&&has(k)?k:null),xsSel=cfg.xs.find(x=>x.k===st.xk),opt=k=>M.map(m=>`<option value="${m.k}"${m.k===k?' selected':''}>${m.name}</option>`).join('');
+    const pres=P.map(p=>`<button type="button" class="chip" data-p="${esc(p.name)}" aria-pressed="${st.preset===p.name}">${esc(p.name)}</button>`).join('');
+    let ctl='';
+    if(st.mode==='line'){const n=sel.filter(Boolean).length;
+      ctl=M.map(m=>{const i=sel.indexOf(m.k),[lo,hi]=range(m);return `<button type="button" class="chip" data-m="${m.k}" aria-pressed="${i>=0}"${i<0&&n>=4?' disabled title="Four at a time: take one off first"':''}><i style="background:${i>=0?SER[i]:'transparent'}"></i>${m.name} <span class="rng">${fmt(lo,m.d)}\u2013${fmt(hi,m.d)} ${m.u}</span></button>`}).join('');
+      if(cfg.xs.length>1)ctl+=`<span class="sp"></span><span class="lab">Across</span><span class="seg">${cfg.xs.map(x=>`<button type="button" data-x="${x.k}" aria-pressed="${x.k===st.xk}">${x.name}</button>`).join('')}</span>`}
+    else ctl=`<label class="lab">Across <select data-a="x">${opt(st.x)}</select></label><label class="lab">Up <select data-a="y">${opt(st.y)}</select></label><button type="button" class="chip" data-swap="1" title="Swap across and up">\u21c4 swap</button>`;
+    el.innerHTML=`<div class="cbar"><span class="lab">Compare</span>${pres}<span class="sp"></span><span class="seg"><button type="button" data-mode="line" aria-pressed="${st.mode==='line'}">Over ${st.mode==='line'?xsSel.name.toLowerCase():cfg.xs[0].name.toLowerCase()}</button><button type="button" data-mode="xy" aria-pressed="${st.mode==='xy'}">Against each other</button></span></div>
+      <div class="cbar">${ctl}</div><div class="csvg"></div><div class="sub cnote" style="margin-top:4px"></div>`;
+    el.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{st=fromPreset(P.find(p=>p.name===b.dataset.p));st.xk=st.xk||cfg.xs[0].k;save();ui()});
+    el.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{if(st.mode===b.dataset.mode)return;st.mode=b.dataset.mode;st.preset=null;if(st.mode==='line'&&!st.slots.some(Boolean))st.slots=[st.y,st.x,null,null];save();ui()});
+    el.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const k=b.dataset.m,i=st.slots.indexOf(k);if(i>=0){if(st.slots.filter(Boolean).length<=1)return;st.slots[i]=null}else{const f=st.slots.indexOf(null);if(f<0)return;st.slots[f]=k}st.preset=null;save();ui()});
+    el.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{st.xk=b.dataset.x;save();ui()});
+    el.querySelectorAll('select[data-a]').forEach(s=>s.onchange=()=>{st[s.dataset.a]=s.value;st.preset=null;save();ui()});
+    el.querySelectorAll('[data-swap]').forEach(b=>b.onclick=()=>{[st.x,st.y]=[st.y,st.x];st.preset=null;save();ui()});
+    if(st.mode==='line')lines(el.querySelector('.csvg'),el.querySelector('.cnote'),sel,xsSel);else dots(el.querySelector('.csvg'),el.querySelector('.cnote'),metric(st.x)||M[0],metric(st.y)||M[1])}
+  const tipRows=(r,first)=>{const pick=first.filter(Boolean);return [...pick.map((k,i)=>{const m=metric(k);return r[k]!=null?`<span style="color:${SER[st.slots.indexOf(k)]??'inherit'}">\u25cf</span> ${m.name} <b>${fmt(r[k],m.d)}</b> ${m.u}`:''}),
+    ...M.filter(m=>!pick.includes(m.k)&&r[m.k]!=null).map(m=>`<span class="muted">${m.name} ${fmt(r[m.k],m.d)} ${m.u}</span>`)].filter(Boolean).join('<br>')};
+  function lines(box,note,sel,xs){const R=cfg.rows.filter(r=>r[xs.k]!=null),W=box.clientWidth||700,H=290,m={l:14,r:14,t:12,b:30},pw=W-m.l-m.r,ph=H-m.t-m.b;
+    const x0=Math.min(...R.map(r=>r[xs.k])),x1=Math.max(...R.map(r=>r[xs.k])),X=v=>m.l+(v-x0)/((x1-x0)||1)*pw;
+    const steps=R.slice(1).map((r,i)=>r[xs.k]-R[i][xs.k]).filter(v=>v>0).sort((a,b)=>a-b),gapx=3*(steps[Math.floor(steps.length/2)]||1);
+    const brk=n=>n&&(R[n].seg!==R[n-1].seg||R[n][xs.k]-R[n-1][xs.k]>Math.max(gapx,xs.k==='t'?180:0.5));
+    let s='';for(const f of [0,.25,.5,.75,1])s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph*(1-f)}" y2="${m.t+ph*(1-f)}" stroke="var(--grid)"/>`;
+    (cfg.spans?cfg.spans(xs.k):[]).forEach(([a,b])=>{s+=`<rect x="${X(a).toFixed(1)}" y="${m.t}" width="${Math.max(1,X(b)-X(a)).toFixed(1)}" height="${ph}" fill="var(--series-2)" opacity=".14"/>`});
+    (cfg.marks?cfg.marks(xs.k):[]).forEach(mk=>{const x=X(mk.x);s+=`<line x1="${x}" x2="${x}" y1="${m.t}" y2="${m.t+ph}" stroke="var(--text-secondary)" stroke-dasharray="3 4"/><text x="${x+4}" y="${m.t+12}">${esc(mk.label)}</text>`});
+    xs.ticks(x0,x1).forEach(v=>{s+=`<text x="${X(v)}" y="${H-8}" text-anchor="middle">${xs.tick(v)}</text>`});
+    s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph}" y2="${m.t+ph}" stroke="var(--text-secondary)"/>`;
+    const Ys={};sel.forEach((k,i)=>{if(!k)return;const mt=metric(k),[lo,hi]=range(mt),Y=v=>m.t+ph-(Math.max(lo,Math.min(hi,v))-lo)/(hi-lo)*ph;Ys[k]=Y;let d='';
+      R.forEach((r,n)=>{if(r[k]==null)return;d+=(!d||brk(n)||R[n-1][k]==null?'M':'L')+X(r[xs.k]).toFixed(1)+','+Y(r[k]).toFixed(1)});
+      s+=`<path d="${d}" fill="none" stroke="${SER[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`});
+    sel.forEach((k,i)=>{if(k)s+=`<circle class="dot" data-k="${k}" r="4" fill="${SER[i]}" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`});
+    box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Readings compared over ${xs.name.toLowerCase()}">${s}<line class="xh" y1="${m.t}" y2="${m.t+ph}" stroke="var(--text-secondary)" visibility="hidden"/><rect class="hit" x="${m.l}" y="0" width="${pw}" height="${H-20}" fill="transparent"/></svg>`;
+    const notes=sel.filter(Boolean).map(metric).filter(mt=>mt.note).map(mt=>`${mt.name}: ${mt.note}.`);
+    note.textContent=`Each line is scaled to its own range (on its button above, low to high), so the shapes can be compared; hover for the values. Pick up to four.${notes.length?' '+notes.join(' '):''}`;
+    const svg=box.querySelector('svg'),xh=svg.querySelector('.xh'),dts=[...svg.querySelectorAll('.dot')];
+    svg.querySelector('.hit').onmousemove=e=>{const b=svg.getBoundingClientRect(),v=x0+((e.clientX-b.left)*W/b.width-m.l)/pw*(x1-x0);let lo=0,hi=R.length-1;while(hi-lo>1){const md=(lo+hi)>>1;if(R[md][xs.k]<v)lo=md;else hi=md}
+      const r=Math.abs(R[lo][xs.k]-v)<Math.abs(R[hi][xs.k]-v)?R[lo]:R[hi],x=X(r[xs.k]);xh.setAttribute('x1',x);xh.setAttribute('x2',x);xh.setAttribute('visibility','visible');
+      dts.forEach(d=>{const k=d.dataset.k;if(r[k]==null){d.setAttribute('visibility','hidden');return}d.setAttribute('cx',x);d.setAttribute('cy',Ys[k](r[k]));d.setAttribute('visibility','visible')});
+      showTip(e,`<b>${cfg.when(r)}</b><br>${tipRows(r,sel)}`)};
+    svg.querySelector('.hit').onmouseleave=()=>{hideTip();xh.setAttribute('visibility','hidden');dts.forEach(d=>d.setAttribute('visibility','hidden'))}}
+  function dots(box,note,mx,my){const R=cfg.rows.filter(r=>r[mx.k]!=null&&r[my.k]!=null),W=box.clientWidth||700,H=300,m={l:48,r:14,t:14,b:40},pw=W-m.l-m.r,ph=H-m.t-m.b;
+    if(R.length<3){box.innerHTML='<div class="empty">Not enough readings with both</div>';note.textContent='';return}
+    const span=(m_,vals)=>{let lo=Math.min(...vals),hi=Math.max(...vals);if(m_.zero&&lo>=0)lo=0;if(hi-lo<1e-6){lo-=1;hi+=1}const t=ticks(lo,hi,5),s=t.length>1?t[1]-t[0]:1;return [Math.floor(lo/s)*s,Math.ceil(hi/s)*s]};
+    const [xa,xb]=span(mx,R.map(r=>r[mx.k])),[ya,yb]=span(my,R.map(r=>r[my.k])),X=v=>m.l+(v-xa)/(xb-xa)*pw,Y=v=>m.t+ph-(v-ya)/(yb-ya)*ph;
+    let s='';ticks(ya,yb,4).forEach(v=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${fmt(v,Math.abs(yb-ya)<5?1:0)}</text>`});
+    ticks(xa,xb,6).forEach(v=>{s+=`<text x="${X(v)}" y="${H-m.b+16}" text-anchor="middle">${fmt(v,Math.abs(xb-xa)<5?1:0)}</text>`});
+    s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${m.t+ph}" y2="${m.t+ph}" stroke="var(--text-secondary)"/><text x="${m.l+pw/2}" y="${H-4}" text-anchor="middle" style="fill:var(--text-primary)">${mx.name} <tspan style="fill:var(--text-secondary)">${mx.u}</tspan></text>
+      <text x="12" y="${m.t+ph/2}" transform="rotate(-90 12 ${m.t+ph/2})" text-anchor="middle" style="fill:var(--text-primary)">${my.name} <tspan style="fill:var(--text-secondary)">${my.u}</tspan></text>`;
+    const r0=R.length>600?2:R.length>200?2.6:3.4,op=R.length>600?.3:R.length>200?.45:.7;
+    s+=R.map(r=>`<circle cx="${X(r[mx.k]).toFixed(1)}" cy="${Y(r[my.k]).toFixed(1)}" r="${r0}" fill="var(--series-1)" fill-opacity="${op}"/>`).join('');
+    const NB=Math.min(24,Math.max(6,Math.round(R.length/12))),bins=Array.from({length:NB},()=>[0,0,0]),xl=Math.min(...R.map(r=>r[mx.k])),xr=Math.max(...R.map(r=>r[mx.k]));   // the average up, per step across
+    R.forEach(r=>{const b=Math.min(NB-1,Math.floor((r[mx.k]-xl)/((xr-xl)||1)*NB));bins[b][0]+=r[my.k];bins[b][1]++;bins[b][2]+=r[mx.k]});
+    let d='';bins.forEach(b=>{if(b[1]>=3)d+=(d?'L':'M')+X(b[2]/b[1]).toFixed(1)+','+Y(b[0]/b[1]).toFixed(1);});
+    if(d)s+=`<path d="${d}" fill="none" stroke="var(--surface-1)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/><path d="${d}" fill="none" stroke="var(--text-primary)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    s+=`<circle class="hl" r="5" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`;
+    box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(my.name)} against ${esc(mx.name)}">${s}<rect class="hit" x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="transparent"/></svg>`;
+    note.textContent=`Each dot is one reading; the solid line is the average ${my.name.toLowerCase()} at each step of ${mx.name.toLowerCase()}.${[mx,my].filter(q=>q.note).map(q=>' '+q.name+': '+q.note+'.').join('')}`;
+    const svg=box.querySelector('svg'),hl=svg.querySelector('.hl');
+    svg.querySelector('.hit').onmousemove=e=>{const b=svg.getBoundingClientRect(),px=(e.clientX-b.left)*W/b.width,py=(e.clientY-b.top)*H/b.height;let best=null,bd=1e9;
+      for(const r of R){const dd=(X(r[mx.k])-px)**2+(Y(r[my.k])-py)**2;if(dd<bd){bd=dd;best=r}}
+      if(!best||bd>900){hl.setAttribute('visibility','hidden');hideTip();return}
+      hl.setAttribute('cx',X(best[mx.k]));hl.setAttribute('cy',Y(best[my.k]));hl.setAttribute('visibility','visible');
+      showTip(e,`<b>${cfg.when(best)}</b><br>${mx.name} <b>${fmt(best[mx.k],mx.d)}</b> ${mx.u}<br>${my.name} <b>${fmt(best[my.k],my.d)}</b> ${my.u}`)};
+    svg.querySelector('.hit').onmouseleave=()=>{hl.setAttribute('visibility','hidden');hideTip()}}
+  ui()}
+// axes for compare: miles, or clock time (a step of minutes or hours that gives about six labels)
+const X_MI={k:'mi',name:'Distance',ticks:(a,b)=>ticks(a,b,6),tick:v=>fmt(v,0)+' mi'};
+const X_T={k:'t',name:'Time',ticks:(a,b)=>{const st=[300,600,900,1800,3600,7200,10800,21600,43200,86400].find(s=>(b-a)/s<=6)||86400,o=new Date(a*1000).getTimezoneOffset()*60,out=[];
+  for(let v=Math.ceil((a-o)/st)*st+o;v<=b;v+=st)out.push(v);return out},tick:v=>clock(v)};
+function driveCompare(el,legs,kind,j){const R=driveRows(legs),multi=legs.length>1;
+  const between=i=>{if(!j)return 'stop';const a=legs[i-1],b=legs[i],c=j.charges.filter(c=>c.start>=a.end-60&&c.end<=b.start+60);return c.length?(c.some(x=>x.dc===1)?'DC charge':'charge'):'stop'};
+  compare(el,{kind,rows:R,metrics:DRIVE_M,presets:DRIVE_P,xs:[X_MI,X_T],when:r=>`${clock(r.t)} \u00b7 ${fmt(r.mi,1)} mi${multi?' \u00b7 leg '+(r.seg+1):''}`,
+    marks:xk=>multi&&xk==='mi'?legs.slice(1).map((l,i)=>({x:xk==='mi'?R.find(r=>r.seg===i+1)?.mi:l.start,label:between(i+1)})).filter(m=>m.x!=null):[],
+    spans:xk=>xk==='t'&&j?j.charging:[]})}
+function chargeCompare(el,c){compare(el,{kind:'charge',rows:chargeRows(c),metrics:CHARGE_M,presets:CHARGE_P,xs:[X_T],
+  when:r=>`${clock(r.t)} \u00b7 ${hm(r.t-c.start)||'0 min'} in${r.est?' (estimated)':''}`})}
+
+function spark(el,l){const P=l.eff||[];const W=el.clientWidth||360,H=120,m={l:24,r:6,t:8,b:8},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  if(P.length<3){el.innerHTML='<div class="muted" style="font-size:12.5px">No profile for this leg.</div>';return}
+  const avg=eff(l.km,l.kwh_net),ys=P.map(p=>p[1]).sort((a,b)=>a-b),hi=Math.max(3,Math.ceil(ys[Math.floor(ys.length*.98)])),lo=Math.min(1,Math.floor(ys[0]));
+  const T=P[P.length-1][0]||1,X=t=>m.l+t/T*pw,Y=v=>m.t+ph-(Math.min(v,hi)-lo)/(hi-lo)*ph;
+  let d='',prev=null;for(const p of P){d+=(prev==null||p[0]-prev>150?'M':'L')+X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1);prev=p[0]}
+  const g=ticks(lo,hi,2).map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}${avg?`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(avg)}" y2="${Y(avg)}" stroke="var(--text-secondary)" stroke-dasharray="5 4" stroke-width="1.5"/>`:''}
+    <path d="${d}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/><line class="x" y1="${m.t}" y2="${H-m.b}" stroke="var(--text-secondary)" stroke-width="1" visibility="hidden"/></svg>`;
+  const svg=el.querySelector('svg'),xl=svg.querySelector('.x');
+  svg.onmousemove=e=>{const r=svg.getBoundingClientRect(),t=(e.clientX-r.left)*W/r.width;let b=P[0];for(const p of P)if(Math.abs(X(p[0])-t)<Math.abs(X(b[0])-t))b=p;
+    xl.setAttribute('x1',X(b[0]));xl.setAttribute('x2',X(b[0]));xl.setAttribute('visibility','visible');showTip(e,`${hm(b[0])} into the leg<br><b>${fmt(b[1],2)}</b> mi/kWh<br><span class="muted">leg average ${fmt(avg,2)}</span>`)};
+  svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
+
+const merc=(lat,lon)=>{const t=Math.sin(Math.max(-85,Math.min(85,lat))*Math.PI/180);return [(lon+180)/360,.5-Math.log((1+t)/(1-t))/(4*Math.PI)]};
+function drawMap(el,j){const R=j.route.filter(r=>r.pts.length>1);const W=el.clientWidth||560;
+  const all=[...R.flatMap(r=>r.pts),...j.charges.filter(c=>c.pos).map(c=>c.pos)];
+  if(all.length<2){el.innerHTML='<div class="empty">No GPS track for this trip (recorded with include_track=0).</div>';return}
+  // Web Mercator (what map tiles use), in world units 0..1; y grows downwards
+  const M=all.map(p=>merc(p[0],p[1]));let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;for(const [x,y] of M){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  const pad=40,dx=Math.max(x1-x0,1e-9),dy=Math.max(y1-y0,1e-9);
+  let H=Math.round(Math.max(260,Math.min(560,(W-2*pad)*dy/dx+2*pad))),s=Math.min((W-2*pad)/dx,(H-2*pad)/dy),z=0;   // as tall as the route's shape needs
+  if(TILES){z=Math.max(2,Math.min(16,Math.floor(Math.log2(s/256))));s=256*2**z;H=Math.round(Math.max(340,Math.min(Math.max(H,340),dy*s+2*pad+120)))}   // whole zoom levels: tiles are drawn at their own size
+  const cx=(x0+x1)/2,cy=(y0+y1)/2,P=p=>{const m=merc(p[0],p[1]);return [W/2+(m[0]-cx)*s,H/2+(m[1]-cy)*s]};
+  let tiles='';
+  if(TILES){const n=2**z,a=Math.floor((cx-W/2/s)*n),b=Math.floor((cx+W/2/s)*n),c=Math.max(0,Math.floor((cy-H/2/s)*n)),d=Math.min(n-1,Math.floor((cy+H/2/s)*n));
+    for(let tx=a;tx<=b;tx++)for(let ty=c;ty<=d;ty++){const url=TILES.replace('{z}',z).replace('{x}',((tx%n)+n)%n).replace('{y}',ty);
+      tiles+=`<image href="${esc(url)}" x="${(W/2+(tx/n-cx)*s).toFixed(1)}" y="${(H/2+(ty/n-cy)*s).toFixed(1)}" width="256.5" height="256.5" preserveAspectRatio="none"/>`}
+    tiles=`<g class="tiles">${tiles}</g>`}
+  const path=pts=>pts.map((p,i)=>(i?'L':'M')+P(p).map(v=>v.toFixed(1)).join(',')).join('');
+  const lines=(TILES?R.map(r=>`<path d="${path(r.pts)}" fill="none" stroke="var(--surface-1)" stroke-width="${r.leg==null?4:7}" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>`).join(''):'')+
+    R.map(r=>`<path d="${path(r.pts)}" fill="none" stroke="var(--series-1)" stroke-width="${r.leg==null?1.5:3.5}" stroke-linejoin="round" stroke-linecap="round" opacity="${r.leg==null?.55:1}"/>`).join('');
+  const first=R.length?R[0].pts[0]:null,last=R.length?R[R.length-1].pts[R[R.length-1].pts.length-1]:null;
+  const ends=[[first,j.from,'Start'],[last,j.to,'End']].filter(e=>e[0]).map(([p,n,w])=>{const [x,y]=P(p);return `<circle cx="${x}" cy="${y}" r="5" fill="var(--surface-1)" stroke="var(--text-primary)" stroke-width="2"/>
+    <text x="${x+9}" y="${y+4}" style="fill:var(--text-primary);font-weight:600">${esc(n||w)}</text>`}).join('');
+  const near=(x,y)=>[first,last].some(p=>p&&Math.hypot(P(p)[0]-x,P(p)[1]-y)<24);   // a stop at the start or the end: the end's label names it already
+  const dots=j.charges.filter(c=>c.pos).map((c,i)=>{const [x,y]=P(c.pos),quiet=near(x,y);const lab=esc(c.network?c.network+' \u00b7 '+(c.name||'').split(',')[0]:(c.name||'Charge').split(',')[0]);const left=x>W*.6;
+    return `<g class="cd" data-i="${j.charges.indexOf(c)}"><circle cx="${x}" cy="${y}" r="14" fill="transparent"/><circle cx="${x}" cy="${y}" r="7" fill="${c.dc===1?'var(--series-2)':'var(--text-secondary)'}" stroke="var(--surface-1)" stroke-width="2"/>
+      ${quiet?'':`<text x="${left?x-12:x+12}" y="${y+4}" text-anchor="${left?'end':'start'}" style="fill:var(--text-primary);font-weight:600;paint-order:stroke;stroke:var(--surface-1);stroke-width:4px">${lab}</text>`}</g>`}).join('');
+  const credit=TILES?`<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"><text x="${W-6}" y="${H-7}" text-anchor="end" style="font-size:11px;fill:var(--text-primary);paint-order:stroke;stroke:var(--surface-1);stroke-width:4px">\u00a9 OpenStreetMap contributors</text></a>`:'';
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" style="overflow:hidden;border-radius:8px">${tiles}${lines}${ends}${dots}${credit}</svg>`;
+  el.querySelectorAll('.cd').forEach(g=>{const c=j.charges[+g.dataset.i];g.onmousemove=e=>showTip(e,`<b>${esc(c.network?c.network+' \u00b7 ':'')}${esc(c.name||'Charge')}</b><br>${tstr(c.start)}<br>${fmt(c.soc_start,0)} \u2192 ${fmt(c.soc_end,0)}% in ${hm(c.duration_s)}`);g.onmouseleave=hideTip})}
+
+function timeline(el,j){const T=j.timeline,t0=j.start,span=(j.end-t0)||1,W=el.clientWidth||560,m={l:40,r:10},pw=W-m.l-m.r,PH=150,GAP=40;
+  const X=t=>m.l+(t-t0)/span*pw,hrs=span/3600,xt=ticks(0,hrs,Math.min(8,Math.max(3,Math.round(pw/90))));
+  const temps=T.filter(p=>p[2]!=null).map(p=>F(p[2]));const tlo=temps.length?Math.floor(Math.min(...temps)/10)*10:30,thi=temps.length?Math.ceil(Math.max(...temps)/10)*10:110;
+  const panels=[{k:1,lab:'Battery %',lo:0,hi:100,f:v=>v,col:'var(--series-1)'},{k:2,lab:'Pack temperature \u00b0F',lo:tlo,hi:Math.max(thi,tlo+10),f:F,col:'var(--series-2)'}];
+  let out='';const top=i=>20+i*(PH+GAP);
+  panels.forEach((P,i)=>{const y0=top(i),Y=v=>y0+PH-(v-P.lo)/(P.hi-P.lo)*PH;
+    out+=`<text x="${m.l}" y="${y0-7}" style="fill:var(--text-primary);font-weight:600">${P.lab}</text>`;
+    out+=j.charging.map(c=>`<rect x="${X(c[0])}" y="${y0}" width="${Math.max(1,X(c[1])-X(c[0]))}" height="${PH}" fill="var(--series-2)" opacity=".18"/>`).join('');
+    out+=ticks(P.lo,P.hi,4).map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
+    let d='',prev=null;for(const p of T){if(p[P.k]==null)continue;d+=(prev==null||p[0]-prev>1800?'M':'L')+X(p[0]).toFixed(1)+','+Y(P.f(p[P.k])).toFixed(1);prev=p[0]}
+    out+=`<path d="${d}" fill="none" stroke="${P.col}" stroke-width="2" stroke-linejoin="round"/>`;
+    out+=xt.map(h=>`<text x="${X(t0+h*3600)}" y="${y0+PH+15}" text-anchor="middle">${h}</text>`).join('')});
+  const H=top(2)-GAP+34;out+=`<text x="${m.l+pw/2}" y="${H-4}" text-anchor="middle">Hours since the start</text><line class="x" y1="20" y2="${top(1)+PH}" stroke="var(--text-secondary)" visibility="hidden"/>`;
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}">${out}</svg>`;
+  const svg=el.querySelector('svg'),xl=svg.querySelector('.x');if(!T.length)return;
+  svg.onmousemove=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width;let b=T[0];for(const p of T)if(Math.abs(X(p[0])-x)<Math.abs(X(b[0])-x))b=p;
+    const ch=j.charging.some(c=>b[0]>=c[0]&&b[0]<=c[1]);xl.setAttribute('x1',X(b[0]));xl.setAttribute('x2',X(b[0]));xl.setAttribute('visibility','visible');
+    showTip(e,`${tstr(b[0])}${ch?' \u00b7 charging':''}<br>Battery <b>${b[1]!=null?fmt(b[1],0)+'%':'\u2014'}</b><br>Pack <b>${b[2]!=null?fmt(F(b[2]),0)+' \u00b0F':'\u2014'}</b>`)};
+  svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
+
+function chargeCurves(el,C,H=320,col=null){const SC=i=>col||SER[i%4];const W=el.clientWidth||900,m={l:46,r:14,t:12,b:40},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  const kmax=niceMax(Math.max(50,...C.flatMap(c=>c.curve.map(p=>p[1])))),X=s=>m.l+s/100*pw,Y=v=>m.t+ph-Math.max(0,v)/kmax*ph;
+  let out=ticks(0,kmax,5).map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
+  out+=[0,10,20,30,40,50,60,70,80,90,100].map(s=>`<text x="${X(s)}" y="${H-m.b+16}" text-anchor="middle">${s}</text>`).join('');
+  out+=`<text x="${m.l+pw/2}" y="${H-4}" text-anchor="middle">Battery %</text><text x="12" y="${m.t+ph/2}" transform="rotate(-90 12 ${m.t+ph/2})" text-anchor="middle">kW</text>`;
+  C.forEach((c,i)=>{const d=c.curve.map((p,k)=>(k?'L':'M')+X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join('');
+    out+=`<path d="${d}" fill="none" stroke="${SC(i)}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`});
+  out+=`<line class="x" y1="${m.t}" y2="${m.t+ph}" stroke="var(--text-secondary)" visibility="hidden"/>`;
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}">${out}</svg>`;
+  const svg=el.querySelector('svg'),xl=svg.querySelector('.x');
+  svg.onmousemove=e=>{const r=svg.getBoundingClientRect(),s=((e.clientX-r.left)*W/r.width-m.l)/pw*100;if(s<0||s>100){hideTip();return}
+    const rows=C.map((c,i)=>{let b=null;for(const p of c.curve)if(b==null||Math.abs(p[0]-s)<Math.abs(b[0]-s))b=p;return b&&Math.abs(b[0]-s)<=2?`<span style="color:${SC(i)}">\u25cf</span> ${esc(c.network||'')} ${esc((c.name||'Stop '+(i+1)).split(',')[0])}: <b>${fmt(b[1],0)} kW</b>`:null}).filter(Boolean);
+    xl.setAttribute('x1',X(s));xl.setAttribute('x2',X(s));xl.setAttribute('visibility','visible');showTip(e,`<b>${fmt(s,0)}%</b><br>${rows.join('<br>')||'<span class="muted">no stop at this %</span>'}`)};
+  svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
+
+
+// ---- loading ---------------------------------------------------------------------------------------------------------------------------------------------
+let VIEW=null;   // the trip shown (its page), or null: the list
+function sampleButton(){const has=DATA.some(i=>i.sample),b=$('#sample');
+  b.hidden=false;b.textContent=has?'Remove sample':'Add a sample trip';b.title=has?'Delete the made-up sample (its trips and charges); your own records are not touched':'Adds a made-up road trip with charge stops';
+  b.onclick=async()=>{if(has&&!confirm('Delete the sample trip? Only its made-up records go; your own are not touched.'))return;
+    await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:has?'remove':'add'})});
+    if(has&&VIEW&&VIEW.sample)location.search='';else load()}}
+function redraw(){if(VIEW)detail(VIEW);else if(DATA)list()}
+async function load(){const id=new URLSearchParams(location.search).get('trip');
+  try{const r=await fetch('api/trips',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);DATA=await r.json();
+    HOMES=Math.max(1,...DATA.flatMap(i=>i.kind==='trip'?i.stops:[i.charge]).filter(c=>c.place===1).map(c=>c.place_n||1));buildRates();sampleButton();
+    try{const st=await (await fetch('api/settings',{cache:'no-store'})).json(),sel=$('#base');$('#basebox').hidden=HOMES<2;
+      sel.innerHTML=Array.from({length:Math.max(HOMES,st.base_home)},(_,i)=>`<option value="${i+1}"${i+1===st.base_home?' selected':''}>${homeName(i+1)}</option>`).join('')}catch(e){}
+    const n=DATA.filter(i=>i.kind==='trip').length;
+    if(id){const q=await fetch('api/trip?id='+encodeURIComponent(id),{cache:'no-store'});if(!q.ok)throw new Error('no such trip (it may have been regrouped: go back to all trips)');VIEW=await q.json();detail(VIEW)}
+    else{VIEW=null;$('#subtitle').textContent=`${plural(n,'trip')} \u00b7 ${plural(DATA.length-n,'charge')} not on a trip \u00b7 updated ${clock(Date.now()/1000)}`;list()}}
+  catch(e){$('#main').innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`}}
+$('#base').onchange=async()=>{const r=await fetch('api/settings',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({base_home:+$('#base').value})});
+  if(!r.ok)alert('Could not save: '+(await r.text()));if(VIEW)location.search='';else load()};   // trips regroup: a trip's page may be gone
+{const r=localStorage.getItem('range');if(r!=null&&[...$('#range').options].some(o=>o.value===r))$('#range').value=r}
+$('#range').onchange=()=>{localStorage.setItem('range',$('#range').value);list()};
+let rs;addEventListener('resize',()=>{clearTimeout(rs);rs=setTimeout(redraw,200)});
+load();setInterval(()=>{if(!VIEW)load()},60000);   // the list refreshes every minute; a trip's page stays as it is
+</script></body></html>

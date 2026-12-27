@@ -30,6 +30,7 @@ const DCol DCOLS[] = {
     {"place", &Record::place, -0.5}, {"place_n", &Record::place_n, -0.5},   // (a database from the first version of this also has an at_home column: never written, left NULL)
     {"t_max_start_c", &Record::t_max_start_c, -900}, {"t_max_end_c", &Record::t_max_end_c, -900}, {"kwh_heater", &Record::kwh_heater, -0.5},
     {"heat_s", &Record::heat_s, -0.5}, {"cool_s", &Record::cool_s, -0.5}, {"session", &Record::session, -0.5}, {"lat", &Record::lat, -900}, {"lon", &Record::lon, -900},   // thermal mode time; a charge: 0 charging, 1 plugged-in conditioning
+    {"kwh_req", &Record::kwh_req, -0.5}, {"kwh_dcdc", &Record::kwh_dcdc, -0.5},   // a charge: energy asked of the charger, the DC/DC's 12 V output
 };
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
 const char* const CURVE_EXTRA[] = {"kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"};   // NULL = not measured (and in every row from before them)

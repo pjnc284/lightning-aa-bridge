@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
-"""Long trips: the receiver's trips and charges grouped into journeys (drive, charge, drive ... arrive). Standard library only.
+"""Trips: the receiver's trips and charges grouped into trips from home and back (drive, charge, drive ... home). Standard library only.
 
-Nothing here changes the stored records: a journey is worked out from them each time, so a better rule, or a correction in the overrides file, applies to
-every journey at once.
+Nothing here changes the stored records: a trip is worked out from them each time, so a better rule, or a correction in the overrides file, applies to
+every trip at once. (The receiver calls each drive a "trip"; here a drive is a leg, and a trip is the legs from leaving home to getting back.)
 
-Grouping. Records in time order belong to one journey while each starts within MAX_GAP_S of the end of the one before (a charge stop sits between two legs;
-a lunch stop without charging is usually already one trip, the bridge merges those). An overnight stop, or a charge at home, ends it. A group is a long trip
-when its drives add up to at least MIN_KM, or to MIN_KM_DC with a DC fast charge in it. Plugged-in conditioning (session 1) is not part of a journey.
-
-Legs are the drives of at least SHORT_KM; shorter ones (around town at the destination) are counted as short drives.
+Grouping. A trip leaves home and comes back: one or more legs, and any charges on the way (AC or DC). Home is the base home: home 1 (the first home= in
+the Pi's config), or "base_home" in the overrides. A charge at another home (Home 2) is part of the trip, and the truck counts as away until it is back
+home, so a weekend there with its drives and charges is one trip. It ends
+  - at a charge at home; that charge is listed on its own, not as part of the trip,
+  - at a drive whose GPS track ends at home: within HOME_M of where the truck charged at home (or where the drive before such a charge ended),
+  - or, where it is not known where the truck stopped, at a stop of more than MAX_GAP_S. A stop known to be away from home (a charge away, a track that
+    ended away) does not end it, and neither does the stop after a move of under MOVE_KM from such a stop (charging at work, then parking elsewhere in the lot).
+Charges not on a trip (at home, plugged-in conditioning (session 1), the charge log's sessions) are single charges. A trip is also a "long trip" when its
+legs add up to at least MIN_KM, or to MIN_KM_DC with a DC fast charge in it.
 
 Overrides: <data>/journeys.json, all optional, keys are record ids:
-  {"names":   {"<first record id of the journey>": "Holiday at the beach"},
-   "split_before": ["<id>"],          a journey starts at this record
-   "join_before":  ["<id>"],          this record continues the journey before it, whatever the gap
-   "exclude":      ["<id>"],          left out of journeys
-   "charges":  {"<charge id>": {"network": "IONNA", "name": "South Hill, VA", "cost": 30.65}},
+  {"names":   {"<first record id of the trip>": "Holiday at the beach"},
+   "split_before": ["<id>"],          a trip starts at this record
+   "join_before":  ["<id>"],          this record continues the trip before it, whatever the gap or the place
+   "exclude":      ["<id>"],          left out
+   "base_home":    1,                 which home trips start from and end at (1: the first home= in the Pi's config)
+   "charges":  {"<charge id>": {"network": "IONNA", "name": "South Hill, VA", "cost": 30.65}, "<charge id>": {"price_kwh": 0.48, "kwh_billed": 61.2}},
+                                      cost / price_kwh can be set from the dashboard (Set price on a charge), and base_home (Trips from)
    "stations": [{"network": "EVgo", "name": "Graham, NC", "lat": 36.07, "lon": -79.4, "radius_m": 400}]}
 A station matches a charge within its radius (the charge's own position, or else where the drive before it ended), so a station named once names every
 later visit.
@@ -25,10 +31,9 @@ the legs are named after the nearest town, looked up here: no position is sent a
 """
 import json, math, os
 
-MAX_GAP_S = 2 * 3600          # a longer stop without charging ends the journey
+MAX_GAP_S = 2 * 3600          # where the truck stopped is not known: a longer stop ends the trip
 MIN_KM = 240.0                # about 150 mi of driving: a long trip
 MIN_KM_DC = 80.0              # ... or 50 mi with a DC fast charge on the way
-SHORT_KM = 16.0               # drives under 10 mi are "short drives", not legs
 KM = 0.621371
 
 
@@ -90,6 +95,59 @@ def load_overrides(data_dir):
         return {}
 
 
+def edit_overrides(data_dir, change):
+    """Reads journeys.json, applies change(ov) and writes it whole (the old file kept as journeys.json.bak, written through a .tmp so a crash leaves
+    the old one). A file that does not parse is left alone (ValueError): it is yours, and the dashboard will not replace what it cannot read."""
+    p = os.path.join(data_dir, "journeys.json")
+    ov = {}
+    if os.path.exists(p):
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        ov = json.loads(text) if text.strip() else {}
+        if not isinstance(ov, dict):
+            raise ValueError("journeys.json is not an object")
+        with open(p + ".bak", "w", encoding="utf-8") as b:
+            b.write(text)
+    change(ov)
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(ov, f, indent=1)
+    os.replace(p + ".tmp", p)
+    return ov
+
+
+def set_charge_price(data_dir, cid, cost=None, price_kwh=None, kwh_billed=None):
+    """A charge's cost (dollars), or its price ($/kWh), and the kWh the station billed, in journeys.json under charges; all None clears them (the rate
+    boxes price it again). The kWh billed is the station's meter: on DC more than went into the pack (charging losses, and what heating or cooling the
+    battery drew), and the truck cannot measure it."""
+    def change(ov):
+        ch = ov.setdefault("charges", {})
+        e = dict(ch.get(cid) or {})
+        for k in ("cost", "price_kwh", "kwh_billed"):
+            e.pop(k, None)
+        if cost is not None:
+            e["cost"] = round(cost, 2)
+        elif price_kwh is not None:
+            e["price_kwh"] = round(price_kwh, 4)
+        if kwh_billed is not None:
+            e["kwh_billed"] = round(kwh_billed, 3)
+        if e:
+            ch[cid] = e
+        else:
+            ch.pop(cid, None)
+        if not ch:
+            ov.pop("charges")
+    return edit_overrides(data_dir, change)
+
+
+def set_base_home(data_dir, n):
+    def change(ov):
+        if n == 1:
+            ov.pop("base_home", None)
+        else:
+            ov["base_home"] = n
+    return edit_overrides(data_dir, change)
+
+
 def columns(curve):
     """A record's curve as a list of dicts (missing columns are None)."""
     if not isinstance(curve, dict):
@@ -124,36 +182,6 @@ def is_cond(d):
     return d.get("kind") == "charge" and num((d.get("data") or {}).get("session")) == 1
 
 
-def group(records, ov):
-    """Records -> lists of records, one list per candidate journey (not yet filtered by length)."""
-    excl, split, join = set(ov.get("exclude") or []), set(ov.get("split_before") or []), set(ov.get("join_before") or [])
-    recs = [d for d in records if d.get("wall_start") and d.get("id") not in excl and not is_cond(d) and d.get("source") != "log"]
-    recs.sort(key=lambda d: d["wall_start"])
-    groups, cur, cur_end = [], [], 0
-    for d in recs:
-        x = d.get("data") or {}
-        home_charge = d.get("kind") == "charge" and num(x.get("place")) == 1
-        if cur and (d["id"] in join or (d["id"] not in split and d["wall_start"] - cur_end <= MAX_GAP_S)):
-            cur.append(d)
-            cur_end = max(cur_end, end_of(d))
-        else:
-            if cur:
-                groups.append(cur)
-            cur, cur_end = [d], end_of(d)
-        if home_charge and d["id"] not in join:              # plugged in at home: the journey ends with this charge
-            groups.append(cur)
-            cur = []
-    if cur:
-        groups.append(cur)
-    return groups
-
-
-def is_long(g):
-    km = sum(num((d.get("data") or {}).get("distance_km")) or 0 for d in g if is_trip(d))
-    dc = any(num((d.get("data") or {}).get("is_dc")) == 1 for d in g if d.get("kind") == "charge")
-    return km >= MIN_KM or (dc and km >= MIN_KM_DC)
-
-
 def efficiency_series(d, window_s=120):
     """mi/kWh along a drive: distance over energy in a sliding window, so a single regen or hill point does not spike. [(t_s, mi_per_kwh)]."""
     P = [p for p in columns((d.get("data") or {}).get("curve")) if num(p.get("t_s")) is not None and num(p.get("kw")) is not None]
@@ -185,143 +213,318 @@ def thin(pts, n):
 
 def leg_detail(d, x):
     """What a leg's panel shows beyond its row: the drive over time (seconds in, kW (+ drawn, - regen), km/h, altitude m, outside C, heater kW, the share of
-    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated) and its other readings; unknown values are None."""
+    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated, kWh used so far) and its other readings; unknown values are None."""
     pts = []
     for p in columns(x.get("curve")):
         t, kw = num(p.get("t_s")), num(p.get("kw"))
         if t is None or kw is None:
             continue
         pts.append([t, round(kw, 2), known(p.get("kph"), -0.5), known(p.get("alt_m"), -900), known(p.get("t_ext_c"), -900), known(p.get("heater_kw"), -0.5),
-                    known(p.get("heat_f"), -0.5), known(p.get("cool_f"), -0.5), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0])
+                    known(p.get("heat_f"), -0.5), known(p.get("cool_f"), -0.5), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0,
+                    num(p.get("kwh"))])
     out = {"series": thin(pts, 500), "wall_est": bool(d.get("wall_est")), "end_reason": d.get("end_reason")}
     for k, none in (("moving_s", -0.5), ("fast_s", -0.5), ("kwh_out", -0.5), ("kwh_stopped", -0.5), ("peak_kw", -1e9), ("peak_regen_kw", -1e9),
                     ("descent_m", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_end_c", -900),
                     ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5), ("odo_start_km", -0.5), ("odo_end_km", -0.5),
-                    ("range_start_km", -0.5), ("range_end_km", -0.5), ("heat_s", -0.5), ("cool_s", -0.5), ("precond_s", -0.5)):
+                    ("range_start_km", -0.5), ("range_end_km", -0.5), ("heat_s", -0.5), ("cool_s", -0.5), ("precond_s", -0.5),
+                    ("t_pack_min_c", -900), ("cell_v_min", 0), ("cell_delta_max_mv", -0.5), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5)):
         out[k] = known(x.get(k), none)
     return out
 
 
 def charge_detail(d, x, info):
-    """What a charge stop's panel shows beyond the stop line: the session over time (seconds in, kW into the pack, battery %, pack temperature) and its
-    other readings; unknown values are None."""
+    """What a charge's panel shows beyond its line: the session over time (seconds in, kW into the pack, battery %, pack temperature, estimated, kWh into
+    the pack so far, heater kW) and its other readings; unknown values are None."""
     pts = []
     for p in columns(x.get("curve")):
         t, kw = num(p.get("t_s")), num(p.get("kw"))
         if t is None or kw is None:
             continue
-        pts.append([t, round(kw, 2), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0])
+        pts.append([t, round(kw, 2), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0, num(p.get("kwh")),
+                    known(p.get("heater_kw"), -0.5)])
     out = {"series": thin(pts, 400), "wall_est": bool(d.get("wall_est"))}
     for k, none in (("taper_soc", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_start_c", -900),
                     ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5),
                     ("heat_s", -0.5), ("cool_s", -0.5), ("place", -0.5), ("place_n", -0.5), ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5),
-                    ("soc_target", 0), ("target_reached_s", -0.5), ("precond_s", -0.5), ("evse_offer_a", 0)):
+                    ("soc_target", 0), ("target_reached_s", -0.5), ("precond_s", -0.5), ("evse_offer_a", 0), ("kwh_by_counter", -1e9),
+                    ("cell_v_min", 0), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5), ("kwh_billed", -0.5), ("price_kwh", -0.5),
+                    ("odo_start_km", 0), ("session", -0.5)):
         out[k] = known(x.get(k), none)
     for k in ("title", "address", "dc_plugs"):
         out[k] = info.get(k)
     return out
 
 
+def leg_of(d, x, places, tr):
+    start = (tr[0][1], tr[0][2]) if tr else None
+    end = (tr[-1][1], tr[-1][2]) if tr else None
+    km = num(x.get("distance_km")) or 0
+    net = (num(x.get("kwh_out")) or 0) - (num(x.get("kwh_regen")) or 0)
+    return {"id": d["id"], "start": d["wall_start"], "end": end_of(d), "km": km, "drive_s": num(x.get("moving_s")) or d.get("duration_s") or 0,
+            "duration_s": d.get("duration_s"), "kwh_net": round(net, 3), "kwh_out": num(x.get("kwh_out")), "kwh_regen": num(x.get("kwh_regen")),
+            "kwh_heater": known(x.get("kwh_heater"), -0.5), "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
+            "t_ext_avg_c": known(x.get("t_ext_avg_c"), -900), "t_ext_start_c": known(x.get("t_ext_start_c"), -900),
+            "climb_m": known(x.get("climb_m"), -0.5), "max_kph": num(x.get("max_kph")),
+            "from": places.name(start) or (x.get("from_name") if d.get("sample") else None),
+            "to": places.name(end) or (x.get("to_name") if d.get("sample") else None), "eff": thin(efficiency_series(d), 240),
+            "flags": d.get("flags") or 0, "truncated": bool(d.get("truncated")), "detail": leg_detail(d, x)}
+
+
+DCDC_EFF = 0.92               # the DC/DC converter: its 12 V output over what it draws from the HV bus (a typical figure, not measured)
+
+
+def station_estimate(x):
+    """DC: what the station must have sent, from the truck's own readings: into the pack, plus the coolant heater, plus the DC/DC (all on the HV bus
+    the station feeds). Only for records that read the DC/DC (newer bridges); the A/C compressor (chilling the battery) is not read yet, so on a hot
+    day this is low. req: the pack voltage times the amps the pack asked for, a ceiling (a station gives that or less). None when not DC or not known."""
+    if num(x.get("is_dc")) != 1 or num(x.get("session")) == 1:
+        return None
+    pack, dcdc = known(x.get("kwh_pack"), 0), known(x.get("kwh_dcdc"), -0.5)
+    if pack is None or dcdc is None:
+        return None
+    heater = known(x.get("kwh_heater"), -0.5) or 0.0
+    dcdc_in = dcdc / DCDC_EFF
+    return {"kwh": round(pack + heater + dcdc_in, 2), "pack": round(pack, 2), "heater": round(heater, 2), "dcdc": round(dcdc_in, 2),
+            "req": known(x.get("kwh_req"), 0.05), "cool": (known(x.get("cool_s"), 0) or 0) > 60}
+
+
+def charge_of(d, x, ov, places, last_pos):
+    pos = (x["lat"], x["lon"]) if known(x.get("lat"), -900) is not None and num(x.get("lon")) is not None else last_pos
+    info = dict((ov.get("charges") or {}).get(d["id"]) or {})
+    if d.get("sample"):                                 # the sample names its own stations and prices
+        priced = ((ov.get("charges") or {}).get(d["id"]) or {}).get("price_kwh") is not None
+        for k, v in (("network", x.get("network")), ("name", x.get("station")), ("cost", None if priced else x.get("cost_usd"))):
+            if v is not None:
+                info.setdefault(k, v)
+    if pos and not info.get("name"):
+        for st in ov.get("stations") or []:
+            try:
+                if haversine_km(pos, (float(st["lat"]), float(st["lon"]))) * 1000 <= float(st.get("radius_m", 400)):
+                    info.setdefault("network", st.get("network")); info["name"] = st.get("name")
+                    for k in ("title", "address", "dc_plugs"):          # what name_stations.py found out about the station
+                        if st.get(k) is not None:
+                            info.setdefault(k, st.get(k))
+                    break
+            except (KeyError, TypeError, ValueError):
+                continue
+    log = d.get("source") == "log"
+    if log and x.get("station"):
+        info.setdefault("name", x.get("station"))
+    if not info.get("name") and num(x.get("place")) != 1:   # at home: named Home (Home 2 ...) on the page, not after the town
+        info["name"] = places.name(pos)
+    set_ = (ov.get("charges") or {}).get(d["id"]) or {}
+    src = "set" if num(set_.get("cost")) is not None else None
+    # the kWh the station billed: set here (its receipt or app), the charge log's, or on AC what the truck measured at the charger's input. On DC the truck
+    # only knows what went into the pack, less than the station delivered (losses, heating or cooling the battery): no billed kWh then.
+    billed = known(set_.get("kwh_billed"), 0) or known(x.get("kwh_billed"), 0) or (known(x.get("kwh_wall"), 0.05) if num(x.get("is_dc")) != 1 else None)
+    est = station_estimate(x)
+    if info.get("cost") is None and num(set_.get("price_kwh")) is not None:   # a price per kWh set for this charge
+        kwh = billed or (est or {}).get("kwh") or num(x.get("kwh_pack")) or 0
+        info["cost"], src = round(set_["price_kwh"] * kwh, 2), "price"
+    if info.get("cost") is None and num(x.get("cost_usd")) is not None:   # what the charge log says it cost
+        info["cost"], src = x.get("cost_usd"), "log"
+    if info.get("cost") is not None and src is None:
+        src = "sample" if d.get("sample") else "set"
+    curve = [[p.get("soc"), p.get("kw")] for p in columns(x.get("curve")) if known(p.get("soc"), -0.5) is not None and num(p.get("kw")) is not None]
+    place = num(x.get("place")) if num(x.get("place")) is not None else num(x.get("at_home"))
+    return {"id": d["id"], "start": d["wall_start"], "end": end_of(d), "duration_s": d.get("duration_s"), "dc": num(x.get("is_dc")),
+            "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
+            "kwh_pack": num(x.get("kwh_pack")), "kwh_wall": known(x.get("kwh_wall"), -0.5), "peak_kw": num(x.get("peak_kw")),
+            "avg_kw": num(x.get("avg_kw")), "charge_s": num(x.get("charge_s")), "end_reason": d.get("end_reason"),
+            "place": place, "place_n": known(x.get("place_n"), -0.5), "cond": num(x.get("session")) == 1, "log": log, "sample": bool(d.get("sample")),
+            "network": info.get("network"), "name": info.get("name"), "cost": num(info.get("cost")), "cost_src": src, "price_kwh": num(set_.get("price_kwh")), "kwh_billed": billed,
+            "billed_set": known(set_.get("kwh_billed"), 0) is not None,
+            "kwh_est": est["kwh"] if est else None, "est": est,
+            "flags": d.get("flags") or 0, "truncated": bool(d.get("truncated")),
+            "pos": [round(pos[0], 4), round(pos[1], 4)] if pos else None, "curve": thin(curve, 200),
+            "detail": charge_detail(d, x, info)}
+
+
+HOME_M = 300.0                 # a drive that ends this close to where the truck charged at home ended at home
+MAX_AWAY_S = 14 * 86400        # a trip kept open by "still away" ends after this long all the same
+MOVE_KM = 1.6                  # a drive shorter than this (1 mi) moves the truck within a place: if the stop before it was away, so is the one after
+
+
+def is_base(x, base):
+    """A charge at the base home: place 1 (a home) and that home's number (a record without place_n: home 1)."""
+    return num(x.get("place")) == 1 and (known(x.get("place_n"), 0) or 1) == base
+
+
+def home_spots(recs, base=1):
+    """Where the truck is at the base home: the positions of charges there, and where the drive just before such a charge ended. Only used here, never sent."""
+    spots, last = [], None
+    for d in recs:
+        x = d.get("data") or {}
+        if is_trip(d):
+            tr = track_of(d)
+            last = (d, (tr[-1][1], tr[-1][2]) if tr else None)
+        elif is_base(x, base):
+            if known(x.get("lat"), -900) is not None and num(x.get("lon")) is not None:
+                spots.append((x["lat"], x["lon"]))
+            elif last and last[1] and d["wall_start"] - end_of(last[0]) <= 1800:
+                spots.append(last[1])
+    return spots
+
+
+def at_home(pos, spots):
+    """True / False when the position and the home spots are known, else None."""
+    if not pos or not spots:
+        return None
+    return any(haversine_km(pos, s) * 1000 <= HOME_M for s in spots)
+
+
+def group(records, ov):
+    """Records -> (trips, singles). A trip leaves home (the base home: home 1, or "base_home" in the overrides) and comes back: its drives (the legs) and the
+    charges on the way. It ends at a charge at home, at a drive whose GPS track ends at home, or (when where the truck stopped is not known) at a stop of
+    more than MAX_GAP_S without charging away from home. A charge at another home (Home 2) is part of the trip, and from then on the truck is away until
+    it is back home: a weekend there, with its drives and charges, is one trip.
+    singles: the charges that are not part of a trip (at home, plugged-in conditioning, the charge log's sessions)."""
+    excl, split, join = set(ov.get("exclude") or []), set(ov.get("split_before") or []), set(ov.get("join_before") or [])
+    recs = sorted([d for d in records if d.get("wall_start") and d.get("id") not in excl], key=lambda d: d["wall_start"])
+    singles = [d for d in recs if d.get("kind") == "charge" and (is_cond(d) or d.get("source") == "log")]
+    recs = [d for d in recs if d.get("kind") in ("trip", "charge") and not (is_cond(d) or d.get("source") == "log")]
+    base = num(ov.get("base_home")) or 1
+    spots = home_spots(recs, base)
+    trips, cur, cur_end, away, ended_home = [], None, 0, False, False   # away: this stop is known to be away from home (a charge away during it, or the drive before ended away)
+    other_home = False                                   # charged at another home: away until back home, through any drive and stop
+
+    def close():
+        nonlocal cur, away, other_home
+        if cur and any(is_trip(d) for d in cur):
+            trips.append(cur)
+        elif cur:
+            singles.extend(cur)
+        cur, away, other_home = None, False, False
+
+    for d in recs:
+        x = d.get("data") or {}
+        gap = d["wall_start"] - cur_end
+        if d["id"] in split or (ended_home and d["id"] not in join):
+            close()
+        ended_home = False
+        if is_trip(d):
+            tr = track_of(d)
+            starts_home = at_home((tr[0][1], tr[0][2]) if tr else None, spots)
+            if cur is not None and d["id"] not in join and (starts_home or gap > (MAX_AWAY_S if away or other_home else MAX_GAP_S)):
+                close()
+            if cur is None:
+                cur = []
+            cur.append(d)
+            cur_end = end_of(d)
+            home = at_home((tr[-1][1], tr[-1][2]) if tr else None, spots)
+            if home is not None:
+                away = not home                          # the stop after this drive: away if its track ended away (or a charge away during it, below)
+            elif (num(x.get("distance_km")) or 0) >= MOVE_KM:
+                away = False
+            # else a move within the same place (another spot in the lot after charging at work): the stop keeps what was known of it
+            ended_home = bool(home)                      # closed at the next record, unless that one is joined on
+        else:
+            place = num(x.get("place"))
+            if is_base(x, base) and d["id"] not in join:    # charging at home: the trip (if any) is over, and this charge is not part of it
+                close()
+                singles.append(d)
+                cur_end = end_of(d)
+                continue
+            if place == 1 and cur is None:                 # at another home with no trip open (the records start there): it opens one
+                cur = []
+            if cur is not None and (d["id"] in join or away or other_home or place == 1 or gap <= MAX_GAP_S):
+                cur.append(d)
+                cur_end = max(cur_end, end_of(d))
+                if place is not None:
+                    away = True
+                    other_home = other_home or place == 1
+            else:
+                close()
+                singles.append(d)
+                cur_end = end_of(d)
+    if cur and any(is_trip(d) for d in cur) and (away or other_home):
+        cur[0] = dict(cur[0], _open=True)               # the records end with the truck away: not back home yet
+    close()
+    return trips, singles
+
+
+def is_long(g):
+    km = sum(num((d.get("data") or {}).get("distance_km")) or 0 for d in g if is_trip(d))
+    dc = any(num((d.get("data") or {}).get("is_dc")) == 1 for d in g if d.get("kind") == "charge")
+    return km >= MIN_KM or (dc and km >= MIN_KM_DC)
+
+
+def trip_of(g, ov, places):
+    legs, charges, timeline, spans, route = [], [], [], [], []
+    last_pos = None
+    for d in g:
+        x = d.get("data") or {}
+        t0 = d["wall_start"]
+        pts = []
+        for p in columns(x.get("curve")):
+            ts = num(p.get("t_s"))
+            if ts is not None:
+                pts.append([t0 + ts, known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900)])
+        if not any(q[2] is not None for q in pts):            # no pack temperature along the record (from before the bridge kept it): its start and end
+            pts.append([t0, known(x.get("soc_start"), -0.5), known(x.get("t_pack_start_c"), -900)])
+            pts.append([end_of(d), known(x.get("soc_end"), -0.5), known(x.get("t_pack_end_c"), -900)])
+        timeline += [q for q in pts if q[1] is not None or q[2] is not None]
+        if is_trip(d):
+            tr = track_of(d)
+            if tr:
+                last_pos = (tr[-1][1], tr[-1][2])
+            legs.append(leg_of(d, x, places, tr))
+            if tr:
+                route.append({"leg": len(legs) - 1, "pts": [[round(a, 5), round(b, 5)] for _, a, b in thin(tr, 400)]})
+        else:
+            charges.append(charge_of(d, x, ov, places, last_pos))
+            spans.append([t0, end_of(d)])
+    timeline.sort(key=lambda r: r[0])
+    jid = g[0]["id"]
+    km = sum(l["km"] for l in legs)
+    net = sum(l["kwh_net"] for l in legs)
+    dcs = [c for c in charges if c["dc"] == 1]
+    tw = [(l["km"], l["t_ext_avg_c"] if l["t_ext_avg_c"] is not None else l["t_ext_start_c"]) for l in legs]
+    tw = [(k, t) for k, t in tw if t is not None and k > 0]
+    return {
+        "kind": "trip", "id": jid, "open": bool(g[0].get("_open")), "name": (ov.get("names") or {}).get(jid), "sample": bool(g[0].get("sample")), "start": g[0]["wall_start"],
+        "end": max(end_of(d) for d in g), "from": legs[0]["from"], "to": legs[-1]["to"],
+        "towns": [l["to"] for l in legs[:-1] if l["to"]] or ([legs[0]["to"]] if legs[0]["to"] and len(legs) == 1 else []),
+        "km": round(km, 2), "drive_s": sum(l["drive_s"] or 0 for l in legs), "duration_s": sum(l["duration_s"] or 0 for l in legs), "kwh_net": round(net, 2),
+        "km_legs": round(km, 2), "kwh_legs": round(net, 2),
+        "kwh_out": round(sum(l["kwh_out"] or 0 for l in legs), 3), "kwh_regen": round(sum(l["kwh_regen"] or 0 for l in legs), 3),
+        "t_ext_c": round(sum(k * t for k, t in tw) / sum(k for k, _ in tw), 1) if tw else None,
+        "soc_start": legs[0]["soc_start"], "soc_end": legs[-1]["soc_end"], "climb_m": sum(l["climb_m"] or 0 for l in legs) if any(l["climb_m"] is not None for l in legs) else None,
+        "long": is_long(g), "fast_charges": len(dcs), "fast_s": sum(c["duration_s"] or 0 for c in dcs),
+        "cost": round(sum(c["cost"] or 0 for c in charges), 2) if any(c["cost"] for c in charges) else None,
+        "legs": legs, "charges": charges, "flags": [l["flags"] for l in legs], "truncated": any(l["truncated"] for l in legs),
+        "order": [("leg" if is_trip(d) else "charge", d["id"]) for d in g],
+        "timeline": thin(timeline, 1500), "charging": spans, "route": route,
+    }
+
+
 def build(records, ov, places):
-    trips_by_id = {}
+    """Every record, worked into trips (home to home: legs and the charges on the way) and single charges (not on a trip), newest first.
+    A trip: {"kind": "trip", legs, charges, ...}; a single charge: {"kind": "charge", "charge": {...}, start, end, id}."""
     out = []
     real, sample = [r for r in records if not r.get("sample")], [r for r in records if r.get("sample")]
-    for g in group(real, ov) + group(sample, ov):   # the sample never joins a real journey
-        if not is_long(g):
-            continue
-        jid = g[0]["id"]
-        legs, charges, shorts, timeline, spans, route = [], [], [], [], [], []
-        last_pos = None
-        for d in g:
-            x = d.get("data") or {}
-            t0 = d["wall_start"]
-            pts = []
-            for p in columns(x.get("curve")):
-                ts = num(p.get("t_s"))
-                if ts is not None:
-                    pts.append([t0 + ts, known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900)])
-            if not any(q[2] is not None for q in pts):            # no pack temperature along the record (from before the bridge kept it): its start and end
-                pts.append([t0, known(x.get("soc_start"), -0.5), known(x.get("t_pack_start_c"), -900)])
-                pts.append([end_of(d), known(x.get("soc_end"), -0.5), known(x.get("t_pack_end_c"), -900)])
-            timeline += [q for q in pts if q[1] is not None or q[2] is not None]
-            if is_trip(d):
-                km = num(x.get("distance_km")) or 0
-                tr = track_of(d)
-                start = (tr[0][1], tr[0][2]) if tr else None
-                end = (tr[-1][1], tr[-1][2]) if tr else None
-                if end:
-                    last_pos = end
-                if km < SHORT_KM:
-                    shorts.append({"id": d["id"], "km": km})
-                    if tr:
-                        route.append({"leg": None, "pts": [[round(a, 5), round(b, 5)] for _, a, b in thin(tr, 60)]})
-                    continue
-                net = (num(x.get("kwh_out")) or 0) - (num(x.get("kwh_regen")) or 0)
-                drive_s = num(x.get("moving_s")) or d.get("duration_s") or 0
-                leg = {"id": d["id"], "start": t0, "end": end_of(d), "km": km, "drive_s": drive_s, "duration_s": d.get("duration_s"),
-                       "kwh_net": round(net, 3), "kwh_regen": num(x.get("kwh_regen")), "kwh_heater": known(x.get("kwh_heater"), -0.5),
-                       "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
-                       "t_ext_avg_c": known(x.get("t_ext_avg_c"), -900), "t_ext_start_c": known(x.get("t_ext_start_c"), -900),
-                       "climb_m": known(x.get("climb_m"), -0.5), "max_kph": num(x.get("max_kph")),
-                       "from": places.name(start) or (x.get("from_name") if d.get("sample") else None),
-                       "to": places.name(end) or (x.get("to_name") if d.get("sample") else None), "eff": thin(efficiency_series(d), 240),
-                       "detail": leg_detail(d, x)}
-                legs.append(leg)
-                if tr:
-                    route.append({"leg": len(legs) - 1, "pts": [[round(a, 5), round(b, 5)] for _, a, b in thin(tr, 400)]})
-            else:
-                pos = (x["lat"], x["lon"]) if num(x.get("lat")) is not None and num(x.get("lon")) is not None else last_pos
-                info = dict((ov.get("charges") or {}).get(d["id"]) or {})
-                if d.get("sample"):                                 # the sample names its own stations and prices
-                    for k, v in (("network", x.get("network")), ("name", x.get("station")), ("cost", x.get("cost_usd"))):
-                        if v is not None:
-                            info.setdefault(k, v)
-                if pos and not info.get("name"):
-                    for st in ov.get("stations") or []:
-                        try:
-                            if haversine_km(pos, (float(st["lat"]), float(st["lon"]))) * 1000 <= float(st.get("radius_m", 400)):
-                                info.setdefault("network", st.get("network")); info["name"] = st.get("name")
-                                for k in ("title", "address", "dc_plugs"):          # what name_stations.py found out about the station
-                                    if st.get(k) is not None:
-                                        info.setdefault(k, st.get(k))
-                                break
-                        except (KeyError, TypeError, ValueError):
-                            continue
-                if not info.get("name"):
-                    info["name"] = places.name(pos)
-                curve = [[p.get("soc"), p.get("kw")] for p in columns(x.get("curve")) if known(p.get("soc"), -0.5) is not None and num(p.get("kw")) is not None]
-                c = {"id": d["id"], "start": t0, "end": end_of(d), "duration_s": d.get("duration_s"), "dc": num(x.get("is_dc")),
-                     "soc_start": known(x.get("soc_start"), -0.5), "soc_end": known(x.get("soc_end"), -0.5),
-                     "kwh_pack": num(x.get("kwh_pack")), "kwh_wall": known(x.get("kwh_wall"), -0.5), "peak_kw": num(x.get("peak_kw")),
-                     "avg_kw": num(x.get("avg_kw")), "charge_s": num(x.get("charge_s")), "end_reason": d.get("end_reason"),
-                     "network": info.get("network"), "name": info.get("name"), "cost": num(info.get("cost")),
-                     "pos": [round(pos[0], 4), round(pos[1], 4)] if pos else None, "curve": thin(curve, 200),
-                     "detail": charge_detail(d, x, info)}
-                charges.append(c)
-                spans.append([t0, end_of(d)])
-        if not legs:
-            continue
-        timeline.sort(key=lambda r: r[0])
-        km = sum(l["km"] for l in legs) + sum(s["km"] for s in shorts)
-        drive = sum(l["drive_s"] or 0 for l in legs)
-        net = sum(l["kwh_net"] for l in legs)
-        dcs = [c for c in charges if c["dc"] == 1]
-        out.append({
-            "id": jid, "name": (ov.get("names") or {}).get(jid), "sample": bool(g[0].get("sample")), "start": g[0]["wall_start"], "end": max(end_of(d) for d in g),
-            "from": legs[0]["from"], "to": legs[-1]["to"], "km": round(km, 2), "drive_s": drive, "kwh_net": round(net, 2),
-            "km_legs": round(sum(l["km"] for l in legs), 2), "kwh_legs": round(net, 2),
-            "fast_charges": len(dcs), "fast_s": sum(c["duration_s"] or 0 for c in dcs), "cost": round(sum(c["cost"] or 0 for c in charges), 2) if any(c["cost"] for c in charges) else None,
-            "legs": legs, "charges": charges, "short_drives": len(shorts), "short_km": round(sum(s["km"] for s in shorts), 2),
-            "order": [("leg" if is_trip(d) and (num((d.get("data") or {}).get("distance_km")) or 0) >= SHORT_KM else "charge" if d.get("kind") == "charge" else "short", d["id"]) for d in g],
-            "timeline": thin(timeline, 1500), "charging": spans, "route": route,
-        })
+    for part in (real, sample):                      # the sample never joins a real trip
+        trips, singles = group(part, ov)
+        out += [trip_of(g, ov, places) for g in trips]
+        for d in singles:
+            c = charge_of(d, d.get("data") or {}, ov, places, None)
+            out.append({"kind": "charge", "id": d["id"], "start": c["start"], "end": c["end"], "sample": c["sample"], "charge": c})
     out.sort(key=lambda j: j["start"], reverse=True)
     return out
 
 
+def lite(c):
+    """A charge without its curves: what the list's totals and costs need."""
+    return {k: c.get(k) for k in ("id", "start", "dc", "kwh_pack", "kwh_wall", "kwh_billed", "kwh_est", "place", "place_n", "cost", "cost_src", "cond", "log", "network", "name", "soc_start",
+                                  "soc_end", "duration_s")}
+
+
 def summary(j):
-    """The list's view of a journey: no series."""
-    return dict({k: v for k, v in j.items() if k not in ("legs", "charges", "timeline", "route", "order")}, legs_n=len(j["legs"]), charges_n=len(j["charges"]))
+    """The list's view of a trip: no series; a single charge whole (its panel opens in the list)."""
+    if j["kind"] != "trip":
+        return j
+    return dict({k: v for k, v in j.items() if k not in ("legs", "charges", "timeline", "route", "order")}, legs_n=len(j["legs"]),
+                charges_n=len(j["charges"]), stops=[lite(c) for c in j["charges"]])
 
 
 # ---- the sample long trip -------------------------------------------------------------------------------------------------------------------------------

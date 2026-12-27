@@ -236,6 +236,18 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
             o.evse_a_sum += amps * (double)dt; o.evse_a_ms += (double)dt;
         }
     }
+    // What the station must have sent on DC: the pack's current plus the loads on the HV bus. The record keeps the pieces the bridge can read: the amps the pack
+    // asked for (a ceiling: a station gives that or less) and the DC/DC's output (the heater is kwh_heater). The A/C compressor is not read yet.
+    if (step && charging) {
+        if (s.chg_a_req.fresh(now, 15000) && s.pack_v.fresh(now, 15000) && s.pack_v.v > 100) {
+            if (r.kwh_req < 0) r.kwh_req = 0;
+            r.kwh_req += std::max(0.0, s.chg_a_req.v) * s.pack_v.v * ((double)dt / 3600000.0) / 1000.0;
+        }
+        if (s.dcdc_out_a.fresh(now, 15000) && s.lv_v.fresh(now, 15000)) {
+            if (r.kwh_dcdc < 0) r.kwh_dcdc = 0;
+            r.kwh_dcdc += std::max(0.0, s.dcdc_out_a.v) * s.lv_v.v * ((double)dt / 3600000.0) / 1000.0;
+        }
+    }
     if (s.pilot_duty.fresh(now, 30000)) {                              // SAE J1772: 10..85 % duty = duty x 0.6 A, 85..96 % = (duty - 64) x 2.5 A
         const double d = s.pilot_duty.v, a = d >= 10 && d <= 85 ? d * 0.6 : d > 85 && d <= 96 ? (d - 64) * 2.5 : 0;
         r.evse_offer_a = std::max(r.evse_offer_a, a);
@@ -579,6 +591,7 @@ Record mergeRecords(const Record& a, const Record& b) {
         m.soc_target = b.soc_target > 0 ? b.soc_target : a.soc_target;
         m.is_dc = std::max(a.is_dc, b.is_dc);   // equal, or one unknown (-1): canMerge never joins AC with DC
         m.chargers = std::max(a.chargers, b.chargers); m.kwh_wall = sum(a.kwh_wall, b.kwh_wall);
+        m.kwh_req = sum(a.kwh_req, b.kwh_req); m.kwh_dcdc = sum(a.kwh_dcdc, b.kwh_dcdc);
         m.evse_a_avg = m.charge_s > 0 ? (a.evse_a_avg * a.charge_s + b.evse_a_avg * b.charge_s) / m.charge_s : a.evse_a_avg;
         m.evse_offer_a = std::max(a.evse_offer_a, b.evse_offer_a);
         m.target_reached_s = a.target_reached_s >= 0 ? a.target_reached_s : b.target_reached_s >= 0 ? a.charge_s + b.target_reached_s : -1;
@@ -612,6 +625,7 @@ static const XField XFIELDS[] = {
     {"place", &Record::place}, {"place_n", &Record::place_n},
     {"t_max_start_c", &Record::t_max_start_c}, {"t_max_end_c", &Record::t_max_end_c}, {"kwh_heater", &Record::kwh_heater},
     {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session}, {"lat", &Record::lat}, {"lon", &Record::lon},
+    {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 
