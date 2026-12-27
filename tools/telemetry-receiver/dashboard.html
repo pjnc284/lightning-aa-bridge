@@ -141,7 +141,7 @@ h3.day{font-size:14px;font-weight:620;margin:4px 0 0}
 </style></head>
 <body><div class="viz-root">
 <header><h1 id="title">F-150 Lightning: trips and charges</h1><span class="sub" id="subtitle"></span>
-<div class="controls"><button id="sample" type="button" hidden></button><a id="back" href="./" hidden style="font-weight:600">All trips</a><a id="shotlink" href="?shots" hidden title="Pictures of the truck's screen, from the camera button on the bridge's menu">Screenshots</a>
+<div class="controls"><button id="sample" type="button" hidden></button><a id="back" href="./" hidden style="font-weight:600">All trips</a><a id="shotlink" href="?shots" title="Pictures of the truck's screen, from the camera button on the bridge's menu">Screenshots</a>
 <select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
 <label class="rate" id="basebox" hidden title="Trips start from and end at this home; a charge at the other home is part of a trip (saved in journeys.json)">Trips from <select id="base" style="padding:4px 6px"></select></label><span id="rates" style="display:contents"></span><button id="theme" type="button" title="Light / dark">Theme</button></div></header>
 <main id="main"><div class="empty">Loading\u2026</div></main>
@@ -711,7 +711,7 @@ function shotsView(L){
     const r=await fetch('api/shot-delete',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({name:b.dataset.del})});
     if(!r.ok){alert('Could not delete: '+(await r.text()));return}
     shotsView(L.filter(x=>x.name!==b.dataset.del))})}
-async function shotCount(){try{const L=await (await fetch('api/shots',{cache:'no-store'})).json(),a=$('#shotlink');a.hidden=!L.length;a.textContent=`Screenshots (${L.length})`}catch(e){}}
+async function shotCount(){try{const L=await (await fetch('api/shots',{cache:'no-store'})).json(),a=$('#shotlink');a.textContent=L.length?`Screenshots (${L.length})`:'Screenshots'}catch(e){}}
 
 // ---- loading ---------------------------------------------------------------------------------------------------------------------------------------------
 let VIEW=null;   // the trip shown (its page), or null: the list

@@ -149,7 +149,7 @@ with invented towns, networks and prices. It shows in the list marked *sample*, 
 `sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
 from its own pages (they need a header another site's page cannot send).
 
-**Screenshots** (the header link, shown once there is one; `?shots`): the pictures of the truck's screen, newest first and by day. Click one for full size;
+**Screenshots** (the header link, with the count once there are some; `?shots`, which says how to take one while there are none): the pictures of the truck's screen, newest first and by day. Click one for full size;
 Download saves it, Delete removes the file from `<data>/screenshot/` (the dashboard's only change to what the receiver stored).
 
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
