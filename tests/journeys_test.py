@@ -203,7 +203,11 @@ class Sample(unittest.TestCase):
         dc, ac = J[0]["charges"][0], J[0]["charges"][3]
         D = dc["detail"]
         self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW]
-        t, kw, soc, tp, est, kwh, htr = D["series"][-1]
+        t, kw, soc, tp, est, kwh, htr, pin, lim = D["series"][-1]
+        self.assertTrue(20 < max(q[7] for q in D["series"]) < 60 and all(q[8] >= q[1] - 3 for q in D["series"]))   # a good inlet: warm, the power follows what the pack allows
+        hot = J[0]["charges"][1]["detail"]                                 # the derated stop: hot pins, the power well under what the pack allows
+        self.assertGreater(hot["pin_max_c"], 80)
+        self.assertTrue(any(q[7] > 80 and q[8] - q[1] > 30 for q in hot["series"]))
         self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1) and kwh > 50 and htr is None)
         self.assertEqual([p[0] for p in D["series"]], sorted(p[0] for p in D["series"]))
         self.assertIsNotNone(D["t_pack_start_c"]); self.assertEqual(D["soc_target"], 100)

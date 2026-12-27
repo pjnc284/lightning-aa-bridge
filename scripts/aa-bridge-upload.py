@@ -111,7 +111,8 @@ def document(db, r, device, with_track):
     # a charge's curve, a trip's profile (no position: sent whatever include_track says, except the GPS altitude, which is left out with include_track=0).
     # kw: a charge + = into the pack; a trip + = drawn from it, - = regen. kwh: into the pack / net used so far. A database from before the profile lacks the later columns.
     cur = None
-    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"],
+    for cols in (["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "pin_c", "lim_kw"],
+                 ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"],
                  ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"],
                  ["t_s", "kw", "soc", "kwh", "est"]):
         try:
@@ -121,7 +122,7 @@ def document(db, r, device, with_track):
         except sqlite3.OperationalError:
             pts = []
     if pts:
-        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2, "heat_f": 2, "cool_f": 2, "t_pack_c": 1}
+        nd = {"kw": 2, "soc": 1, "kwh": 3, "kph": 1, "alt_m": 1, "t_ext_c": 1, "heater_kw": 2, "heat_f": 2, "cool_f": 2, "t_pack_c": 1, "pin_c": 1, "lim_kw": 1}
         keep = [i for i, c in enumerate(cur) if not (c == "alt_m" and not with_track) and not (r["kind"] == "charge" and c in ("kph", "alt_m"))
                 and (i < 5 or any(p[i] is not None for p in pts))]           # a later column with nothing in it is left out (a charge's curve reads as before)
         data["curve"] = {"columns": [cur[i] for i in keep],

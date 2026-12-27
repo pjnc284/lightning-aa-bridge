@@ -219,8 +219,18 @@ bool TripLog::chargePos(const obd::Snapshot& s, const vehicle::Snapshot* v, doub
     lat = park_lat_; lon = park_lon_; return true;
 }
 
+// The charge inlet's pin temperature: the warmer DC pin on a DC charge, the AC coupler on AC; not known yet whether DC or AC: the DC pins if read, else the AC.
+double TripLog::pinTemp(const obd::Snapshot& s, double is_dc) {
+    const int64_t now = s.now_ms; double dc = -999;
+    if (s.coupler_dc1_c.fresh(now, 30000)) dc = s.coupler_dc1_c.v;
+    if (s.coupler_dc3_c.fresh(now, 30000)) dc = std::max(dc, s.coupler_dc3_c.v);
+    const double ac = s.coupler_ac_c.fresh(now, 30000) ? s.coupler_ac_c.v : -999;
+    return is_dc == 1 ? dc : is_dc == 0 ? ac : dc > -900 ? dc : ac;
+}
+
 void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt) {
     const int64_t now = s.now_ms; Record& r = o.r; const bool step = dt > 0 && dt <= cfg_.max_gap_ms;
+    if (charging) { const double pc = pinTemp(s, r.is_dc); if (pc > -900) r.pin_max_c = std::max(r.pin_max_c, pc); }
     // AC or DC: AC input on the onboard chargers says AC, and AC wins: 489E was not 0 during a two-charger AC charge on 2026-12-22,
     // so it is no DC-only signal. A non-zero 489E counts as DC only while no AC input shows and nothing was decided yet; AC seen later still wins.
     const double amps = s.evse_a_total(now);
@@ -347,6 +357,7 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
         }
         p.t_ext_c = valOr(s.t_ext, now, 300000, -999);
         p.t_pack_c = valOr(s.t_pack, now, 60000, -999);
+        if (!trip) { p.pin_c = pinTemp(s, r.is_dc); p.lim_kw = valOr(s.chg_power_limit_kw, now, 15000, -1); }
         if (o.curve_htr_ms * 3 >= span) p.heater_kw = o.curve_htr_kwh / ((double)o.curve_htr_ms / 3600000.0);
         if (o.curve_thm_ms * 3 >= span) { p.heat_f = (double)o.curve_heat_ms / (double)o.curve_thm_ms; p.cool_f = (double)o.curve_cool_ms / (double)o.curve_thm_ms; }
         r.curve.push_back(p);
@@ -360,6 +371,7 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
                     q.kph = avg(a.kph, q.kph, a.kph >= 0, q.kph >= 0); q.heater_kw = avg(a.heater_kw, q.heater_kw, a.heater_kw >= 0, q.heater_kw >= 0);
                     q.heat_f = avg(a.heat_f, q.heat_f, a.heat_f >= 0, q.heat_f >= 0); q.cool_f = avg(a.cool_f, q.cool_f, a.cool_f >= 0, q.cool_f >= 0);
                     q.t_pack_c = avg(a.t_pack_c, q.t_pack_c, a.t_pack_c > -900, q.t_pack_c > -900);
+                    q.pin_c = avg(a.pin_c, q.pin_c, a.pin_c > -900, q.pin_c > -900); q.lim_kw = avg(a.lim_kw, q.lim_kw, a.lim_kw >= 0, q.lim_kw >= 0);
                     t.push_back(q);
                 }
                 else { t.push_back(r.curve[i]); if (i + 1 < r.curve.size()) t.push_back(r.curve[i + 1]); }
@@ -577,7 +589,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
     if (m.lat < -900) { m.lat = b.lat; m.lon = b.lon; }
     m.place_n = a.place > -0.5 ? a.place_n : b.place_n; m.place = known(a.place, b.place, -0.5);
-    m.kwh_heater = sum(a.kwh_heater, b.kwh_heater); m.kwh_cool = sum(a.kwh_cool, b.kwh_cool); m.heat_s = sum(a.heat_s, b.heat_s); m.cool_s = sum(a.cool_s, b.cool_s);
+    m.kwh_heater = sum(a.kwh_heater, b.kwh_heater); m.kwh_cool = sum(a.kwh_cool, b.kwh_cool); m.pin_max_c = std::max(a.pin_max_c, b.pin_max_c); m.heat_s = sum(a.heat_s, b.heat_s); m.cool_s = sum(a.cool_s, b.cool_s);
     if (a.kind == Record::TRIP) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
         m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
@@ -627,7 +639,7 @@ static const XField XFIELDS[] = {
     {"place", &Record::place}, {"place_n", &Record::place_n},
     {"t_max_start_c", &Record::t_max_start_c}, {"t_max_end_c", &Record::t_max_end_c}, {"kwh_heater", &Record::kwh_heater},
     {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session}, {"lat", &Record::lat}, {"lon", &Record::lon},
-    {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc}, {"kwh_cool", &Record::kwh_cool},
+    {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc}, {"kwh_cool", &Record::kwh_cool}, {"pin_max_c", &Record::pin_max_c},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 
@@ -647,7 +659,7 @@ std::string serializeRecord(const Record& r) {
     kv("coverage", g(r.coverage)); kv("flags", std::to_string(r.flags)); kv("end_reason", r.end_reason);
     for (const XField& f : XFIELDS) kv(f.key, g(r.*(f.p)));
     for (const Point& p : r.track) { char b[160]; std::snprintf(b, sizeof b, "p=%d,%.7f,%.7f,%.1f,%.1f,%.0f\n", p.t_s, p.lat, p.lon, p.alt_m, p.kph, p.hdg); o += b; }
-    for (const CurvePoint& p : r.curve) { char b[240]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f,%.1f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw, p.heat_f, p.cool_f, p.t_pack_c); o += b; }
+    for (const CurvePoint& p : r.curve) { char b[240]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw, p.heat_f, p.cool_f, p.t_pack_c, p.pin_c, p.lim_kw); o += b; }
     return o;
 }
 
@@ -674,10 +686,11 @@ bool parseRecord(const std::string& text, Record& r) {
         else if (k == "coverage") out.coverage = d(v); else if (k == "flags") out.flags = (unsigned)i64(v); else if (k == "end_reason") out.end_reason = v;
         else if ([&] { for (const XField& f : XFIELDS) if (k == f.key) { out.*(f.p) = d(v); return true; } return false; }()) {}
         else if (k == "p") { Point p; if (std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.lat, &p.lon, &p.alt_m, &p.kph, &p.hdg) == 6) out.track.push_back(p); }
-        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw, &p.heat_f, &p.cool_f, &p.t_pack_c);
+        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw, &p.heat_f, &p.cool_f, &p.t_pack_c, &p.pin_c, &p.lim_kw);
                              if (n == 9) p.heat_f = p.cool_f = -1;
                              if (n < 12) p.t_pack_c = -999;
-                             if (n == 5 || n == 9 || n == 11 || n == 12) out.curve.push_back(p); }   // 5, 9, 11: checkpoints from before the profile / thermal fields / pack temperature
+                             if (n < 14) { p.pin_c = -999; p.lim_kw = -1; }
+                             if (n == 5 || n == 9 || n == 11 || n == 12 || n == 14) out.curve.push_back(p); }   // 5, 9, 11, 12: checkpoints from before the profile / thermal fields / pack temperature / inlet pins
     }
     if (!kind) return false;
     r = std::move(out);

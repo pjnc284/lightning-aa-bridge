@@ -234,17 +234,17 @@ def leg_detail(d, x):
 
 def charge_detail(d, x, info):
     """What a charge's panel shows beyond its line: the session over time (seconds in, kW into the pack, battery %, pack temperature, estimated, kWh into
-    the pack so far, heater kW) and its other readings; unknown values are None."""
+    the pack so far, heater kW, the inlet's pin temperature, the kW the pack allowed) and its other readings; unknown values are None."""
     pts = []
     for p in columns(x.get("curve")):
         t, kw = num(p.get("t_s")), num(p.get("kw"))
         if t is None or kw is None:
             continue
         pts.append([t, round(kw, 2), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0, num(p.get("kwh")),
-                    known(p.get("heater_kw"), -0.5)])
+                    known(p.get("heater_kw"), -0.5), known(p.get("pin_c"), -900), known(p.get("lim_kw"), -0.5)])
     out = {"series": thin(pts, 400), "wall_est": bool(d.get("wall_est"))}
     for k, none in (("taper_soc", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_start_c", -900),
-                    ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5), ("kwh_cool", -0.5),
+                    ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5), ("kwh_cool", -0.5), ("pin_max_c", -900),
                     ("heat_s", -0.5), ("cool_s", -0.5), ("place", -0.5), ("place_n", -0.5), ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5),
                     ("soc_target", 0), ("target_reached_s", -0.5), ("precond_s", -0.5), ("evse_offer_a", 0), ("kwh_by_counter", -1e9),
                     ("cell_v_min", 0), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5), ("kwh_billed", -0.5), ("price_kwh", -0.5),
@@ -536,6 +536,7 @@ SAMPLE_DIR = "sample"
 SAMPLE_TOWNS = [("Oakridge", 39.10, -94.60), ("Millbrook", 38.85, -97.60), ("Prairie View", 39.40, -101.05), ("Ridgefield", 39.25, -103.70), ("Summit City", 39.74, -104.98)]
 SAMPLE_LEGS_KM = [290, 310, 230, 120]
 SAMPLE_DC = [("VoltStop", 85, 188, 0.48), ("ChargeLine", 80, 180, 0.42), ("PlugPoint", 70, 176, 0.45)]   # network, charged to %, peak kW, $/kWh (from where the leg left it)
+SAMPLE_DERATED = 1             # this stop's inlet runs hot (a worn connector, say): past 80 C the power is cut while the pack still allows more
 
 
 def make_sample(now_s):
@@ -591,19 +592,24 @@ def make_sample(now_s):
             net, s1, peak, price = SAMPLE_DC[i]
             s0 = round(soc)
             soc, s, e, cur, tp0 = float(s0), 0, 0.0, [], tpack
+            amb = 4.0 + i * 1.5 + 2                                   # the inlet starts near the outside temperature
+            hot = i == SAMPLE_DERATED
+            pin, heat_k = amb + 2, 0.0045 if hot else 0.0012          # how warm the pins run: C above outside per kW squared (a good inlet ~45 C at full power)
             while soc < s1:
-                kw = peak if soc < 50 else max(55.0, peak - (soc - 50) * 4.0)
-                kw += rnd.uniform(-2, 2)
+                lim = peak if soc < 50 else max(55.0, peak - (soc - 50) * 4.0)   # what the pack allows: the taper
+                cap = lim * max(0.45, 1 - (pin - 80) * 0.07) if pin > 80 else lim   # the inlet derate
+                kw = min(lim, cap) + rnd.uniform(-2, 2)
                 e += kw * 30 / 3600.0; soc += kw * 30 / 3600.0 / usable * 100; s += 30
                 tpack = min(38.0, tp0 + s / 110.0)
-                cur.append([s, round(kw, 1), round(soc, 1), round(e, 2), 0, round(tpack, 1)])
+                pin += (amb + heat_k * kw * kw - pin) * (1 - math.exp(-30 / 420.0))
+                cur.append([s, round(kw, 1), round(soc, 1), round(e, 2), 0, round(tpack, 1), round(pin, 1), round(lim + rnd.uniform(-1, 1), 1)])
             n += 1
             out.append(doc("charge", "c%d" % n, t, s + 60, "unplugged", {
                 "is_dc": 1, "session": 0, "place": 0, "soc_start": s0, "soc_end": round(soc), "kwh_pack": round(e, 2), "kwh_by_counter": round(e * 0.98, 2),
                 "peak_kw": round(max(p[1] for p in cur), 1), "avg_kw": round(e / (s / 3600.0), 1), "charge_s": s, "soc_target": 100,
                 "t_pack_start_c": round(tp0, 1), "t_pack_end_c": round(tpack, 1), "t_pack_max_c": round(tpack, 1), "lat": b[1], "lon": b[2],
-                "network": net, "station": b[0], "cost_usd": round(e * 1.06 * price, 2),
-                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"], "points": cur}}))
+                "network": net, "station": b[0], "cost_usd": round(e * 1.06 * price, 2), "pin_max_c": max(p[6] for p in cur),
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c", "pin_c", "lim_kw"], "points": cur}}))
             t += s + 60 + 240
     # the destination: plugged in at a level-2 station for the evening
     t += 1500

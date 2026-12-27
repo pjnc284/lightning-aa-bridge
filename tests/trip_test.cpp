@@ -23,7 +23,7 @@ struct In {
     double tpack = 25, text = 15, soc_target = 80, evse_v = 240, evse_a = 32;
     int chg = obd::CHG_NOT_READY, thermal = 0;
     bool awake = true, pack_fresh = true, new_pack = true, cable = false;
-    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN, a_req = NAN, pack_v = NAN, dcdc_a = NAN, comp = NAN;   // the detail inputs: unset (NaN) = not answered
+    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN, a_req = NAN, pack_v = NAN, dcdc_a = NAN, comp = NAN, pin1 = NAN, pin3 = NAN, pin_ac = NAN, lim = NAN;   // the detail inputs: unset (NaN) = not answered
 };
 
 struct Sim {
@@ -78,6 +78,7 @@ struct Sim {
         opt(s.mod_v_min, in.cell_min); opt(s.mod_v_avg, in.cell_avg); opt(s.soc_spread, in.spread); opt(s.lv_v, in.lv);
         opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc); opt(s.port_v, in.port_v); opt(s.heater_kw, in.heater);
         opt(s.chg_a_req, in.a_req); opt(s.pack_v, in.pack_v); opt(s.dcdc_out_a, in.dcdc_a); opt(s.comp_a, in.comp);
+        opt(s.coupler_dc1_c, in.pin1); opt(s.coupler_dc3_c, in.pin3); opt(s.coupler_ac_c, in.pin_ac); opt(s.chg_power_limit_kw, in.lim);
 
         if (in.new_pack) last_pack = t;
 
@@ -1120,6 +1121,28 @@ int main() {
             CHECK(r.kwh_req == -1 && r.kwh_dcdc == -1 && r.kwh_cool == -1);  // not read: unknown, not zero
         }
     }
+    {   // ---- DC: the inlet's pin temperature (the warmer DC pin; the AC coupler is not the one in use) and the pack's limit at each curve point
+        Sim s;
+        In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -150; ch.dc = 1; ch.evse_v = 0; ch.evse_a = 0; ch.soc = 20; ch.pin_ac = 10; ch.lim = 180;
+        for (int i = 0; i < 300; ++i) { ch.pin1 = 30 + i * 0.1; ch.pin3 = 28 + i * 0.1; if (i >= 200) { ch.lim = 90; ch.kw = -88; } s.step(ch); }
+        In un; un.chg = obd::CHG_NOT_READY; un.pack_fresh = false; s.go(un, 15);
+        CHECK(s.done.size() == 1);
+        if (!s.done.empty()) {
+            const Record& r = s.done[0];
+            CHECK(r.is_dc == 1 && near(r.pin_max_c, 30 + 299 * 0.1, 0.11) && r.curve.size() >= 9);
+            if (r.curve.size() >= 9) {
+                const CurvePoint& a = r.curve[0]; const CurvePoint& b = r.curve[6];                     // ~30 s and ~210 s in (the limit dropped at 200 s)
+                CHECK(a.pin_c > 30 && a.pin_c < 36 && b.pin_c > a.pin_c + 15 && near(a.lim_kw, 180, 1e-9) && near(b.lim_kw, 90, 1e-9));
+            }
+            Record back; CHECK(parseRecord(serializeRecord(r), back) && back.curve.size() == r.curve.size() && near(back.curve[0].pin_c, r.curve[0].pin_c, 0.06) && near(back.pin_max_c, r.pin_max_c, 1e-6));
+            Record o12; CHECK(parseRecord("kind=charge\nq=10,20.000,60.0,0.0556,0,-1.0,-100000000.0,15.0,5.000,1.000,0.000,21.0\n", o12) && o12.curve.size() == 1 && o12.curve[0].pin_c < -900 && o12.curve[0].lim_kw < 0);   // a 12-field checkpoint
+        }
+        {   // AC: the AC coupler
+            Sim a; In ac; ac.chg = obd::CHG_CHARGING; ac.kw = -11; ac.pin_ac = 35; ac.pin1 = 12; ac.pin3 = 12;
+            a.go(ac, 120); In u2; u2.chg = obd::CHG_NOT_READY; u2.pack_fresh = false; a.go(u2, 15);
+            CHECK(a.done.size() == 1 && a.done[0].is_dc == 0 && near(a.done[0].pin_max_c, 35, 1e-9) && !a.done[0].curve.empty() && near(a.done[0].curve[0].pin_c, 35, 1e-9));
+        }
+    }
     {   // ---- DC: the energy asked of the station and the DC/DC's, the pieces of what the station sent
         Sim s;
         In ch; ch.chg = obd::CHG_CHARGING; ch.kw = -100; ch.dc = 1; ch.evse_v = 0; ch.evse_a = 0; ch.soc = 30;
@@ -1134,6 +1157,7 @@ int main() {
             Record b = r; const Record m = mergeRecords(r, b);
             CHECK(near(m.kwh_req, 2 * r.kwh_req, 1e-9) && near(m.kwh_dcdc, 2 * r.kwh_dcdc, 1e-9) && near(m.kwh_cool, 2 * r.kwh_cool, 1e-9));
             Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.kwh_req, r.kwh_req, 1e-6) && near(back.kwh_dcdc, r.kwh_dcdc, 1e-6) && near(back.kwh_cool, r.kwh_cool, 1e-6));
+            CHECK(r.pin_max_c == -999 && !r.curve.empty() && r.curve[0].pin_c < -900 && r.curve[0].lim_kw < 0);   // the pins not read: unknown
         }
     }
     {   // ---- no home configured: a charge's place stays unknown

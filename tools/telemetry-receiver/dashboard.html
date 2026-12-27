@@ -394,6 +394,7 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
   if(kwh>0&&jeff)r('Range added',`about ${fmt(kwh*jeff,0)} mi <span class="muted">at this trip's ${fmt(jeff,2)} mi/kWh</span>`);
   r('Pack temperature',D.t_pack_start_c!=null||D.t_pack_end_c!=null?pair(te(D.t_pack_start_c),te(D.t_pack_end_c),' \u00b0F')+(D.t_pack_max_c!=null?` <span class="muted">(warmest ${fmt(F(D.t_pack_max_c),0)})</span>`:''):null);
   r('Outside',D.t_ext_start_c!=null?pair(te(D.t_ext_start_c),te(D.t_ext_end_c),' \u00b0F'):null);
+  r('Inlet pins',D.pin_max_c!=null?`warmest ${fmt(F(D.pin_max_c),0)} \u00b0F`+(dc?' <span class="muted">(the DC pins)</span>':''):null);
   r('Heater / A/C',D.kwh_heater!=null||D.kwh_cool!=null?`${D.kwh_heater!=null?fmt(D.kwh_heater,2):'?'} / ${D.kwh_cool!=null?'\u2248 '+fmt(D.kwh_cool,2):'?'} kWh <span class="muted">(coolant heater / A/C compressor, estimated)</span>`:null);
   h('Power');r('Average / peak',`${fmt(c.avg_kw,1)} / ${fmt(c.peak_kw,1)} kW`);
   if(dc)r('Power started to taper at',D.taper_soc!=null?fmt(D.taper_soc,0)+'%':null);
@@ -499,8 +500,9 @@ const DRIVE_M=[{k:'kw',name:'Power',u:'kW',d:0,zero:true},{k:'mph',name:'Speed',
 const DRIVE_P=[{name:'Speed vs efficiency',mode:'xy',x:'mph',y:'eff'},{name:'Efficiency and elevation',mode:'line',sel:['eff','ft']},{name:'Efficiency and outside temperature',mode:'line',sel:['eff','tf']},
   {name:'Battery % vs energy remaining',mode:'xy',x:'rem',y:'soc'},{name:'Power and speed',mode:'line',sel:['kw','mph']},{name:'Pack temperature and heater',mode:'line',sel:['tp','htr']}];
 const CHARGE_M=[{k:'kw',name:'Power',u:'kW into the pack',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},{k:'kwh',name:'Energy added',u:'kWh',d:1,zero:true},{k:'tp',name:'Pack temperature',u:'\u00b0F',d:0},
-  {k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true}];
-const CHARGE_P=[{name:'Charge speed vs battery %',mode:'xy',x:'soc',y:'kw'},{name:'Charge speed vs pack temperature',mode:'xy',x:'tp',y:'kw'},{name:'Power, battery % and pack temperature',mode:'line',sel:['kw','soc','tp']},
+  {k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'pin',name:'Pin temperature',u:'\u00b0F (the charge inlet)',d:0},{k:'lim',name:'Pack allows',u:'kW',d:0,zero:true}];
+// a derate at the inlet: the power falls while the pack still allows more and the pins are hot; a taper: the power follows what the pack allows
+const CHARGE_P=[{name:'Charge speed vs battery %',mode:'xy',x:'soc',y:'kw'},{name:'Charge speed vs pin temperature',mode:'xy',x:'pin',y:'kw'},{name:'Power, pack limit and pin temperature',mode:'line',sel:['kw','lim','pin']},{name:'Charge speed vs pack temperature',mode:'xy',x:'tp',y:'kw'},{name:'Power, battery % and pack temperature',mode:'line',sel:['kw','soc','tp']},
   {name:'Energy added vs battery %',mode:'xy',x:'soc',y:'kwh'}];
 // the drive readings of legs, one row per point: miles from the start of the first leg given, the trip's energy used so far, mi/kWh over 2 minutes
 function driveRows(legs){const rows=[];let mi0=0,used0=0;
@@ -514,7 +516,7 @@ function driveRows(legs){const rows=[];let mi0=0,used0=0;
     const sc=mi>0.05&&l.km>0?l.km*KM/mi:1;part.forEach(r=>{r.mi=mi0+r.mi*sc;rows.push(r)});   // the integrated speed, scaled to the leg's distance
     mi0+=l.km>0?l.km*KM:mi;used0+=l.kwh_net||0});
   return rows}
-function chargeRows(c){return ((c.detail||{}).series||[]).map(q=>({seg:0,t:c.start+q[0],kw:q[1],soc:q[2],tp:q[3]!=null?F(q[3]):null,est:q[4],kwh:q[5],htr:q[6]}))}
+function chargeRows(c){return ((c.detail||{}).series||[]).map(q=>({seg:0,t:c.start+q[0],kw:q[1],soc:q[2],tp:q[3]!=null?F(q[3]):null,est:q[4],kwh:q[5],htr:q[6],pin:q[7]!=null?F(q[7]):null,lim:q[8]}))}
 const CMP={};
 // cfg: {kind, rows, metrics, presets, xs: [{k, name, fmt, tickfmt}], marks(xk) -> [{x, label}], spans(xk) -> [[a, b]], when(row)}
 function compare(el,cfg){const M=cfg.metrics.filter(m=>cfg.rows.filter(r=>r[m.k]!=null).length>2),has=k=>M.some(m=>m.k===k),P=cfg.presets.filter(p=>p.mode==='xy'?has(p.x)&&has(p.y):p.sel.every(has));

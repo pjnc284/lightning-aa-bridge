@@ -97,8 +97,11 @@ and pack temperature. Energy remaining is estimated: the truck's reading at the 
 set common pairs: speed vs efficiency, efficiency and elevation, efficiency and outside temperature, battery % vs energy remaining, power and speed, and
 pack temperature and heater.
 
-Charge readings: power, battery %, energy added, pack temperature and coolant heater. The buttons: charge speed vs battery %, charge speed vs pack
-temperature, power with battery % and pack temperature, and energy added vs battery %.
+Charge readings: power, battery %, energy added, pack temperature, coolant heater, the charge inlet's pin temperature (the warmer DC pin on DC, the AC
+coupler on AC) and the power the pack allows (48FB). The buttons: charge speed vs battery %, charge speed vs pin temperature, power with the pack's
+limit and pin temperature, charge speed vs pack temperature, power with battery % and pack temperature, and energy added vs battery %. A derate at the
+inlet shows as power falling while the pack still allows more and the pins are hot; a taper follows the pack's limit down. Only charges recorded by a
+bridge from 2026-12-27 on have the pin and limit readings.
 
 The choice is kept in this browser, separately for drives and for charges.
 

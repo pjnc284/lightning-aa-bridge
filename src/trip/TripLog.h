@@ -36,7 +36,8 @@ struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0
 // interval the battery's thermal mode was HEAT (heat_f) or one of the coolant (cooling) modes (cool_f), 0..1.
 // Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0, heat_f / cool_f < 0. No position: a profile is kept and sent whatever include_track says.
 constexpr double ALT_NONE = -1e8;
-struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1, t_pack_c = -999; };
+struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1, t_pack_c = -999;
+                    double pin_c = -999, lim_kw = -1; };   // charges: the inlet's pin temperature (DC pins on DC, the AC coupler on AC), the kW the pack allowed (48FB)
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
                       F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered
@@ -78,6 +79,7 @@ struct Record {
     // Winter detail (trips and charges)
     double t_max_start_c = -999, t_max_end_c = -999;   // the warmest battery module (4808, the "Pack max" reading) at the start and the end
     double kwh_heater = -1;                            // energy the coolant heater drew (48DE), -1 = never read
+    double pin_max_c = -999;                           // a charge: the warmest inlet pin reading (DC: 4897 / 48A4, AC: 4888)
     double kwh_cool = -1;                              // energy the A/C compressor drew (cabin and battery cooling), estimated from 99AB (obd::Snapshot::ac_kw), -1 = never read
     double kwh_req = -1;                               // a charge: pack volts x the amps the pack asked the charger for (4842), while charging: the most a DC station can have sent. -1 = never read
     double kwh_dcdc = -1;                              // a charge: the DC/DC converter's 12 V output (4836 x 402A) while charging, -1 = never read. On DC the station feeds it too
@@ -178,6 +180,7 @@ private:
     static double wallKw(const obd::Snapshot& s);                // AC power from the station now (kW, onboard chargers), 0 when not read
     void feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt);
     void chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt);
+    static double pinTemp(const obd::Snapshot& s, double is_dc);   // the inlet pin temperature, C (-999 = not read)
     void finish(Open& o, const obd::Snapshot* s, int64_t wall_s, const char* reason, int64_t end_mono_ms);
     // Unique across service restarts within one boot: the start time (monotonic ms since boot) cannot repeat. A per-run counter did repeat: after a restart the next trip was
     // "<boot>-1" again, the unique id in trips.db refused it and the whole trip was silently lost.
