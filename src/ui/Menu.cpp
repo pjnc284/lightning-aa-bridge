@@ -35,7 +35,7 @@ static const Menu::Pal kLight{
 #define kWarm (P_->warm)
 static const Color kHeatRed{229, 72, 77, 255};   // the heater running (its kW and the Heater row): the red the trip graph shades heater power with
 
-enum Icon { ICON_NONE, ICON_AA, ICON_CAM, ICON_SPLIT, ICON_PIP, ICON_GEAR, ICON_MAX, ICON_CLOSE, ICON_FIT, ICON_FILL, ICON_MIRROR, ICON_FLIP, ICON_ZOOM, ICON_ZONE, ICON_PRECOND, ICON_RESET, ICON_ENERGY, ICON_RADIO, ICON_PLAY, ICON_STOP, ICON_MIN, ICON_PREV, ICON_NEXT, ICON_PAUSE, ICON_PHONE, ICON_VIZ, ICON_ART };
+enum Icon { ICON_NONE, ICON_AA, ICON_CAM, ICON_SPLIT, ICON_PIP, ICON_GEAR, ICON_MAX, ICON_CLOSE, ICON_FIT, ICON_FILL, ICON_MIRROR, ICON_FLIP, ICON_ZOOM, ICON_ZONE, ICON_PRECOND, ICON_RESET, ICON_ENERGY, ICON_RADIO, ICON_PLAY, ICON_STOP, ICON_MIN, ICON_PREV, ICON_NEXT, ICON_PAUSE, ICON_PHONE, ICON_VIZ, ICON_ART, ICON_SHOT };
 enum Style { ST_BUTTON = 0, ST_SEGMENT = 1, ST_PANE = 2, ST_PILL = 3, ST_CHIP = 4 };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -223,7 +223,7 @@ void Menu::build(const Model& m, int64_t now) {
         // ---- right-edge pill / tab ----
         const Rect R = handleRect(W_, H_);
         pill_ = R;
-        if (pillOpen(m) && !m.split_dragging) {                           // no strip while the divider is dragged: the overlay must stay tiny
+        if (pillOpen(m) && !m.split_dragging && !m.shot_busy) {                           // no strip while the divider is dragged: the overlay must stay tiny
             const bool pc = m.precond_shown, en = m.energy_shown;          // 6-7 buttons instead of 5: the strip height is fixed, so they get a little smaller
             struct B { int id; int ic; Mode md; bool isMode; bool divBefore; };
             std::vector<B> bs = {{ID_MODE_AA, ICON_AA, Mode::FullAA, true, false}};
@@ -240,13 +240,14 @@ void Menu::build(const Model& m, int64_t now) {
             if (en) bs.push_back({ID_MODE_ENERGY, ICON_ENERGY, Mode::Energy, true, div()});
             if (rd) bs.push_back({ID_RADIO_OPEN, ICON_RADIO, Mode::FullAA, false, div()});
             if (pc) bs.push_back({ID_PRECOND, ICON_PRECOND, Mode::FullAA, false, div()});
+            if (m.shot_shown) bs.push_back({ID_SHOT, ICON_SHOT, Mode::FullAA, false, div()});   // the screenshot button (the pill is left out of the picture)
             bs.push_back({ID_SETTINGS, ICON_GEAR, Mode::FullAA, false, div()});
             auto paneSel = [&](int id) {                                    // Window / Split: the icon of what the pane shows is lit
                 if (!swapsPane(m)) return false;
                 return id == ID_MODE_ENERGY ? m.pane_energy : id == ID_RADIO_OPEN ? m.pane_radio : id == ID_MODE_CAM ? (m.pane_energy || m.pane_radio ? m.prefs.cam_inset : true) : false; };
             const bool mainShown = m.mode == Mode::FullAA || m.mode == Mode::Pip || m.mode == Mode::Split;                // the main picture (Android Auto or the visualiser) is on screen
             const bool vizLit = m.viz_main && mainShown, artLit = m.art_main && mainShown, aaLit = !m.viz_main && !m.art_main && mainShown;
-            const int n = (int)bs.size(), bw = S(60), divh = S(12), gp = (pc || en || rd) ? S(5) : S(6);
+            const int n = (int)bs.size(), bw = S(60), divh = S(12), gp = (pc || en || rd || m.shot_shown) ? S(5) : S(6);
             int ndiv = 0; for (const auto& b : bs) if (b.divBefore) ++ndiv;
             int bh = (R.h - S(12) - (n - 1) * gp - ndiv * divh) / n; bh = std::min(bh, S(56));
             const int tot = n * bh + (n - 1) * gp + ndiv * divh, x = R.x + S(8); int y = R.y + (R.h - tot) / 2;
@@ -479,6 +480,12 @@ void Menu::drawIcon(Canvas& c, int icon, const Rect& area, Color fg, double alph
     case ICON_CAM:
         c.fillRoundRect(R(0.10, 0.30, 0.54, 0.40), u * 0.07, col);
         c.fillTriangle(X(0.68), Y(0.50), X(0.90), Y(0.32), X(0.90), Y(0.68), col);
+        break;
+    case ICON_SHOT:    // a still camera: body outline, the viewfinder bump on top, the lens ring with a dot
+        c.fillRoundRect(R(0.33, 0.18, 0.34, 0.16), u * 0.04, col);
+        c.strokeRoundRect(R(0.10, 0.28, 0.80, 0.56), u * 0.09, t, col);
+        c.strokeRoundRect(R(0.34, 0.40, 0.32, 0.32), u * 0.16, t, col);
+        c.fillRoundRect(R(0.455, 0.515, 0.09, 0.09), u * 0.045, col);
         break;
     case ICON_PIP:
         c.strokeRoundRect(R(0.10, 0.22, 0.80, 0.56), u * 0.08, t, col);
@@ -1490,7 +1497,7 @@ void Menu::render(Canvas& c, const Model& m, int64_t now) {
         }
         drawToast(c, m);                                                              // above the content, below the pill
         drawDoorPrompt(c, m);
-        if (pillOpen(m) && !m.split_dragging) {
+        if (pillOpen(m) && !m.split_dragging && !m.shot_busy) {
             const Rect R = pill_;
             c.fillRoundRect({R.x, R.y, R.w + S(30), R.h}, S(28), kPillBg);
             c.strokeRoundRect({R.x, R.y, R.w + S(30), R.h}, S(28), std::max(1, S(2)), kPillBorder);
@@ -1585,6 +1592,7 @@ Intent Menu::activate(int id, const Model& m) {
     switch (id) {
     case ID_HANDLE: screen_ = Screen::Home; break;
     case ID_SETTINGS: screen_ = Screen::Settings; break;
+    case ID_SHOT: it.kind = Intent::Screenshot; sleep(); break;      // the pill goes away first; UiController takes the picture once it is gone
     case ID_PRECOND: it.kind = Intent::SetPrecond; it.i = m.precond ? 0 : 1; if (screen_ == Screen::Hidden) screen_ = Screen::Home; break;   // the pill stays open a moment so the new state is seen
     case ID_CLOSE: screen_ = Screen::Hidden; break;
     case ID_BACK:

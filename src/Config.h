@@ -70,6 +70,10 @@ struct Config {
     // STAGED (default 0 = not shown): a "precondition battery for fast charging" toggle on the pill. Nothing is sent to the vehicle yet - the real trigger message has to be
     // captured from Google Maps first. With 1 the button appears and its on/off state is tracked and logged.
     bool precondition_button   = false;
+    // A camera button on the pill saves what the truck's screen shows (the picture sent to Sync: Android Auto, the camera, this UI; the pill itself is left out)
+    // as a PNG in screenshot_dir. The command "screenshot" (the UI command socket) does the same.
+    bool screenshot_button     = true;
+    std::string screenshot_dir = "/var/lib/aa-bridge/screenshots";
     std::string viz_dir        = "/opt/aa-bridge/viz";   // H.264 .mp4 dance clips for the visualiser, which can replace Android Auto as the main picture; the button shows only when the folder holds clips
     std::string uniqlock_dir   = "/opt/aa-bridge/music";   // Uniqlock's music as .mp3 files (tools/uniqlock-music-convert.sh); when it holds some, "Uniqlock" is a radio station
     std::string gallery_dir    = "/opt/aa-bridge/gallery";   // pictures (JPEG / PNG) for the art gallery, which can replace Android Auto as the main picture like the visualiser; the button shows only when the folder holds some
@@ -292,6 +296,8 @@ struct Config {
             else if (key == "camera_fps") c.camera_fps = std::stoi(val);
             else if (key == "split_probe_s") c.split_probe_s = std::stoi(val);
             else if (key == "precondition_button") c.precondition_button = (val == "1" || val == "true");
+            else if (key == "screenshot_button") c.screenshot_button = (val == "1" || val == "true");
+            else if (key == "screenshot_dir") c.screenshot_dir = val;
             else if (key == "viz_dir") c.viz_dir = val;
             else if (key == "uniqlock_dir") c.uniqlock_dir = val;
             else if (key == "gallery_dir") c.gallery_dir = val;

@@ -14,6 +14,9 @@
 #include <vector>
 #include <array>
 #include "../compositor/UiBlend.h"
+#include "../compositor/StillPng.h"
+#include <ctime>
+#include <filesystem>
 #include "Placeholder.h"
 #include "Image.h"
 #include "../vehicle/Merge.h"
@@ -542,6 +545,10 @@ void UiController::chargeWatchTickLocked(int64_t now) {
 }
 void UiController::pushToast(const std::string& text, int level, int icon) {
     std::lock_guard<std::mutex> l(m_);
+    pushToastLocked(text, level, icon);
+}
+
+void UiController::pushToastLocked(const std::string& text, int level, int icon) {
     if (text.empty()) return;
     if (!toast_text_.empty() && toast_text_ == text) return;                          // the same message is already on screen
     if (!toast_q_.empty() && toast_q_.back().text == text) return;                    // ... or about to be
@@ -653,6 +660,52 @@ bool UiController::doorTickLocked(int64_t now) {
     const int s = (int)((door_until_ms_ - now + 999) / 1000);
     if (s == door_shown_s_) return false;
     door_shown_s_ = s; return true;                                         // the countdown changed: redraw
+}
+
+// ---- screenshot ----------------------------------------------------------------------------------------------------------------------------
+void UiController::startShotLocked() {
+    if (shot_state_ != 0) return;                                             // one at a time
+    shot_state_ = 1; shot_redraw_ = true; shot_at_ms_ = nowMs() + 400;        // the redraw without the pill has to reach the encoder first
+    menu_.sleep();
+    std::cout << "[Ui] screenshot requested" << std::endl;
+}
+
+bool UiController::shotTickLocked(int64_t now) {
+    if (shot_redraw_) { shot_redraw_ = false; return true; }               // (a command does not redraw by itself)
+    if (shot_state_ == 1 && now >= shot_at_ms_) {
+        shot_state_ = 2; shot_at_ms_ = now + 8000; const int seq = ++shot_seq_; const std::string dir = cfg_.screenshot_dir;
+        comp_->captureNextFrame([this, seq, dir](std::vector<uint8_t> f, int w, int h) {
+            std::string err, name;
+            bool ok = false;
+            if (f.empty()) err = "no picture";
+            else {
+                std::error_code ec; std::filesystem::create_directories(dir, ec);
+                const std::time_t t = std::time(nullptr); std::tm lt{}; localtime_r(&t, &lt);
+                char b[40]; std::strftime(b, sizeof b, "shot-%Y%m%d-%H%M%S", &lt);
+                name = b; std::string path = dir + "/" + name + ".png";
+                for (int i = 2; std::filesystem::exists(path, ec) && i < 100; ++i) path = dir + "/" + name + "-" + std::to_string(i) + ".png";   // two in one second
+                ok = still::savePng(path, f, w, h, &err);
+                name = path;
+            }
+            std::lock_guard<std::mutex> l(m_);
+            if (seq != shot_seq_) return;                                     // given up on already
+            shot_have_result_ = true; shot_result_ok_ = ok; shot_result_ = ok ? name : err;
+        });
+        return true;
+    }
+    if (shot_state_ != 2) return false;
+    if (shot_have_result_) {
+        shot_have_result_ = false; shot_state_ = 0;
+        if (shot_result_ok_) { std::cout << "[Ui] screenshot saved: " << shot_result_ << std::endl; pushToastLocked("Screenshot saved", 0, 0); }
+        else { std::cerr << "[Ui] screenshot failed: " << shot_result_ << std::endl; pushToastLocked("Screenshot failed", 1, 3); }
+        return true;
+    }
+    if (now >= shot_at_ms_) {                                                 // no frame reached the encoder, or the PNG took too long
+        ++shot_seq_; shot_state_ = 0;
+        std::cerr << "[Ui] screenshot failed: timed out" << std::endl; pushToastLocked("Screenshot failed", 1, 3);
+        return true;
+    }
+    return false;
 }
 
 bool UiController::toastTickLocked(int64_t now) {
@@ -871,7 +924,7 @@ Model UiController::modelLocked() const {
         m.truck_line1 = a.str(); m.truck_line2 = b.str();
     }
     m.camera_enabled = cfg_.camera_enable; m.pane_energy = paneEnergy(); m.pane_radio = paneRadio(); m.pane_can_energy = cfg_.obd_enable; m.pane_can_radio = cfg_.radio_enable; m.energy_shown = cfg_.obd_enable; if (m.energy_shown) fillEnergyLocked(m);
-    m.precond_shown = cfg_.precondition_button; m.precond = precond_; m.base_art = comp_->baseArt(); m.pip_corners = cfg_.pip_corners; m.corner_restore = cfg_.pip_corner_restore && comp_->uiBlender(); m.pip_dragging = pipd_ == PipDrag::Dragging || pinch_ != Pinch::None;   // window moving/resizing: no corner covers (they would trail)
+    m.precond_shown = cfg_.precondition_button; m.shot_shown = cfg_.screenshot_button; m.shot_busy = shot_state_ != 0; m.precond = precond_; m.base_art = comp_->baseArt(); m.pip_corners = cfg_.pip_corners; m.corner_restore = cfg_.pip_corner_restore && comp_->uiBlender(); m.pip_dragging = pipd_ == PipDrag::Dragging || pinch_ != Pinch::None;   // window moving/resizing: no corner covers (they would trail)
     m.mode = mode_; m.prefs = prefs_; m.phone = phone_; m.camera = camera_; m.moving = moving_; m.layout = layout_;
     Prefs full = prefs_; full.roi = Roi(); full.cam_zoom = 1.0; full.cam_fill = false;
     m.cam_view = compute(Mode::FullCam, full, vw_, vh_, cfg_.camera_width, cfg_.camera_height, false, true).camera.rect;
@@ -1666,6 +1719,7 @@ void UiController::applyIntentLocked(const Intent& it) {
         const size_t k = (size_t)radio_page_ * kRadioPerPage + (size_t)std::max(0, it.i);
         if (radio_ && k < radio_rows_.size()) radioPlayLocked(radio_rows_[k].url);
         } break;
+    case Intent::Screenshot: if (cfg_.screenshot_button) startShotLocked(); break;
     case Intent::ForgetPhones:
         if (phone_reset_ && !phones_busy_) {
             phones_busy_ = true; phones_msg_ = "Forgetting the paired phones..."; phones_dirty_ = true;
@@ -1806,6 +1860,7 @@ void UiController::commandLocked(const std::string& line, bool& save, bool& ok) 
             std::cout << "[Ui] door " << (cfg_.door_prompt ? "prompt: " : "chime: ") << door_verb_ << " " << a << " in " << sec << " s" << std::endl;
             if (door_sound_) door_sound_(verb != "closing"); }
     }
+    else if (c == "screenshot") startShotLocked();
     else if (c == "mode") { Mode m; if ((ok = parseMode(a, m))) { mode_ = prev_mode_ = allowedMode(m); } }
     else if (c == "start") { if (a == "settings") { prefs_.start_settings = true; save = true; } else { Mode m; if ((ok = parseMode(a, m))) { prefs_.start_mode = m; prefs_.start_settings = false; save = true; } } }
     else if (c == "camfill") { prefs_.cam_fill = (a == "1"); save = true; }
@@ -1928,6 +1983,7 @@ void UiController::loop() {
         if (energyTabTickLocked(now)) changed = true;
         chargeWatchTickLocked(now);
         if (wifi_ && now - wifi_status_ms_ >= 15000) { wifi_status_ms_ = now; wifi_->refreshStatus(); }   // the footer's Wi-Fi indicator (the redraw signature picks up a change)
+        if (shotTickLocked(now)) changed = true;
         if (toastTickLocked(now)) changed = true;
         if (doorTickLocked(now)) changed = true;
         doorFixTickLocked(now);

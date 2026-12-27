@@ -50,6 +50,7 @@ enum Id : int {
     ID_KEY_BKSP = 250, ID_KEY_SHIFT, ID_KEY_SYM, ID_KEY_SHOW, ID_KEY_GO,   // the password keyboard
     ID_KEY0 = 300,                                                      // ID_KEY0 + c: the key that types the ASCII character c (32..126)
     ID_MODE_ART = 701,                                                  // the art gallery
+    ID_SHOT = 702,                                                      // the pill's screenshot button (config screenshot_button)
     ID_MODE_VIZ = 700,                                                  // the full-screen visualiser
     ID_SPLIT_HANDLE = 150,                                              // Split: the divider band (drag to resize)
     ID_RADIO_OPEN = 450, ID_RADIO_NEARBY, ID_RADIO_PAGE_PREV, ID_RADIO_PAGE_NEXT,   // internet radio: pane controls and page
@@ -79,6 +80,8 @@ struct Model {
     bool precond_shown = false;           // the pill carries the battery-preconditioning toggle (staged feature, config precondition_button)
     int precond = 0;                      // 0 off, 1 on (requested; never saved: always off after a restart)
     bool energy_shown = false;            // the strip carries the Energy (vehicle data) page button (config obd_enable)
+    bool shot_shown = false;              // the strip carries the screenshot button (config screenshot_button)
+    bool shot_busy = false;               // a screenshot is being taken: no pill at all, so it is not in the picture
     // slot: what the row is, for the layouts that place rows in fixed spots (the slim pane's grid, the Drive graph's header): see the SLOT_ constants
     // grid_only: only the slim pane's grid shows it (the full page and the tall pane say it elsewhere, in a tile's line)
     // level: 0 normal, 1 accent (regen / active), 2 warning, 3 dim (raw value), -1 stale (dash)
@@ -185,7 +188,7 @@ struct Model {
 struct Intent {
     enum Kind { None, SetMode, SetStart, SetStartSettings, SetStartLast, SetMain, SetCorner, SetSize, SetAutoCam, ResetRoi, SaveRoi, BeginZoneEdit, EndZoneEdit,
                 SetCamFill, SetCamMirror, SetCamFlip, ResetCamView, OpenDebug, SetDbgGear, SetDbgDriving, SetDbgNight, SetPrecond, SysRestart, SysReboot, SysShutdown, SetTheme, SetSplitDrag,
-                ForgetPhones, SetPane, PaneMin, DoorCancel, DoorToggle, DoorSkip, DoorDismiss, SetCamInset, CamMain, OpenRadio, MediaKey, RadioStep, PhoneSwitch, RadioToggle, RadioNearby, RadioPlayRow, RadioPage, SetEnergyTab, SetTripPage, OpenTrip, TripBack, ResetTripCounter, EndTrip, OpenObdPair, CloseObdPair, ObdScan, ObdPick, ObdForget,
+                ForgetPhones, Screenshot, SetPane, PaneMin, DoorCancel, DoorToggle, DoorSkip, DoorDismiss, SetCamInset, CamMain, OpenRadio, MediaKey, RadioStep, PhoneSwitch, RadioToggle, RadioNearby, RadioPlayRow, RadioPage, SetEnergyTab, SetTripPage, OpenTrip, TripBack, ResetTripCounter, EndTrip, OpenObdPair, CloseObdPair, ObdScan, ObdPick, ObdForget,
                 OpenWifi, CloseWifi, WifiScan, WifiPick, WifiForget, WifiKeyCancel, WifiType, WifiBksp, WifiShift, WifiSym, WifiShow, WifiGo } kind = None;
     int i = 0;                            // mode / corner / size enum value, or bool; WifiType: the character
     double d = 0;                         // split ratio
@@ -225,6 +228,7 @@ public:
     void open() { screen_ = Screen::Home; }
     void openSettings() { screen_ = Screen::Settings; }
     void hide() { screen_ = Screen::Hidden; pressed_ = ID_NONE; }
+    void sleep() { hide(); last_activity_ = -1000000; }          // hidden AND asleep: the pill does not come back until the next touch
     void setScreen(Screen s) { screen_ = s; }
     bool rowsPage() const { return screen_ == Screen::Settings || screen_ == Screen::Debug || screen_ == Screen::ObdPair || screen_ == Screen::Wifi || screen_ == Screen::WifiKey || screen_ == Screen::Radio; }   // the opaque card pages with rows
     bool pillOpen(const Model& m) const { return screen_ == Screen::Home || (screen_ == Screen::Hidden && (fullPage(m.mode) || awakeAt(now_))); }

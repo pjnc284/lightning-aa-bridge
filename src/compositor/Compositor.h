@@ -3,6 +3,7 @@
 #include <functional>
 #include <cstdint>
 #include <cstddef>
+#include <vector>
 #include "../Config.h"
 #include "../ui/Layout.h"
 
@@ -45,6 +46,10 @@ public:
     // One-shot: call `cb` (from a short-lived thread) when the next decoded phone frame leaves the phone branch. Lets the UI keep the placeholder up
     // until real picture exists. Re-arm on every new phone session.
     void armPhoneVideoNotify(std::function<void()> cb);
+    // One-shot screenshot: the next frame that goes into the encoder (what the truck shows: the video, the camera, the blended UI) as packed I420,
+    // w*h*3/2 bytes. `cb` runs on a short-lived thread; an empty vector = the frame could not be read. A second request replaces the first.
+    using StillCallback = std::function<void(std::vector<uint8_t> i420, int w, int h)>;
+    void captureNextFrame(StillCallback cb);
     // Called (from the watchdog thread) when camera frames start / stop arriving. Drives the camera placeholder.
     void setCameraPresenceCallback(std::function<void(bool)> cb);
     void setCameraFlip(bool mirror, bool flip);                    // horizontal / vertical flip of the camera picture (how it is mounted)

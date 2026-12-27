@@ -304,6 +304,12 @@ private:
     void doorFixTickLocked(int64_t now);
     void doorSocketOpen(); void doorSocketClose();
     void doorAcceptLocked(); void doorReadLocked(); void doorDropLocked(const char* why); void doorLineLocked(const std::string& line); bool doorSendLocked(const std::string& line);
+    void pushToastLocked(const std::string& text, int level = 0, int icon = 0);
+    // Screenshot (the pill's button, or the command "screenshot"): 1 = the pill is going away (wait shot_at_ms_), 2 = a frame was asked of the compositor
+    // (give up at shot_at_ms_). The saver thread leaves its outcome in shot_result_; shot_seq_ ties it to its request.
+    int shot_state_ = 0; bool shot_redraw_ = false; int64_t shot_at_ms_ = 0; int shot_seq_ = 0; bool shot_have_result_ = false; std::string shot_result_; bool shot_result_ok_ = false;
+    void startShotLocked();
+    bool shotTickLocked(int64_t now);                          // true when the picture needs a redraw
     bool toastTickLocked(int64_t now);                         // start the next toast / expire the current one; true when the picture needs a redraw
     struct ToastItem { std::string text; int level, icon, ms; };
     std::deque<ToastItem> toast_q_; std::string toast_text_; int toast_level_ = 0, toast_icon_ = 0; int64_t toast_until_ms_ = 0, toast_end_ms_ = 0;                     // plug-in debounce and the Charging auto-switch; true when the page needs a redraw

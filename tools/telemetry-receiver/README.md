@@ -31,6 +31,14 @@ marks a start derived from the end. `truncated: true` means power was cut while 
 (the sign convention of the pack current is not yet verified on a real truck). A `trip` carries its GPS track as `data.track` (`columns` = `t_s, lat, lon, alt_m, kph, heading` and `points`, about one every 2 s) unless the Pi has
 `include_track=0`. A `charge` carries its charge curve as `data.curve` (`columns` = `t_s, kw, soc, kwh, est`: seconds since the start, average power into the pack over the interval before the point, battery %, energy into the pack so far, 1 = estimated over a stretch the truck was quiet; about one point every 30 s, sent whatever `include_track` says: it has no location). A stretch with no points means the truck did not answer (it stops about 15 minutes after it is locked). A `trip` carries its profile in `data.curve` too, one point about every 10 s: `t_s, kw, soc, kwh, est, kph, alt_m, t_ext_c, heater_kw` (`kw` + = drawn from the battery, - = regen, averaged over the interval before the point; `kwh` = net used so far; `kph` the average speed over the interval; `alt_m` the GPS altitude, left out with `include_track=0`; `t_ext_c` outside; `heater_kw` the coolant heater's average power; `heat_f` / `cool_f` the share of the interval, 0..1, that the battery's thermal mode was HEAT / a cooling mode; `t_pack_c` the pack temperature, in charge curves too). A column with no value in the whole record is left out, and a null is a value that was not read. A trip's `precond_s` is the time the battery's thermal mode was heating or cooling it while driving, and `heat_s` / `cool_s` (trips and charges) split that into heating and cooling. A `charge` with `session` = 1 is not a charge but plugged-in conditioning: the truck drew power from the station without charging (keeping a cold battery warm, or warming the battery and cabin for a departure time); its `kwh_wall` is what the station supplied, `kwh_pack` is near zero, and it ends as `unplugged`, `charging` (a charge began), `done` (5 min without drawing) or `asleep`. A `charge` has `lat` / `lon`, where it happened (the first position read during it), only with `include_track=1`. A charge now also ends as `complete` once the battery reached its target and charging stopped for a minute; `kwh_heater` (trips and charges) is the energy the coolant heater drew. Files are stored as `<data>/<kind>/<id>.json`.
 
+### Screenshots
+
+`POST <url>/v1/screenshot`, `Content-Type: image/png`, `Authorization: Bearer <token>`, `X-Name: shot-YYYYMMDD-HHMMSS.png` (a `-2` before `.png` for a second one
+in the same second), body = the PNG. The receiver stores it as `<data>/screenshot/<name>`: 200 stored, 409 that name is already stored, 400 a bad name or not a PNG,
+413 over 32 MB, 415 not `image/png`. These are the pictures from the camera button on the bridge's menu: the frame sent to the truck's screen, with the bridge's own
+panels on it, taken in the Pi's local time. The uploader sends them after the records, under the same rules (allowed Wi-Fi only, not during a phone session), and
+then moves each one into `uploaded/` on the Pi (the newest 50 stay there). `screenshots=0` in telemetry.conf keeps them on the Pi.
+
 The receiver never logs request bodies or the Authorization header (locations and the token stay out of its log).
 
 ## Dashboard
@@ -140,6 +148,9 @@ be named by hand. `--ac` includes AC charges away from home; `--places` names Op
 with invented towns, networks and prices. It shows in the list marked *sample*, and counts in the totals while it is there. "Remove sample" deletes
 `sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
 from its own pages (they need a header another site's page cannot send).
+
+**Screenshots** (the header link, shown once there is one; `?shots`): the pictures of the truck's screen, newest first and by day. Click one for full size;
+Download saves it, Delete removes the file from `<data>/screenshot/` (the dashboard's only change to what the receiver stored).
 
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
 

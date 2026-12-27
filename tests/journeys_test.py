@@ -296,6 +296,51 @@ class Sample(unittest.TestCase):
             finally:
                 srv.shutdown()
 
+    def test_dashboard_screenshots(self):
+        import json, threading, urllib.request, urllib.error
+        from http.server import ThreadingHTTPServer
+        import dashboard
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 100
+        with tempfile.TemporaryDirectory() as d:
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(d))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = "http://127.0.0.1:%d" % srv.server_port
+
+            def code(path, body=None, header=True):
+                h = {"Content-Type": "application/json"}
+                if header:
+                    h["X-Dashboard"] = "1"
+                req = urllib.request.Request(url + path, data=json.dumps(body).encode() if body is not None else None, headers=h, method="POST" if body is not None else "GET")
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.status, r.read(), r.headers.get("Content-Type")
+                except urllib.error.HTTPError as e:
+                    return e.code, b"", None
+            try:
+                self.assertEqual(json.load(urllib.request.urlopen(url + "/api/shots", timeout=10)), [])     # no folder yet
+                os.makedirs(os.path.join(d, "screenshot"))
+                for n in ("shot-20261227-161604.png", "shot-20261228-090000.png", "shot-20261228-090000-2.png", "notes.txt"):
+                    open(os.path.join(d, "screenshot", n), "wb").write(png)
+                open(os.path.join(d, "secret.txt"), "w").write("no")
+                L = json.load(urllib.request.urlopen(url + "/api/shots", timeout=10))
+                self.assertEqual([x["name"] for x in L], ["shot-20261228-090000-2.png", "shot-20261228-090000.png", "shot-20261227-161604.png"])   # newest first; notes.txt is not one
+                self.assertEqual((L[-1]["when"], L[-1]["bytes"]), ("2026-12-27 16:16:04", len(png)))
+                st, body, ct = code("/shots/shot-20261227-161604.png")
+                self.assertEqual((st, body, ct), (200, png, "image/png"))
+                self.assertEqual(code("/shots/notes.txt")[0], 404)
+                self.assertEqual(code("/shots/..%2Fsecret.txt")[0], 404)
+                self.assertEqual(code("/shots/../secret.txt")[0], 404)
+                self.assertEqual(code("/shots/shot-20990101-000000.png")[0], 404)   # a good name that is not there
+                self.assertEqual(code("/api/shot-delete", {"name": "shot-20261227-161604.png"}, header=False)[0], 403)
+                self.assertEqual(code("/api/shot-delete", {"name": "../secret.txt"})[0], 400)
+                self.assertEqual(code("/api/shot-delete", {"name": "shot-20261227-161604.png"})[0], 200)
+                self.assertFalse(os.path.exists(os.path.join(d, "screenshot", "shot-20261227-161604.png")))
+                self.assertEqual(code("/api/shot-delete", {"name": "shot-20261227-161604.png"})[0], 404)
+                self.assertTrue(os.path.exists(os.path.join(d, "secret.txt")))
+                self.assertEqual(len(json.load(urllib.request.urlopen(url + "/api/shots", timeout=10))), 2)
+            finally:
+                srv.shutdown()
+
 
 class Editing(unittest.TestCase):
     def test_a_price_set_for_one_charge(self):

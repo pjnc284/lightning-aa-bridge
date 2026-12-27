@@ -516,6 +516,36 @@ public:
         return GST_PAD_PROBE_OK;
     }
 
+    // ---- screenshot (see Compositor.h captureNextFrame): copied from the encoder's input, after the UI blend ----
+    std::mutex shot_m_; Compositor::StillCallback shot_cb_; std::atomic<bool> shot_armed_{false};
+    void captureNextFrame(Compositor::StillCallback cb) {
+        { std::lock_guard<std::mutex> l(shot_m_); shot_cb_ = std::move(cb); }
+        shot_armed_.store(true); markActive();                         // markActive: an idle-skipping pipeline sends the next frame now, not at the heartbeat
+    }
+    static GstPadProbeReturn shotProbe(GstPad* pad, GstPadProbeInfo* info, gpointer self) {
+        auto* s = static_cast<Impl*>(self);
+        if (!s->shot_armed_.load(std::memory_order_acquire)) return GST_PAD_PROBE_OK;
+        Compositor::StillCallback cb; { std::lock_guard<std::mutex> l(s->shot_m_); cb = std::move(s->shot_cb_); s->shot_cb_ = nullptr; s->shot_armed_.store(false); }
+        if (!cb) return GST_PAD_PROBE_OK;
+        std::vector<uint8_t> out; int fw = 0, fh = 0;
+        GstCaps* caps = gst_pad_get_current_caps(pad); GstVideoInfo vi; const bool ok = caps && gst_video_info_from_caps(&vi, caps) && GST_VIDEO_INFO_FORMAT(&vi) == GST_VIDEO_FORMAT_I420;
+        if (caps) gst_caps_unref(caps);
+        GstVideoFrame vf;
+        if (ok && gst_video_frame_map(&vf, &vi, GST_PAD_PROBE_INFO_BUFFER(info), GST_MAP_READ)) {
+            fw = GST_VIDEO_INFO_WIDTH(&vi); fh = GST_VIDEO_INFO_HEIGHT(&vi);
+            out.resize((size_t)fw * fh * 3 / 2);
+            uint8_t* d = out.data();
+            for (int p = 0; p < 3; ++p) {                                  // planes with their strides -> packed
+                const int pw = p ? fw / 2 : fw, ph = p ? fh / 2 : fh, st = GST_VIDEO_FRAME_PLANE_STRIDE(&vf, p);
+                const uint8_t* src = (const uint8_t*)GST_VIDEO_FRAME_PLANE_DATA(&vf, p);
+                for (int y = 0; y < ph; ++y) { std::memcpy(d, src + (size_t)y * st, (size_t)pw); d += pw; }
+            }
+            gst_video_frame_unmap(&vf);
+        }
+        std::thread([cb = std::move(cb), out = std::move(out), fw, fh]() mutable { cb(std::move(out), fw, fh); }).detach();   // the PNG is written off the streaming thread
+        return GST_PAD_PROBE_OK;
+    }
+
     void setHandle(const uint8_t* rgba, bool visible) { markActive();
         if (use_blend_) {
             const ui::Rect hr = ui::handleRect(config_.video_width, config_.video_height);
@@ -777,6 +807,10 @@ private:
                 if (GstPad* sp = gst_element_get_static_pad(ec, "src")) { gst_pad_add_probe(sp, GST_PAD_PROBE_TYPE_BUFFER, &Impl::blendProbe, this, nullptr); gst_object_unref(sp); }
                 gst_object_unref(ec);
             }
+        }
+        if (GstElement* ec = gst_bin_get_by_name(GST_BIN(pipeline_), "enc_conv")) {   // screenshots: added after the blend probe, so the frame already carries the UI
+            if (GstPad* sp = gst_element_get_static_pad(ec, "src")) { gst_pad_add_probe(sp, GST_PAD_PROBE_TYPE_BUFFER, &Impl::shotProbe, this, nullptr); gst_object_unref(sp); }
+            gst_object_unref(ec);
         }
         // Get camera compositor pad for runtime geometry changes
         GstElement* mix = gst_bin_get_by_name(GST_BIN(pipeline_), "mix");
@@ -1067,6 +1101,7 @@ void Compositor::stop()  { impl_->stop(); }
 void Compositor::setCameraFlip(bool mirror, bool flip) { impl_->setCameraFlip(mirror, flip); }
 void Compositor::setCameraPresenceCallback(std::function<void(bool)> cb) { impl_->setCameraPresenceCallback(std::move(cb)); }
 void Compositor::armPhoneVideoNotify(std::function<void()> cb) { impl_->armPhoneVideoNotify(std::move(cb)); }
+void Compositor::captureNextFrame(StillCallback cb) { impl_->captureNextFrame(std::move(cb)); }
 size_t Compositor::phoneQueueBytes() const { return impl_->phoneQueueBytes(); }
 void Compositor::pushPhoneFrame(const uint8_t* data, size_t size, uint64_t pts_us) {
     impl_->pushPhoneFrame(data, size, pts_us);

@@ -85,7 +85,9 @@ class Base(unittest.TestCase):
 
     def run_up(self, *args, **env):
         e = dict(os.environ, AA_TELEMETRY_CONF=os.path.join(self.d, "telemetry.conf"), AA_DB=self.db, AA_STATUS_FILE=os.path.join(self.d, "status.json"),
-                 AA_LOG=os.path.join(self.d, "up.log"), AA_NMCLI=os.path.join(self.d, "nmcli"), AA_MAIN_CONF=os.path.join(self.d, "none.conf"), **env)
+                 AA_LOG=os.path.join(self.d, "up.log"), AA_NMCLI=os.path.join(self.d, "nmcli"), AA_MAIN_CONF=os.path.join(self.d, "none.conf"),
+                 AA_SHOTS=os.path.join(self.d, "shots"))                    # never the real screenshot folder
+        e.update(env)
         subprocess.run([sys.executable, UP, *args], env=e, check=True, timeout=60)
         return open(e["AA_LOG"]).read() if os.path.exists(e["AA_LOG"]) else ""
 
@@ -284,6 +286,81 @@ class Upload(Base):
         finally:
             srv.shutdown()
 
+
+    def test_screenshots(self):
+        data = os.path.join(self.d, "received")
+        tok = "averysecrettoken0123456789"
+        srv = serve(receiver.make_handler(tok.encode(), data))
+        sh = os.path.join(self.d, "shots")
+        os.makedirs(sh)
+        png = b"\x89PNG\r\n\x1a\n" + os.urandom(2000)
+        for n in ("shot-20261227-161604.png", "shot-20261227-161610.png"):
+            open(os.path.join(sh, n), "wb").write(png)
+        open(os.path.join(sh, "shot-20261227-161700.png.part"), "wb").write(png[:100])   # the bridge is still writing it
+        try:
+            url = "http://127.0.0.1:%d" % srv.server_port
+            self.conf(url=url, token="wrongtokenwrongtoken")
+            self.run_up()                                                     # wrong token: nothing moves
+            self.assertEqual(sorted(os.listdir(sh)), ["shot-20261227-161604.png", "shot-20261227-161610.png", "shot-20261227-161700.png.part"])
+            self.conf(url=url, token=tok, extra="screenshots=0")
+            self.run_up()                                                     # turned off: kept on the Pi
+            self.assertFalse(os.path.exists(os.path.join(data, "screenshot")))
+            self.conf(url=url, token=tok)
+            self.net("wlan1:connected:cafe", "elsewhere")
+            self.run_up()                                                     # not an allowed network: kept
+            self.assertFalse(os.path.exists(os.path.join(data, "screenshot")))
+            self.net("wlan1:connected:home", "uno")
+            log = self.run_up()                                               # no records queued: screenshots alone still go
+            self.assertIn("screenshots: sent 2, rejected 0", log)
+            self.assertEqual(sorted(os.listdir(os.path.join(data, "screenshot"))), ["shot-20261227-161604.png", "shot-20261227-161610.png"])
+            self.assertEqual(open(os.path.join(data, "screenshot", "shot-20261227-161604.png"), "rb").read(), png)
+            self.assertEqual(sorted(os.listdir(sh)), ["shot-20261227-161700.png.part", "uploaded"])
+            self.assertEqual(sorted(os.listdir(os.path.join(sh, "uploaded"))), ["shot-20261227-161604.png", "shot-20261227-161610.png"])
+            open(os.path.join(sh, "shot-20261227-161604.png"), "wb").write(png)   # sent again (a crash before the move): 409, filed away all the same
+            open(os.path.join(sh, "shot-20261227-170000.png"), "wb").write(b"not a png")   # the receiver refuses it: rejected/, never retried
+            self.mk("b9-1")
+            log = self.run_up()
+            self.assertIn("sent 1, rejected 0", log)
+            self.assertIn("screenshots: sent 1, rejected 1", log)
+            self.assertEqual(os.listdir(os.path.join(sh, "rejected")), ["shot-20261227-170000.png"])
+            self.assertEqual(sorted(os.listdir(sh)), ["rejected", "shot-20261227-161700.png.part", "uploaded"])
+            for i in range(60):                                               # uploaded/ keeps the newest 50
+                open(os.path.join(sh, "shot-20261228-1200%02d.png" % i), "wb").write(png)
+            self.run_up()
+            kept = sorted(os.listdir(os.path.join(sh, "uploaded")))
+            self.assertEqual((len(kept), kept[0], kept[-1]), (50, "shot-20261228-120010.png", "shot-20261228-120059.png"))
+            self.assertEqual(len(os.listdir(os.path.join(data, "screenshot"))), 62)
+        finally:
+            srv.shutdown()
+
+    def test_receiver_screenshot_checks(self):
+        import urllib.request, urllib.error
+        data = os.path.join(self.d, "received")
+        tok = "averysecrettoken0123456789"
+        srv = serve(receiver.make_handler(tok.encode(), data))
+        url = "http://127.0.0.1:%d/v1/screenshot" % srv.server_port
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 50
+
+        def post(name, body=png, ctype="image/png", token=tok):
+            req = urllib.request.Request(url, data=body, method="POST", headers={"Authorization": "Bearer " + token, "X-Name": name, "Content-Type": ctype})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                return e.code
+        try:
+            self.assertEqual(post("shot-20261227-161604.png", token="wrongtokenwrongtoken"), 401)
+            self.assertEqual(post("shot-20261227-161604.png", ctype="application/json"), 415)
+            self.assertEqual(post("../../evil.png"), 400)
+            self.assertEqual(post("shot-20261227-161604.png.exe"), 400)
+            self.assertEqual(post("shot-20261227-161604.png", body=b"GIF89a"), 400)
+            self.assertFalse(os.path.exists(os.path.join(data, "screenshot", "shot-20261227-161604.png")))
+            self.assertEqual(post("shot-20261227-161604.png"), 200)
+            self.assertEqual(post("shot-20261227-161604-2.png"), 200)
+            self.assertEqual(post("shot-20261227-161604.png"), 409)
+            self.assertEqual(sorted(os.listdir(os.path.join(data, "screenshot"))), ["shot-20261227-161604-2.png", "shot-20261227-161604.png"])
+        finally:
+            srv.shutdown()
 
 
 class Live(Base):

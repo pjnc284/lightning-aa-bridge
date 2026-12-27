@@ -6,9 +6,12 @@
                     200 {"status":"stored"}     the document was written
                     409 {"status":"duplicate"}  that id is already stored (the bridge then deletes its copy)
                     400 bad JSON / missing id, kind or v      401 wrong or missing token      413 too large      415 not JSON
+  POST /v1/screenshot  body: a PNG from the bridge's screenshot button (Content-Type: image/png)
+                    headers: Authorization: Bearer <token>, X-Name: shot-YYYYMMDD-HHMMSS[-n].png
+                    200 stored, 409 duplicate (that name is already stored), 400 bad name or not a PNG, 401, 413 over 32 MB, 415 not image/png
   GET  /healthz     200 ok
 
-Documents are stored as <data_dir>/<kind>/<id>.json, written atomically. The id is the idempotency key: the same document sent twice is stored once.
+Documents are stored as <data_dir>/<kind>/<id>.json, screenshots as <data_dir>/screenshot/<name>, written atomically. The id is the idempotency key: the same document sent twice is stored once.
 This script speaks plain HTTP on 127.0.0.1 by default: put it behind your web server's TLS (a reverse proxy at https://your.host/aa-bridge/ -> 127.0.0.1:8099).
 The bridge refuses non-https URLs and never disables certificate checks.
 
@@ -21,6 +24,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MAX_BODY = 8 * 1024 * 1024
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
 KINDS = {"trip", "charge"}
+MAX_SHOT = 32 * 1024 * 1024
+SHOT_NAME = re.compile(r"^shot-\d{8}-\d{6}(-\d{1,2})?\.png$")
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def store(dirpath, final, raw):
+    """Write raw to final atomically, never overwriting. False: it is already there."""
+    os.makedirs(dirpath, exist_ok=True)
+    if os.path.exists(final):
+        return False
+    fd, tmp = tempfile.mkstemp(dir=dirpath, suffix=".tmp")
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.link(tmp, final)                                      # atomic and refuses to overwrite: two simultaneous posts store it once
+    except FileExistsError:
+        return False
+    finally:
+        os.unlink(tmp)
+    return True
 
 
 def make_handler(token: bytes, data_dir: str):
@@ -45,11 +70,14 @@ def make_handler(token: bytes, data_dir: str):
                 self._send(404, {"error": "not found"})
 
         def do_POST(self):
-            if self.path.rstrip("/") != "/v1/ingest":
+            path = self.path.rstrip("/")
+            if path not in ("/v1/ingest", "/v1/screenshot"):
                 return self._send(404, {"error": "not found"})
             auth = self.headers.get("Authorization", "")
             if not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:].encode(), token):
                 return self._send(401, {"error": "bad token"})
+            if path == "/v1/screenshot":
+                return self._shot()
             if "json" not in (self.headers.get("Content-Type") or ""):
                 return self._send(415, {"error": "content-type must be application/json"})
             try:
@@ -71,21 +99,30 @@ def make_handler(token: bytes, data_dir: str):
             if key is not None and key != doc["id"]:
                 return self._send(400, {"error": "Idempotency-Key does not match the document id"})
             kind_dir = os.path.join(data_dir, doc["kind"])
-            os.makedirs(kind_dir, exist_ok=True)
-            final = os.path.join(kind_dir, SAFE.sub("_", doc["id"]) + ".json")
-            if os.path.exists(final):
+            if not store(kind_dir, os.path.join(kind_dir, SAFE.sub("_", doc["id"]) + ".json"), raw):
                 return self._send(409, {"status": "duplicate"})
-            fd, tmp = tempfile.mkstemp(dir=kind_dir, suffix=".tmp")
-            with os.fdopen(fd, "wb") as f:
-                f.write(raw)
-                f.flush()
-                os.fsync(f.fileno())
+            self._send(200, {"status": "stored"})
+
+        def _shot(self):
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "image/png":
+                return self._send(415, {"error": "content-type must be image/png"})
+            name = self.headers.get("X-Name") or ""
+            if not SHOT_NAME.match(name):
+                return self._send(400, {"error": "X-Name must be shot-YYYYMMDD-HHMMSS.png"})
             try:
-                os.link(tmp, final)                              # atomic and refuses to overwrite: two simultaneous posts of one id store it once
-            except FileExistsError:
-                os.unlink(tmp)
+                n = int(self.headers.get("Content-Length", "-1"))
+            except ValueError:
+                n = -1
+            if n < 0:
+                return self._send(400, {"error": "content-length required"})
+            if n > MAX_SHOT:
+                return self._send(413, {"error": "too large"})
+            raw = self.rfile.read(n)
+            if not raw.startswith(PNG_SIG):
+                return self._send(400, {"error": "not a PNG"})
+            d = os.path.join(data_dir, "screenshot")
+            if not store(d, os.path.join(d, name), raw):
                 return self._send(409, {"status": "duplicate"})
-            os.unlink(tmp)
             self._send(200, {"status": "stored"})
 
     return Handler

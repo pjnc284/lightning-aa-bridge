@@ -7,11 +7,12 @@
 
 One page (dashboard.html): the totals and two graphs, then the trips (from home and back: legs and the charges on the way, grouped by journeys.py) and the
 charges not on a trip, by month; a trip opens its own view (?trip=<id>). It reads <data>/trip/*.json and <data>/charge/*.json (what receiver.py writes)
-and never changes them. It writes only <data>/journeys.json (a charge's cost or price set on the page, the base home; the old file kept as
+and never changes them. Screenshots from the truck's screen (<data>/screenshot/*.png, what receiver.py stores) have their own view (?shots); deleting
+one there is the only change it makes to what the receiver stored. Otherwise it writes only <data>/journeys.json (a charge's cost or price set on the page, the base home; the old file kept as
 journeys.json.bak) and the sample trip's folder. It listens on 127.0.0.1 by default: the documents are your driving history, so do not put this behind
 the public proxy. The list reloads the data every minute.
 """
-import argparse, glob, json, os, sys, threading, time
+import argparse, glob, json, os, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote
 
@@ -32,6 +33,29 @@ def load(data_dir):
             except (OSError, ValueError) as e:
                 sys.stderr.write("skipping %s: %s\n" % (f, e))
     out.sort(key=lambda d: (d.get("wall_start") or 0, d.get("seq") or 0))
+    return out
+
+
+SHOT_NAME = re.compile(r"^shot-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(-\d{1,2})?\.png$")
+
+
+def shots(data_dir):
+    """The stored screenshots, newest first: name, when (the Pi's local time, from the name: "2026-12-27 16:16:04") and size."""
+    d = os.path.join(data_dir, "screenshot")
+    out = []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return out
+    for n in names:
+        m = SHOT_NAME.match(n)
+        if m:
+            try:
+                size = os.path.getsize(os.path.join(d, n))
+            except OSError:
+                continue
+            out.append({"name": n, "when": "%s-%s-%s %s:%s:%s" % m.groups()[:6], "bytes": size, "_k": (m.groups()[:6], int((m.group(7) or "-1")[1:]))})
+    out.sort(key=lambda x: x.pop("_k"), reverse=True)               # two in one second: -2 is the later one
     return out
 
 
@@ -86,6 +110,16 @@ def make_handler(data_dir, places=None, tiles=None):
                 self.send_header("Location", "./" + ("?trip=" + quote(q["id"][0]) if q.get("id") else ""))
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif path == "/api/shots":
+                self._send(200, "application/json", json.dumps(shots(data_dir)).encode())
+            elif path.startswith("/shots/") and SHOT_NAME.match(path[7:]):   # only names the receiver could have stored: no path tricks
+                try:
+                    with open(os.path.join(data_dir, "screenshot", path[7:]), "rb") as f:
+                        body = f.read()
+                except OSError:
+                    self._send(404, "text/plain", b"no such screenshot\n")
+                    return
+                self._send(200, "image/png", body)
             elif path == "/api/records":
                 self._send(200, "application/json", json.dumps(load(data_dir)).encode())
             elif path == "/api/settings":
@@ -107,7 +141,7 @@ def make_handler(data_dir, places=None, tiles=None):
             # required: a page on another site cannot send one without the browser asking this server first (which it does not answer), so only this
             # dashboard's own pages can do these.
             path = self.path.split("?", 1)[0]
-            if path not in ("/api/sample", "/api/charge", "/api/settings") or self.headers.get("X-Dashboard") != "1":
+            if path not in ("/api/sample", "/api/charge", "/api/settings", "/api/shot-delete") or self.headers.get("X-Dashboard") != "1":
                 self._send(403, "text/plain", b"refused\n")
                 return
             try:
@@ -116,6 +150,18 @@ def make_handler(data_dir, places=None, tiles=None):
                 body = {}
             if not isinstance(body, dict):
                 body = {}
+            if path == "/api/shot-delete":
+                name = body.get("name")
+                if not isinstance(name, str) or not SHOT_NAME.match(name):
+                    self._send(400, "text/plain", b"name: a screenshot's file name\n")
+                    return
+                try:
+                    os.remove(os.path.join(data_dir, "screenshot", name))
+                except OSError:
+                    self._send(404, "text/plain", b"no such screenshot\n")
+                    return
+                self._send(200, "application/json", b'{"ok": true}')
+                return
             if path != "/api/sample":
                 self._edit(path, body)
                 return

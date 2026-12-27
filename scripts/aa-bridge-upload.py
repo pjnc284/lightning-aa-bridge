@@ -11,6 +11,10 @@ Per record (trips.db rows with up=0, oldest first): POST <url>/v1/ingest with Au
   Anything else (401, 404, 5xx, redirects, no network, TLS failure ...) -> keep every file and stop; the next timer run retries.
   A wrong URL or token therefore never strands data. TLS verification is never disabled, redirects are never followed (the token would go along).
 The URL must be https:// (plain http only for 127.0.0.1/localhost/::1, for testing). The token is never logged.
+Screenshots (the pill's camera button; the bridge writes shot-YYYYMMDD-HHMMSS.png into screenshot_dir of aa-bridge.conf, default /var/lib/aa-bridge/screenshots) go
+after the records, through the same gates: POST <url>/v1/screenshot, Content-Type image/png, X-Name: <file name>. 2xx or 409 -> the file moves to uploaded/ (the newest
+SHOTS_KEEP are kept there, older ones deleted); 400/413/415/422 -> rejected/ (kept, never retried); anything else stops, the next run retries. telemetry.conf screenshots=0
+keeps them on the Pi.
 
 "aa-bridge-upload live" is the position sender (run by aa-bridge-live.service, a loop): every 10 s it sends the rows of the `points` table (one position per 5 s, written by the
 bridge only while telemetry.conf has live_url=) to a Traccar server using its OsmAnd protocol (an HTTP POST of id, lat, lon, timestamp, speed in knots, bearing, altitude, batt = the truck's battery %,
@@ -31,6 +35,7 @@ STATUS = os.environ.get("AA_STATUS_FILE", "/run/aa-bridge/status.json")
 LOG = os.environ.get("AA_LOG", "/var/log/aa-bridge-upload.log")
 NMCLI = os.environ.get("AA_NMCLI", "nmcli")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+SHOTS_KEEP = 50
 
 
 def log(msg):
@@ -145,6 +150,70 @@ def send(opener, url, token, doc):
     except (urllib.error.URLError, OSError, ValueError) as e:       # the exception text has no token: the URL is not logged with headers
         log("no answer: %s" % getattr(e, "reason", e))
         return None
+
+
+def send_shot(opener, url, token, path):
+    """Returns the HTTP status, or None when there was no answer."""
+    with open(path, "rb") as f:
+        body = f.read()
+    req = urllib.request.Request(url + "/v1/screenshot", data=body, method="POST", headers={
+        "Authorization": "Bearer " + token, "X-Name": os.path.basename(path), "Content-Type": "image/png"})
+    try:
+        with opener.open(req, timeout=60) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        log("no answer: %s" % getattr(e, "reason", e))
+        return None
+
+
+def shots_dir():
+    return os.environ.get("AA_SHOTS") or readconf(MAIN_CONF).get("screenshot_dir") or "/var/lib/aa-bridge/screenshots"
+
+
+def pending_shots(c):
+    """The screenshots still to send, oldest first ([] when screenshots=0 or there are none)."""
+    if c.get("screenshots") == "0":
+        return []
+    d = shots_dir()
+    try:
+        names = sorted(n for n in os.listdir(d) if n.startswith("shot-") and n.endswith(".png"))   # never the .part the bridge is still writing
+    except OSError:
+        return []
+    return [os.path.join(d, n) for n in names if os.path.isfile(os.path.join(d, n))]
+
+
+def file_away(path, sub, keep=None):
+    """Move a sent (or refused) screenshot into <dir>/<sub>/; with keep, only the newest `keep` stay there."""
+    d = os.path.join(os.path.dirname(path), sub)
+    os.makedirs(d, exist_ok=True)
+    os.replace(path, os.path.join(d, os.path.basename(path)))
+    if keep is not None:
+        old = sorted(n for n in os.listdir(d) if n.endswith(".png"))
+        for n in old[:max(0, len(old) - keep)]:
+            try:
+                os.remove(os.path.join(d, n))
+            except OSError:
+                pass
+
+
+def upload_shots(opener, url, token, shots):
+    sent = bad = 0
+    stopped = ""
+    for p in shots:
+        code = send_shot(opener, url, token, p)
+        if code is not None and (200 <= code < 300 or code == 409):
+            file_away(p, "uploaded", SHOTS_KEEP)
+            sent += 1
+        elif code in (400, 413, 415, 422):
+            file_away(p, "rejected")
+            bad += 1
+            log("HTTP %d: rejected %s" % (code, os.path.basename(p)))
+        else:
+            stopped = "HTTP %d on %s" % (code, os.path.basename(p)) if code else "no answer"
+            break
+    log("screenshots: sent %d, rejected %d%s" % (sent, bad, ", stopped: " + stopped if stopped else ""))
 
 
 def dbpath():
@@ -305,11 +374,14 @@ def main():
     if not ssids:
         return log("ssids= is empty: no network is allowed (set it to the home network name)")
 
+    shots = pending_shots(c)
     dbfile = dbpath()
-    if not os.path.exists(dbfile):                                  # connect() would create it
+    db = None
+    if os.path.exists(dbfile):                                      # connect() would create it
+        db = sqlite3.connect(dbfile, timeout=30)
+        db.row_factory = sqlite3.Row
+    elif not shots:
         return
-    db = sqlite3.connect(dbfile, timeout=30)
-    db.row_factory = sqlite3.Row
     # The newest record is held back until it can no longer be merged with the next one (the bridge folds a trip or charge that starts within trip_merge_gap_s of the
     # previous one into it, and the server keeps the first copy of an id): sent once a newer record exists, or it ended more than hold_s ago (telemetry.conf, default
     # 4 h = the bridge's default).
@@ -322,7 +394,7 @@ def main():
     # Only dated records may be uploaded. Undated records remain queued until
     # the bridge reconstructs their timestamps using a saved clock anchor.
     # A newer undated record must not release the upload hold on an older one.
-    rows = db.execute(
+    rows = [] if db is None else db.execute(
         "SELECT * FROM records r "
         "WHERE up = 0 AND wall_end IS NOT NULL "
         "AND (EXISTS (SELECT 1 FROM records n "
@@ -331,7 +403,7 @@ def main():
         "ORDER BY seq",
         (hold, int(wall_clock()))
     ).fetchall()
-    if not rows:
+    if not rows and not shots:
         return
 
     ssid = current_ssid(c.get("iface", "wlan1"))
@@ -359,7 +431,10 @@ def main():
         with db:                                                    # the status only: the GPS track stays for the trip's map on the truck screen (the bridge keeps it within a size cap)
             db.execute("UPDATE records SET up = ? WHERE seq = ?", (up, r["seq"]))
         sent, bad = sent + (up == 1), bad + (up == 2)
-    log("sent %d, rejected %d%s" % (sent, bad, ", stopped: " + stopped if stopped else ""))
+    if rows:
+        log("sent %d, rejected %d%s" % (sent, bad, ", stopped: " + stopped if stopped else ""))
+    if shots and not stopped:                                       # the server did not answer the records: it will not answer these either
+        upload_shots(opener, url, token, shots)
 
 
 if __name__ == "__main__":
