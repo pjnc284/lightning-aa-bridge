@@ -86,7 +86,7 @@ struct Record {
     double heat_s = -1, cool_s = -1;                   // time the battery's thermal mode was HEAT / a coolant (cooling) mode, -1 = never read
     double session = 0;                                // a charge record: 0 charging, 1 conditioning while plugged in (not charging: keeping the pack warm, departure warming)
     double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
-    double coverage = 0;                          // fraction of the time with fresh pack power
+    double coverage = 0;                          // fraction of the time with fresh pack power (a charge: of the time until it last charged)
     unsigned flags = 0;
     std::string end_reason;                       // trip: plugged | asleep | power-off | ended | power-loss; charge: complete | unplugged | stopped | fault | power-loss
     std::vector<Point> track;                     // trips: about one point per track_interval_s
@@ -151,6 +151,7 @@ private:
         double curve_dist_m = 0, curve_htr_kwh = 0; int64_t curve_htr_ms = 0;   // ... and over the same interval: distance (trips), the coolant heater's energy and the time it was read
         int64_t curve_heat_ms = 0, curve_cool_ms = 0, curve_thm_ms = 0;           // ... the time in HEAT, in a cooling mode, and the time the thermal mode was read
         int64_t last_chg_ms = 0;                                                  // a charge: the last tick it was charging (this boot; 0 = not known)
+        int64_t chg_cov_ms = 0;                                                   // a charge: covered_ms at that tick (its coverage counts up to there, not the plugged-in time after)
         int64_t draw_ms = 0;                                                      // conditioning: the last tick power came from the station
     };
     Cfg cfg_;

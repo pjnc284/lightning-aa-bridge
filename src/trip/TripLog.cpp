@@ -37,6 +37,10 @@ Record TripLog::live(const Open& o, bool with_track) const {
     if (o.t_ext_ms > 0) r.t_ext_avg_c = o.t_ext_sum / o.t_ext_ms;
     const int64_t elapsed = std::max<int64_t>(1, r.end_mono_ms - r.start_mono_ms);
     r.coverage = std::min(1.0, (double)o.covered_ms / (double)elapsed);
+    // a charge: of the time from the start until it last charged. The plugged-in time after it finished (the modules asleep, nothing read) is not missing data;
+    // a gap while it charged (a restart, the locked-truck silence filled in at the next answer) still counts against it
+    if (r.kind == Record::CHARGE && r.session < 0.5 && o.last_chg_ms > r.start_mono_ms && o.last_chg_ms <= r.end_mono_ms)
+        r.coverage = std::min(1.0, (double)o.chg_cov_ms / (double)(o.last_chg_ms - r.start_mono_ms));
     if (!with_track) r.track.clear();
     return r;
 }
@@ -319,7 +323,7 @@ int TripLog::wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awak
     if (chg_end > o.held_mark_ms) {
         const double h = (double)(chg_end - o.held_mark_ms) / 3600000.0;
         CurvePoint a; a.t_s = (int)((o.held_mark_ms - r.start_mono_ms) / 1000); a.kw = rate; a.kwh = o.net_kwh_in; a.est = 1;   // the curve: the quiet stretch at the rate before it, marked estimated
-        o.net_kwh_in += rate * h; o.chg_ms += chg_end - o.held_mark_ms;
+        o.net_kwh_in += rate * h; o.chg_ms += chg_end - o.held_mark_ms; o.last_chg_ms = chg_end;   // the quiet stretch charged: it counts in the coverage, with no data
         if (!r.curve.empty()) a.t_s = std::max(a.t_s, r.curve.back().t_s + 1);
         CurvePoint b = a; b.t_s = (int)((chg_end - r.start_mono_ms) / 1000); b.kwh = o.net_kwh_in;
         if (a.t_s >= 0 && b.t_s > a.t_s) { r.curve.push_back(a); r.curve.push_back(b); }
@@ -519,7 +523,7 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
         feed(o, s, true, dt);
         chargeDetail(o, s, v, charging, dt);
         curveTick(o, s, v);
-        if (charging) o.last_chg_ms = now;
+        if (charging) { o.last_chg_ms = now; o.chg_cov_ms = o.covered_ms; }
         if (charging && dt > 0 && dt <= cfg_.max_gap_ms) o.chg_ms += dt;
         else if (!charging && s.preconditioning() && dt > 0 && dt <= cfg_.max_gap_ms) o.pre_ms += dt;
         if (s.evse_v.fresh(now, 30000)) { o.evse_v_sum += s.evse_v.v; ++o.evse_v_n; }
@@ -577,6 +581,8 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.t_max_end_c = later(a.t_max_end_c, b.t_max_end_c, -900); if (m.t_max_start_c <= -900) m.t_max_start_c = b.t_max_start_c;
     m.max_kph = std::max(a.max_kph, b.max_kph); m.peak_kw = std::max(a.peak_kw, b.peak_kw); m.evse_a_max = std::max(a.evse_a_max, b.evse_a_max);
     m.coverage = da + db > 0 ? (a.coverage * da + b.coverage * db) / (da + db) : a.coverage;   // of the time spent on the two parts, not the parked gap
+    if (a.kind == Record::CHARGE && a.session < 0.5 && a.charge_s + b.charge_s > 0)                // a charge's coverage is of its charging time: weighed by that
+        m.coverage = (a.coverage * a.charge_s + b.coverage * b.charge_s) / (a.charge_s + b.charge_s);
     // the detail: worst / best of the two, sums, or the later value; "unknown" (negative) never wins over a measurement
     auto lowest = [](double x, double y, double none) { return x <= none ? y : y <= none ? x : std::min(x, y); };
     auto known = [](double x, double y, double none) { return x > none ? x : y; };
@@ -714,7 +720,7 @@ TripLog::Open TripLog::reopen(const Record& r, int64_t now_ms) const {
     if (r.t_ext_avg_c > -900) { o.t_ext_ms = (double)elapsed; o.t_ext_sum = r.t_ext_avg_c * o.t_ext_ms; }
     o.pre_ms = (int64_t)std::llround(r.precond_s * 1000.0);
     o.draw_ms = now_ms;                                                          // conditioning: the 5 min without power count from now
-    if (r.kind == Record::CHARGE && r.session < 0.5 && r.boot_id == cfg_.boot_id) o.last_chg_ms = r.end_mono_ms;   // about when it last charged (the at-target end)
+    if (r.kind == Record::CHARGE && r.session < 0.5 && r.boot_id == cfg_.boot_id) { o.last_chg_ms = r.end_mono_ms; o.chg_cov_ms = o.covered_ms; }   // about when it last charged (the at-target end)
     o.curve_at_ms = now_ms; o.curve_every_s = r.kind == Record::TRIP ? cfg_.trip_curve_interval_s : cfg_.curve_interval_s;   // the interval: doubled for each thinning a long record had (from its spacing)
     if (r.curve.size() >= 3) {                                               // the median spacing (the quiet stretches would inflate an average)
         std::vector<int> d; for (size_t i = 1; i < r.curve.size(); ++i) d.push_back(r.curve[i].t_s - r.curve[i - 1].t_s);

@@ -412,6 +412,29 @@ int main() {
     }
 
     {
+        // ---- Plugged in for a while after it finished, nothing read (the modules asleep): the coverage is of the charging time, so it stays full
+        Sim s;
+        In chg; chg.chg = obd::CHG_CHARGING; chg.kw = -16.0; chg.soc = 72; chg.soc_target = 80;
+        s.go(chg, 600);
+        In idle = chg; idle.chg = obd::CHG_READY; idle.kw = 0; idle.soc = 76; idle.pack_fresh = false;   // well below the target: neither the at-target end nor "complete"
+        s.go(idle, 240);
+        In out; out.soc = 76; out.pack_fresh = false;
+        s.go(out, 12);
+        CHECK(s.done.size() == 1);
+        if (s.done.size() == 1) {
+            const Record& r = s.done[0];
+            CHECK(r.end_reason == "unplugged" && r.duration_s() > 800 && near(r.charge_s, 600, 10));
+            CHECK(r.coverage > 0.97 && !(r.flags & F_LOW_COVERAGE));
+        }
+        // ... while a stretch without pack power WHILE it charges still lowers it
+        Sim g;
+        g.go(chg, 300);
+        In blind = chg; blind.new_pack = false; g.go(blind, 200);
+        g.go(chg, 100);
+        CHECK(g.log.currentCharge().coverage < 0.7 && g.log.currentCharge().coverage > 0.55);
+    }
+
+    {
         // ---- Unplugged mid-charge; a charge that never held 10 s is nothing
         Sim s;
         In chg;
