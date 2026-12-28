@@ -155,6 +155,7 @@ const hm=s=>{if(!(s>0))return '\u2014';const mn=Math.round(s/60),h=Math.floor(mn
 const dstr=s=>new Date(s*1000).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
 const tstr=s=>new Date(s*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const clock=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+const dspan=(a,b)=>!b||dstr(a)===dstr(b)?new Date(a*1000).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'}):`${dstr(a)} to ${dstr(b)}`;   // the date row above a Time row
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const num=v=>typeof v==='number'&&isFinite(v)?v:null;
 const SER=['var(--series-1)','var(--series-2)','var(--series-3)','var(--series-4)'];
@@ -353,13 +354,13 @@ function detail(j){
   for(const [kind,id] of j.order){const e=byId[id];if(!e)continue;
     if(e[0]==='leg'){const l=e[1],i=e[2],e2=eff(l.km,l.kwh_net),clim=l.kwh_heater!=null&&l.kwh_net>0?l.kwh_heater/l.kwh_net*100:null,
         mph=l.drive_s>0?l.km*KM/(l.drive_s/3600):null,t=l.t_ext_avg_c??l.t_ext_start_c;
-      rows+=`<div class="leg open-able" data-key="L${i}" role="button" tabindex="0" aria-expanded="false" title="Show this leg over time and its details"><div><div class="nm"><span class="caret">\u25b6</span>${esc(legName(l,i))}</div><div class="sub">${fmt(l.km*KM,0)} mi \u00b7 ${hm(l.drive_s)}</div></div>
+      rows+=`<div class="leg open-able" data-key="L${i}" role="button" tabindex="0" aria-expanded="false" title="Show this leg over time and its details"><div><div class="nm"><span class="caret">\u25b6</span>${esc(legName(l,i))}</div><div class="sub">${l.start?tstr(l.start)+' \u00b7 ':''}${fmt(l.km*KM,0)} mi \u00b7 ${hm(l.drive_s)}</div></div>
         <div class="spark" data-leg="${i}"></div>${stat(fmt(e2,2),'','mi/kWh')}${stat(fmt(mph,0),'mph','Average')}
         ${stat(l.soc_start!=null&&l.soc_end!=null?`${fmt(l.soc_start,0)} \u2192 ${fmt(l.soc_end,0)}`:'\u2014','%','Battery')}
         ${stat(fmt(clim,0),'%','Heater','The coolant heater\'s share of the energy used')}${stat(fmt(l.kwh_regen,1),'kWh','Regen')}${stat(t!=null?fmt(F(t),0):'\u2014','\u00b0F','Outside')}</div><div class="cpanel" data-key="L${i}" hidden></div>`}
     else{const c=e[1],kwh=c.dc===1?c.kwh_pack:(c.kwh_wall??c.kwh_pack);
       rows+=`<button type="button" class="stop" data-key="C${e[2]}" aria-expanded="false" title="Show this charge's curve and details"><span class="caret">\u25b6</span><span class="dot" style="background:${c.dc===1?'var(--series-2)':'var(--text-secondary)'}"></span><span class="who">${esc(chargeName(c))}
-        <span class="muted">${c.dc===1?'DC':c.dc===0?'AC':''}</span></span><span class="nums"><span>${c.soc_start!=null?fmt(c.soc_start,0):'?'} \u2192 ${c.soc_end!=null?fmt(c.soc_end,0):'?'}%</span>
+        <span class="muted">${c.dc===1?'DC':c.dc===0?'AC':''}</span></span><span class="nums">${c.start?`<span class="muted">${tstr(c.start)}</span>`:''}<span>${c.soc_start!=null?fmt(c.soc_start,0):'?'} \u2192 ${c.soc_end!=null?fmt(c.soc_end,0):'?'}%</span>
         <span>${hm(c.duration_s)}</span><span>${fmt(kwh,0)} kWh</span>${c.dc===1?`<span>${fmt(c.peak_kw,0)} kW peak</span>`:''}${costOf(c)?`<span>${costTxt(costOf(c))}</span>`:''}</span></button><div class="cpanel" data-key="C${e[2]}" hidden></div>`}}
   $('#main').innerHTML=(j.sample?`<div class="note">A made-up sample, to show what a trip with charge stops looks like: the towns, networks and prices are invented. <b>Remove sample</b> at the top deletes it.</div>`:'')+`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
     <div class="card" style="margin-bottom:16px"><h2>The legs</h2><div class="sub">Each leg: mi/kWh along the drive (over 2-minute stretches), dashed = the leg's average. Between them, the charge stops. Click a leg or a stop to see it over time, with its details and its own compare chart.</div>${rows}</div>
@@ -390,7 +391,7 @@ function detail(j){
 function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
   const jeff=j?eff(j.km_legs,j.kwh_legs):null,kwh=c.kwh_pack,ck=costOf(c),per=ck&&kwh>0?ck.v/kwh:null,tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
   const F_=[];const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
-  h(c.cond?'Plugged in, not charging':'Session');if(c.cond)r('What',"keeping the battery warm, or warming it and the cabin for a departure time");r('Time',`${tm(c.start)} to ${tm(c.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Plugged in',hm(c.duration_s));
+  h(c.cond?'Plugged in, not charging':'Session');if(c.cond)r('What',"keeping the battery warm, or warming it and the cabin for a departure time");r('Date',c.start?dspan(c.start,c.end):null);r('Time',`${tm(c.start)} to ${tm(c.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Plugged in',hm(c.duration_s));
   if(c.charge_s>0&&Math.abs(c.charge_s-(c.duration_s||0))>90)r('Charging',hm(c.charge_s));if(D.precond_s>0)r('Preconditioning',hm(D.precond_s));
   r('Ended',{target:'at the target',unplugged:'unplugged',ended:'ended',shutdown:'the Pi switched off',held:'went quiet (truck asleep)'}[c.end_reason]||esc(c.end_reason||''));
   h('Battery');r('Battery',`${pair(c.soc_start,c.soc_end,'%')}${D.soc_target?` <span class="muted">(target ${fmt(D.soc_target,0)}%)</span>`:''}`);
@@ -424,7 +425,7 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
 function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
   const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),mi=l.km*KM,e2=eff(l.km,l.kwh_net),F_=[];
   const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
-  h('Drive');r('Time',`${tm(l.start)} to ${tm(l.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Distance',fmt(mi,1)+' mi');
+  h('Drive');r('Date',l.start?dspan(l.start,l.end):null);r('Time',`${tm(l.start)} to ${tm(l.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Distance',fmt(mi,1)+' mi');
   r('Moving / total',`${hm(D.moving_s??l.drive_s)} / ${hm(l.duration_s)}`);r('Average speed',l.drive_s>0?fmt(mi/(l.drive_s/3600),0)+' mph <span class="muted">while moving</span>':null);
   r('Top speed',l.max_kph!=null?fmt(l.max_kph*KM,0)+' mph':null);r('Over 65 mph',D.fast_s>0?hm(D.fast_s):null);
   r('Climb / descent',l.climb_m!=null?`${fmt(l.climb_m*3.28084,0)} / ${D.descent_m!=null?fmt(D.descent_m*3.28084,0):'\u2014'} ft`:null);
