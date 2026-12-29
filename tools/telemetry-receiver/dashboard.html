@@ -476,11 +476,16 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
   h('Checks');r('Truck energy counter',D.kwh_by_counter!=null?fmt(D.kwh_by_counter,1)+' kWh'+(kwh>0.5?` <span class="muted">(bridge ${fmt(kwh,1)} kWh into the pack)</span>`:''):null);
   r('Lowest module voltage',D.cell_v_min!=null?fmt(D.cell_v_min,3)+' V':null);r('Module SOC spread at end',D.soc_spread_end!=null?fmt(D.soc_spread_end,2)+'%':null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
   {const f=flagList(c.flags,c.truncated,D.wall_est);r('Data',c.sample?'<span class="muted">simulated (sample)</span>':f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
-  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the session</h3><div class="sub">${S.length>2?'One time axis: power into the pack, the battery %, the pack temperature. Dashed: estimated while the truck gave no readings.':''}</div><div class="cser"></div>${dc&&c.curve.length>2?'<h3 style="margin-top:12px">Power by battery %</h3><div class="c1"></div>':''}</div></div><div class="cmp"></div>`;
+  const hH=S.some(q=>q[6]>0.05),hA=S.some(q=>q[9]>0.05),tc=[];   // heating and cooling: the coolant heater and the A/C compressor (when either ran), on one kW scale
+  if(hH||hA){const H_={get:q=>q[6],c:'var(--heater)',t:'coolant heater'},A_={get:q=>q[9],c:'var(--cool)',t:'A/C compressor (est.)'},both=hH&&hA,M=hH?H_:A_;
+    tc.push({get:M.get,name:both?'Heating and cooling':hH?'Coolant heater':'A/C compressor',u:both?'kW':hH?'kW':'kW, estimated from its current',c:M.c,zero:true,area:true,min:1,
+      extra:both?[{get:A_.get,c:A_.c}]:[],key:both?[[H_.c,H_.t],[A_.c,A_.t]]:[],
+      tip:q=>[q[6]!=null&&(hH||q[6]>0)?'heater '+fmt(q[6],1)+' kW':'',q[9]!=null&&(hA||q[9]>0)?'A/C \u2248 '+fmt(q[9],1)+' kW':''].filter(Boolean).join(' \u00b7 ')})}
+  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the session</h3><div class="sub">${S.length>2?`One time axis: power into the pack, the battery %, the pack temperature${hH&&hA?', the coolant heater and the A/C compressor (its power estimated from its current)':hH?', the coolant heater':hA?', the A/C compressor (its power estimated from its current)':''}. Dashed: estimated while the truck gave no readings.`:''}</div><div class="cser"></div>${dc&&c.curve.length>2?'<h3 style="margin-top:12px">Power by battery %</h3><div class="c1"></div>':''}</div></div><div class="cmp"></div>`;
   if(S.length>2)timeChart(el.querySelector('.cser'),S,c.start,[
       {get:q=>q[1],name:'Power',u:'kW into the pack',c:'var(--series-2)',zero:true,area:true,tip:q=>fmt(q[1],1)+' kW'},
       {get:q=>q[2],name:'Battery',u:'%',c:'var(--series-1)',pct:true,ref:D.soc_target?{v:D.soc_target,label:'target '+fmt(D.soc_target,0)+'%'}:null,tip:q=>'battery '+fmt(q[2],0)+'%'},
-      {get:q=>q[3]==null?null:F(q[3]),name:'Pack temperature',u:'\u00b0F',c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[3]),0)+' \u00b0F'}],q=>q[4]);else el.querySelector('.cser').innerHTML='<div class="sub">No curve for this charge.</div>';
+      {get:q=>q[3]==null?null:F(q[3]),name:'Pack temperature',u:'\u00b0F',c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[3]),0)+' \u00b0F'},...tc],q=>q[4]);else el.querySelector('.cser').innerHTML='<div class="sub">No curve for this charge.</div>';
   if(dc&&c.curve.length>2)chargeCurves(el.querySelector('.c1'),[c],230,'var(--series-2)');
   chargeCompare(el.querySelector('.cmp'),c);wireCost(el,c)}
 // ---- one leg, opened: the drive over time (power, speed, elevation, heater with the battery's mode shaded, battery %, pack and outside temperature) and its readings
@@ -529,7 +534,7 @@ function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},p
   const H=P.length*(PH+GAP)+22,step=[300,600,900,1200,1800,3600,7200].find(s=>tmax/s<=7)||7200,tl=s=>{const mn=Math.round(s/60);return mn<60?mn+' min':Math.floor(mn/60)+' h'+(mn%60?' '+mn%60:'')};
   const gaps=S.slice(1).map((q,i)=>q[0]-S[i][0]).sort((a,b)=>a-b),gapmin=Math.max(45,3*(gaps[Math.floor(gaps.length/2)]||10)),id='t'+Math.random().toString(36).slice(2,8);
   let s='<defs>';
-  P.forEach((p,k)=>{const top=k*(PH+GAP)+14,v=S.map(p.get).filter(x=>x!=null);let lo=Math.min(...v),hi=Math.max(...v);
+  P.forEach((p,k)=>{const top=k*(PH+GAP)+14,v=[p,...(p.extra||[])].flatMap(g=>S.map(g.get)).filter(x=>x!=null);let lo=Math.min(...v),hi=Math.max(...v);
     if(p.signed){hi=niceMax(Math.max(hi,1)*1.05);lo=lo<0?-niceMax(-lo*1.1):0}else if(p.zero){lo=0;hi=niceMax(Math.max(hi,p.min||1)*1.05)}
     else{const pad=Math.max((hi-lo)*.15,p.pct?3:2);lo=Math.floor(lo-pad);hi=Math.ceil(hi+pad);if(p.pct){lo=Math.max(0,lo);hi=Math.min(100,hi)}}
     Object.assign(p,{top,lo,hi,Y:x=>top+(hi-x)/(hi-lo||1)*PH});
@@ -539,22 +544,25 @@ function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},p
     if(p.shade){let run=null;const fl=()=>{if(run)s+=`<rect x="${X(run.a).toFixed(1)}" y="${top}" width="${Math.max(.5,X(run.b)-X(run.a)).toFixed(1)}" height="${PH}" fill="${run.c}" fill-opacity=".2"/>`;run=null};
       for(let n=1;n<S.length;n++){const c=brk(n)?null:p.shade(S[n]);if(run&&(c!==run.c||S[n-1][0]!==run.b))fl();if(c){if(!run)run={a:S[n-1][0],b:S[n][0],c};else run.b=S[n][0]}}fl()}
     ticks(lo,hi,2).forEach(t=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(t)+4}" text-anchor="end">${fmt(t,0)}</text>`});
-    s+=`<text x="${m.l}" y="${top-4}" style="fill:var(--text-primary);font-weight:600">${p.name}<tspan style="fill:var(--text-secondary);font-weight:400"> ${p.u}</tspan></text>`;
+    s+=`<text x="${m.l}" y="${top-4}" style="fill:var(--text-primary);font-weight:600">${p.name}<tspan style="fill:var(--text-secondary);font-weight:400"> ${p.u}</tspan>${(p.key||[]).map(([c,t])=>`<tspan dx="14" style="fill:${c}">\u25a0</tspan><tspan style="fill:var(--text-secondary);font-weight:400"> ${t}</tspan>`).join('')}</text>`;
     if(p.ref&&p.ref.v>=lo&&p.ref.v<=hi)s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(p.ref.v)}" y2="${Y(p.ref.v)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/><text x="${W-m.r}" y="${Y(p.ref.v)-4}" text-anchor="end">${p.ref.label}</text>`;
-    let solid='',dash='',area='',run=[];
-    for(let n=1;n<S.length;n++){const a=S[n-1],b=S[n],va=p.get(a),vb=p.get(b);if(va==null||vb==null||brk(n))continue;const seg=`M${X(a[0]).toFixed(1)},${Y(va).toFixed(1)}L${X(b[0]).toFixed(1)},${Y(vb).toFixed(1)}`;
+    const lineOf=get=>{let solid='',dash='',area='',run=[];
+    for(let n=1;n<S.length;n++){const a=S[n-1],b=S[n],va=get(a),vb=get(b);if(va==null||vb==null||brk(n))continue;const seg=`M${X(a[0]).toFixed(1)},${Y(va).toFixed(1)}L${X(b[0]).toFixed(1)},${Y(vb).toFixed(1)}`;
       if(est&&est(a)&&est(b))dash+=seg;else solid+=seg}
-    if(p.area){const fl=()=>{if(run.length>1)area+=`M${X(run[0][0]).toFixed(1)},${base}`+run.map(q=>`L${X(q[0]).toFixed(1)},${Y(p.get(q)).toFixed(1)}`).join('')+`L${X(run[run.length-1][0]).toFixed(1)},${base}Z`;run=[]};
-      S.forEach((q,n)=>{if(p.get(q)==null||brk(n))fl();if(p.get(q)!=null)run.push(q)});fl()}   // one shape per stretch with readings (a shape per step left seams)
-    const draw=(clip,c,op)=>(area?`<path d="${area}" fill="${c}" fill-opacity="${op}"${clip}/>`:'')+`<path d="${solid}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${clip}/>`+(dash?`<path d="${dash}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="5 5"${clip}/>`:'');
-    s+=p.signed?draw(` clip-path="url(#${id}a${k})"`,p.c,.18)+draw(` clip-path="url(#${id}b${k})"`,p.neg,.25):draw('',p.c,p.c==='var(--text-secondary)'?.12:.18);
-    s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${base}" y2="${base}" stroke="var(--text-secondary)"/><circle class="dot" data-k="${k}" r="4" fill="${p.c}" stroke="var(--surface-0)" stroke-width="2" visibility="hidden"/>`});
+    if(p.area){const fl=()=>{if(run.length>1)area+=`M${X(run[0][0]).toFixed(1)},${base}`+run.map(q=>`L${X(q[0]).toFixed(1)},${Y(get(q)).toFixed(1)}`).join('')+`L${X(run[run.length-1][0]).toFixed(1)},${base}Z`;run=[]};
+      S.forEach((q,n)=>{if(get(q)==null||brk(n))fl();if(get(q)!=null)run.push(q)});fl()}   // one shape per stretch with readings (a shape per step left seams)
+    return {solid,dash,area}};
+    const draw=({solid,dash,area},clip,c,op)=>(area?`<path d="${area}" fill="${c}" fill-opacity="${op}"${clip}/>`:'')+`<path d="${solid}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${clip}/>`+(dash?`<path d="${dash}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="5 5"${clip}/>`:'');
+    const L=lineOf(p.get);
+    s+=p.signed?draw(L,` clip-path="url(#${id}a${k})"`,p.c,.18)+draw(L,` clip-path="url(#${id}b${k})"`,p.neg,.25):draw(L,'',p.c,p.c==='var(--text-secondary)'?.12:.18);
+    (p.extra||[]).forEach(g=>{s+=draw(lineOf(g.get),'',g.c,.14)});
+    s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${base}" y2="${base}" stroke="var(--text-secondary)"/><circle class="dot" data-k="${k}" r="4" fill="${p.c}" stroke="var(--surface-0)" stroke-width="2" visibility="hidden"/>`+(p.extra||[]).map((g,x)=>`<circle class="dot" data-k="${k}" data-x="${x}" r="4" fill="${g.c}" stroke="var(--surface-0)" stroke-width="2" visibility="hidden"/>`).join('')});
   for(let t=0;t<=tmax;t+=step)s+=`<text x="${Math.min(X(t),W-m.r-18)}" y="${H-4}" text-anchor="${t?'middle':'start'}">${t?tl(t):'0'}</text>`;
   el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Readings over time">${s}<line class="xh" y1="8" y2="${H-20}" stroke="var(--text-secondary)" visibility="hidden"/><rect class="hit" x="${m.l}" y="0" width="${pw}" height="${H-18}" fill="transparent"/></svg>`;
   const svg=el.querySelector('svg'),xh=svg.querySelector('.xh'),dots=[...svg.querySelectorAll('.dot')];
   svg.querySelector('.hit').onmousemove=e=>{const r=svg.getBoundingClientRect(),t=((e.clientX-r.left)*W/r.width-m.l)/pw*tmax;let b=S[0];for(const q of S)if(Math.abs(q[0]-t)<Math.abs(b[0]-t))b=q;
     xh.setAttribute('x1',X(b[0]));xh.setAttribute('x2',X(b[0]));xh.setAttribute('visibility','visible');
-    dots.forEach(d=>{const p=P[+d.dataset.k],v=p.get(b);if(v==null){d.setAttribute('visibility','hidden');return}d.setAttribute('cx',X(b[0]));d.setAttribute('cy',p.Y(v));d.setAttribute('fill',p.signed&&v<0?p.neg:p.c);d.setAttribute('visibility','visible')});
+    dots.forEach(d=>{const p=P[+d.dataset.k],g=d.dataset.x!=null?p.extra[+d.dataset.x]:p,v=g.get(b);if(v==null){d.setAttribute('visibility','hidden');return}d.setAttribute('cx',X(b[0]));d.setAttribute('cy',p.Y(v));d.setAttribute('fill',p.signed&&v<0?p.neg:g.c);d.setAttribute('visibility','visible')});
     const lines=P.map(p=>p.get(b)!=null||p.shade?p.tip(b):'').filter(Boolean);
     showTip(e,`<b>${new Date((start+b[0])*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})} \u00b7 ${b[0]?tl(b[0]):'0'} in</b>${est&&est(b)?' <span class="muted">(estimated)</span>':''}<br>${lines.join('<br>')}`)};
   svg.querySelector('.hit').onmouseleave=()=>{xh.setAttribute('visibility','hidden');dots.forEach(d=>d.setAttribute('visibility','hidden'));hideTip()}}
@@ -571,10 +579,10 @@ const DRIVE_M=[{k:'kw',name:'Power',u:'kW',d:0,zero:true},{k:'mph',name:'Speed',
 const DRIVE_P=[{name:'Speed vs efficiency',mode:'xy',x:'mph',y:'eff'},{name:'Efficiency and elevation',mode:'line',sel:['eff','ft']},{name:'Efficiency and outside temperature',mode:'line',sel:['eff','tf']},
   {name:'Battery % vs energy remaining',mode:'xy',x:'rem',y:'soc'},{name:'Power and speed',mode:'line',sel:['kw','mph']},{name:'Pack temperature and heater',mode:'line',sel:['tp','htr']}];
 const CHARGE_M=[{k:'kw',name:'Power',u:'kW into the pack',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},{k:'kwh',name:'Energy added',u:'kWh',d:1,zero:true},{k:'tp',name:'Pack temperature',u:'\u00b0F',d:0},
-  {k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'pin',name:'Pin temperature',u:'\u00b0F (the charge inlet)',d:0},{k:'lim',name:'Pack allows',u:'kW',d:0,zero:true}];
+  {k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'ac',name:'A/C compressor',u:'kW (estimated from its current)',d:1,zero:true},{k:'pin',name:'Pin temperature',u:'\u00b0F (the charge inlet)',d:0},{k:'lim',name:'Pack allows',u:'kW',d:0,zero:true}];
 // a derate at the inlet: the power falls while the pack still allows more and the pins are hot; a taper: the power follows what the pack allows
 const CHARGE_P=[{name:'Charge speed vs battery %',mode:'xy',x:'soc',y:'kw'},{name:'Charge speed vs pin temperature',mode:'xy',x:'pin',y:'kw'},{name:'Power, pack limit and pin temperature',mode:'line',sel:['kw','lim','pin']},{name:'Charge speed vs pack temperature',mode:'xy',x:'tp',y:'kw'},{name:'Power, battery % and pack temperature',mode:'line',sel:['kw','soc','tp']},
-  {name:'Energy added vs battery %',mode:'xy',x:'soc',y:'kwh'}];
+  {name:'Energy added vs battery %',mode:'xy',x:'soc',y:'kwh'},{name:'Pack temperature, heater and A/C',mode:'line',sel:['tp','htr','ac']},{name:'Pack temperature and heater',mode:'line',sel:['tp','htr'],unless:'ac'}];
 // the drive readings of legs, one row per point: miles from the start of the first leg given, the trip's energy used so far, mi/kWh over 2 minutes
 function driveRows(legs){const rows=[];let mi0=0,used0=0;
   legs.forEach((l,i)=>{const S=(l.detail||{}).series||[],rs=(l.detail||{}).kwh_remaining_start;let mi=0,win=[];const part=[];
@@ -587,10 +595,10 @@ function driveRows(legs){const rows=[];let mi0=0,used0=0;
     const sc=mi>0.05&&l.km>0?l.km*KM/mi:1;part.forEach(r=>{r.mi=mi0+r.mi*sc;rows.push(r)});   // the integrated speed, scaled to the leg's distance
     mi0+=l.km>0?l.km*KM:mi;used0+=l.kwh_net||0});
   return rows}
-function chargeRows(c){return ((c.detail||{}).series||[]).map(q=>({seg:0,t:c.start+q[0],kw:q[1],soc:q[2],tp:q[3]!=null?F(q[3]):null,est:q[4],kwh:q[5],htr:q[6],pin:q[7]!=null?F(q[7]):null,lim:q[8]}))}
+function chargeRows(c){return ((c.detail||{}).series||[]).map(q=>({seg:0,t:c.start+q[0],kw:q[1],soc:q[2],tp:q[3]!=null?F(q[3]):null,est:q[4],kwh:q[5],htr:q[6],pin:q[7]!=null?F(q[7]):null,lim:q[8],ac:q[9]}))}
 const CMP={};
 // cfg: {kind, rows, metrics, presets, xs: [{k, name, fmt, tickfmt}], marks(xk) -> [{x, label}], spans(xk) -> [[a, b]], when(row)}
-function compare(el,cfg){const M=cfg.metrics.filter(m=>cfg.rows.filter(r=>r[m.k]!=null).length>2),has=k=>M.some(m=>m.k===k),P=cfg.presets.filter(p=>p.mode==='xy'?has(p.x)&&has(p.y):p.sel.every(has));
+function compare(el,cfg){const M=cfg.metrics.filter(m=>cfg.rows.filter(r=>r[m.k]!=null).length>2),has=k=>M.some(m=>m.k===k),P=cfg.presets.filter(p=>!(p.unless&&has(p.unless))&&(p.mode==='xy'?has(p.x)&&has(p.y):p.sel.every(has)));
   if(M.length<2||cfg.rows.length<3){el.innerHTML='';return}
   let st=CMP[cfg.kind];if(!st){try{st=JSON.parse(localStorage.getItem('cmp:'+cfg.kind)||'null')}catch(e){st=null}}
   const fromPreset=p=>({mode:p.mode,slots:p.mode==='line'?[...p.sel,null,null,null,null].slice(0,4):[],x:p.x||M[0].k,y:p.y||M[1].k,xk:st?.xk||cfg.xs[0].k,preset:p.name,slotsKeep:null});

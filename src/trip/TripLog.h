@@ -33,11 +33,12 @@ struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0
 // + = into the pack, a trip: + = drawn from the pack, - = regen), the battery % (-1 unknown) and the energy so far (kWh; a charge: into the pack, a trip:
 // net used). est: 0 measured, 1 estimated (the stretch the truck was quiet, at the rate before it). Also, over the same interval: the average speed
 // (km/h; trips only), the GPS altitude at the point (m; trips only), the outside temperature (C), the coolant heater's average power (kW), and the share of the
-// interval the battery's thermal mode was HEAT (heat_f) or one of the coolant (cooling) modes (cool_f), 0..1.
-// Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0, heat_f / cool_f < 0. No position: a profile is kept and sent whatever include_track says.
+// interval the battery's thermal mode was HEAT (heat_f) or one of the coolant (cooling) modes (cool_f), 0..1, and the A/C compressor's average power (kW,
+// estimated from its current: obd::Snapshot::ac_kw).
+// Unknown: kph < 0, alt_m <= ALT_NONE, t_ext_c <= -900, heater_kw < 0, heat_f / cool_f < 0, ac_kw < 0. No position: a profile is kept and sent whatever include_track says.
 constexpr double ALT_NONE = -1e8;
 struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1, t_pack_c = -999;
-                    double pin_c = -999, lim_kw = -1; };   // charges: the inlet's pin temperature (DC pins on DC, the AC coupler on AC), the kW the pack allowed (48FB)
+                    double pin_c = -999, lim_kw = -1, ac_kw = -1; };   // charges: the inlet's pin temperature (DC pins on DC, the AC coupler on AC), the kW the pack allowed (48FB)
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
                       F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered
@@ -149,6 +150,7 @@ private:
         // the charge curve: energy into the pack and the time it covers since the last point (only intervals with pack power data count)
         int64_t curve_at_ms = 0, curve_cov_ms = 0; double curve_kwh = 0; int curve_every_s = 0;
         double curve_dist_m = 0, curve_htr_kwh = 0; int64_t curve_htr_ms = 0;   // ... and over the same interval: distance (trips), the coolant heater's energy and the time it was read
+        double curve_ac_kwh = 0; int64_t curve_ac_ms = 0;                         // ... the A/C compressor's energy and the time it was read
         int64_t curve_heat_ms = 0, curve_cool_ms = 0, curve_thm_ms = 0;           // ... the time in HEAT, in a cooling mode, and the time the thermal mode was read
         int64_t last_chg_ms = 0;                                                  // a charge: the last tick it was charging (this boot; 0 = not known)
         int64_t chg_cov_ms = 0;                                                   // a charge: covered_ms at that tick (its coverage counts up to there, not the plugged-in time after)

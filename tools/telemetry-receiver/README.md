@@ -89,7 +89,8 @@ Click a leg to open it. It shows:
 - a data-quality line, and its own compare chart.
 
 Click a charge stop (or its card under the fast-charge chart) to open it. It shows:
-- power into the pack, battery % and pack temperature over the session on one time axis, and its power by battery % (DC);
+- power into the pack, battery % and pack temperature over the session on one time axis, with the coolant heater and the A/C compressor (one kW
+  scale, when either ran; the compressor's power is estimated from its current), and its power by battery % (DC);
 - its readings: times, energy into the pack and from the station (AC), range added at the trip's efficiency, average and peak power, where the power began to taper (DC), the station's amps and volts (AC), temperatures, the station's address, place and cost;
 - the truck's energy counter, cell voltages, and a compare chart.
 
@@ -105,11 +106,12 @@ and pack temperature. Energy remaining is estimated: the truck's reading at the 
 set common pairs: speed vs efficiency, efficiency and elevation, efficiency and outside temperature, battery % vs energy remaining, power and speed, and
 pack temperature and heater.
 
-Charge readings: power, battery %, energy added, pack temperature, coolant heater, the charge inlet's pin temperature (the warmer DC pin on DC, the AC
+Charge readings: power, battery %, energy added, pack temperature, coolant heater, A/C compressor (estimated), the charge inlet's pin temperature (the warmer DC pin on DC, the AC
 coupler on AC) and the power the pack allows (48FB). The buttons: charge speed vs battery %, charge speed vs pin temperature, power with the pack's
-limit and pin temperature, charge speed vs pack temperature, power with battery % and pack temperature, and energy added vs battery %. A derate at the
+limit and pin temperature, charge speed vs pack temperature, power with battery % and pack temperature, energy added vs battery %, and pack temperature with the heater and the A/C (or with the heater alone, on
+a charge recorded before the bridge kept the compressor's power). A derate at the
 inlet shows as power falling while the pack still allows more and the pins are hot; a taper follows the pack's limit down. Only charges recorded by a
-bridge from 2026-12-27 on have the pin and limit readings.
+bridge from 2026-12-27 on have the pin and limit readings, and from 2026-12-28 on the compressor's power at each point (`ac_kw` in the curve).
 
 The choice is kept in this browser, separately for drives and for charges.
 

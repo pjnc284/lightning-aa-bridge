@@ -1142,6 +1142,7 @@ int main() {
             CHECK(r.is_dc == 1 && r.place == 0 && r.kwh_wall == -1 && r.chargers == 0 && r.target_reached_s == -1);
             CHECK(near(r.taper_soc, 30 + 230 * 0.1, 0.25));                // 30 s after the drop at 200 s
             CHECK(r.kwh_req == -1 && r.kwh_dcdc == -1 && r.kwh_cool == -1);  // not read: unknown, not zero
+            CHECK(!r.curve.empty() && r.curve[0].ac_kw < 0);                // ... and on the curve
         }
     }
     {   // ---- DC: the inlet's pin temperature (the warmer DC pin; the AC coupler is not the one in use) and the pack's limit at each curve point
@@ -1181,6 +1182,10 @@ int main() {
             CHECK(near(m.kwh_req, 2 * r.kwh_req, 1e-9) && near(m.kwh_dcdc, 2 * r.kwh_dcdc, 1e-9) && near(m.kwh_cool, 2 * r.kwh_cool, 1e-9));
             Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.kwh_req, r.kwh_req, 1e-6) && near(back.kwh_dcdc, r.kwh_dcdc, 1e-6) && near(back.kwh_cool, r.kwh_cool, 1e-6));
             CHECK(r.pin_max_c == -999 && !r.curve.empty() && r.curve[0].pin_c < -900 && r.curve[0].lim_kw < 0);   // the pins not read: unknown
+            // each curve point: the A/C compressor's and the heater's average power over its interval
+            bool ac = !r.curve.empty(); for (const CurvePoint& p : r.curve) ac = ac && near(p.ac_kw, 5.24 * 0.4, 0.01) && near(p.heater_kw, 3.0, 0.01); CHECK(ac);
+            CHECK(!back.curve.empty() && near(back.curve[0].ac_kw, r.curve[0].ac_kw, 0.001));
+            Record o14; CHECK(parseRecord("kind=charge\nq=10,20.000,60.0,0.0556,0,-1.0,-100000000.0,15.0,5.000,1.000,0.000,21.0,40.0,150.0\n", o14) && o14.curve.size() == 1 && o14.curve[0].ac_kw < 0 && near(o14.curve[0].lim_kw, 150, 1e-9));   // a 14-field checkpoint
         }
     }
     {   // ---- no home configured: a charge's place stays unknown

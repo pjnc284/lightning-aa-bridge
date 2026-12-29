@@ -225,8 +225,15 @@ class Sample(unittest.TestCase):
         j = next(x for x in J if x["kind"] == "trip")
         dc = next(c for c in j["charges"] if c["dc"] == 1)
         D = dc["detail"]
-        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW, pin C, the pack's limit kW]
-        t, kw, soc, tp, est, kwh, htr, pin, lim = D["series"][-1]
+        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW, pin C, the pack's limit kW, A/C kW]
+        t, kw, soc, tp, est, kwh, htr, pin, lim, ac = D["series"][-1]
+        # the pack warms as it charges and the A/C compressor chills it: its power follows the pack temperature, and its energy is the charge's kwh_cool
+        S = D["series"]
+        self.assertTrue(all(q[6] is not None and q[9] is not None for q in S))
+        self.assertGreater(max(q[9] for q in S), 1)
+        hot, cool = max(S, key=lambda q: q[3]), min(S, key=lambda q: q[3])
+        self.assertGreater(hot[9], cool[9])
+        self.assertAlmostEqual(D["kwh_cool"], sum(S[i][9] * (S[i][0] - S[i - 1][0]) / 3600 for i in range(1, len(S))), delta=0.25)
         self.assertTrue(20 < max(q[7] for q in D["series"]) < 81 and all(q[8] >= q[1] - 3 for q in D["series"]))   # a cooled cable: the power follows what the pack allows
         self.assertTrue(165 < dc["peak_kw"] < 195 and 25 * 60 < dc["charge_s"] < 40 * 60)    # a Lightning at a Supercharger: about 180 kW at first, 28 -> 80 % in half an hour
         self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1) and kwh > 50)
