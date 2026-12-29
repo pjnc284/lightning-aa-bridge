@@ -208,6 +208,19 @@ class Upload(Base):
         self.run_up()
         self.assertEqual(Stub.seen, [])
 
+    def test_every_stored_reading_is_sent(self):                # kwh_cool, kwh_req, kwh_dcdc and pin_max_c were stored and never sent
+        import importlib.machinery, re
+        up = importlib.machinery.SourceFileLoader("aa_bridge_upload", UP).load_module()
+        src = open(os.path.join(ROOT, "src", "trip", "TripStore.cpp"), encoding="utf-8").read()
+        block = src[src.index("const DCol DCOLS[]"):]
+        stored = re.findall(r'\{"(\w+)", &Record::', block[:block.index("};")])
+        self.assertGreater(len(stored), 50)
+        sent = set(up.FIELDS["trip"]) | set(up.FIELDS["charge"])
+        self.assertEqual([k for k in stored if k not in sent], [])
+        for k in ("kwh_req", "kwh_dcdc", "pin_max_c", "kwh_cool"):
+            self.assertIn(k, up.FIELDS["charge"])
+        self.assertIn("kwh_cool", up.FIELDS["trip"])
+
     # ---- the real reference receiver, over loopback
     def test_round_trip(self):
         data = os.path.join(self.d, "received")
@@ -260,8 +273,9 @@ class Upload(Base):
             self.assertIsNone(json.load(open(os.path.join(data, "trip", "abcd1234-2.json")))["data"]["soc_start"])           # unknown stays null
             c1 = json.load(open(os.path.join(data, "charge", "abcd1234-c1.json")))
             self.assertEqual((c1["data"]["kwh_pack"], c1["data"]["soc_target"], c1["data"]["evse_v_avg"], c1["end_reason"]), (31.234, 80.0, 240.0, "complete"))
-            self.assertEqual(c1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"])         # the charge curve goes with the charge
-            self.assertEqual(c1["data"]["curve"]["points"], [[30, 41.0, 21.0, 0.3, 0, 21.5], [60, 42.0, None, 0.6, 0, None], [90, 43.0, 23.0, 0.9, 1, None]])
+            self.assertEqual(c1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "t_pack_c", "pin_c", "lim_kw", "ac_kw"])   # the charge curve goes with the charge
+            self.assertEqual(c1["data"]["curve"]["points"], [[30, 41.0, 21.0, 0.3, 0, 21.5, None, None, None], [60, 42.0, None, 0.6, 0, None, 48.0, 155.5, 2.25],
+                                                             [90, 43.0, 23.0, 0.9, 1, None, None, None, None]])
             self.assertEqual((c1["data"]["lat"], c1["data"]["lon"]), (37.5, -122.25))                                 # where it happened (include_track=1)
             self.assertEqual(t1["data"]["curve"]["columns"], ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw"])   # the trip's profile
             self.assertEqual(t1["data"]["curve"]["points"], [[10, 25.0, 80.0, 0.07, 0, 61.0, 120.5, 4.5, 3.2], [20, -8.0, 80.0, 0.14, 0, 62.0, None, 4.5, None]])
