@@ -282,13 +282,34 @@ void UiController::fillEnergyLocked(Model& m) const {
         m.energy_big_a = kw_ok ? f1(kw) + " kW" : dash;
         if (trip_view_.charge_open && trip_view_.cur_charge.kwh_pack > 0.05)
             m.energy_sub_a = "+" + f1(trip_view_.cur_charge.kwh_pack) + " kWh in " + durTextShort(trip_view_.cur_charge.charge_s);
-        // time to the target: the energy still to go at today's power (no taper model, so it is "about"; DC slows down near the top)
+        // time to the target. DC: the fast-charge model from where the charge is now (DcForecast: the taper, the boost used up, the pack and pin temperatures), worked
+        // out again every 30 s. AC (and DC without what the model needs): the energy still to go at today's power, "about".
         const bool soc_ok = s.soc.fresh(now, 20000), tgt_ok = s.soc_target.fresh(now, 60000);
+        const trip::Record& cr = trip_view_.cur_charge;
+        double fc_min = -1;
+        if (chg && dc && trip_view_.charge_open) {
+            if (!dc_fc_.ok || cr.id != dc_fc_id_ || now - dc_fc_ms_ >= 30000 || now < dc_fc_ms_) {
+                dc_fc_ = trip::forecastDc(s, cr, cfg_.dc_predict_cable); dc_fc_ms_ = now; dc_fc_id_ = cr.id;
+            }
+            if (dc_fc_.ok) fc_min = std::max(0.0, dc_fc_.minutes_left - (now - dc_fc_ms_) / 60000.0);
+            if (dc_fc_.ok && !pane) {                                      // the chart: the charge so far and the predicted rest of it
+                const auto& pts = cr.curve; const size_t step = std::max<size_t>(1, (pts.size() + 199) / 200);
+                for (size_t i = 0; i < pts.size(); i += step) {
+                    const size_t e = std::min(pts.size(), i + step); Model::CurvePt p; double k = 0;
+                    for (size_t j = i; j < e; ++j) k += pts[j].kw;
+                    p.t_s = pts[e - 1].t_s; p.kw = (float)(k / (double)(e - i)); p.kwh = (float)pts[e - 1].kwh; p.est = pts[e - 1].est != 0;
+                    m.charge_curve.push_back(p);
+                }
+                m.charge_curve_avg = cr.avg_kw; m.charge_curve_kwh = cr.kwh_pack;
+                for (const auto& q : dc_fc_.pts) m.charge_pred.push_back({(int)std::lround(q.first), (float)q.second});
+                m.charge_pred_note = "Predicted to " + f0(s.soc_target.v) + "%: +" + f0(dc_fc_.kwh_left) + " kWh, " + durTextShort(fc_min * 60);
+            }
+        } else if (dc_fc_.ok) { dc_fc_ = trip::DcForecast(); dc_fc_id_.clear(); }
         if (chg && soc_ok && tgt_ok && s.soc_target.v > s.soc.v + 0.4) {
             m.energy_big_b_label = f0(s.soc.v) + "% \xe2\x86\x92 " + f0(s.soc_target.v) + "%";
             const double cap = s.energy_kwh.fresh(now, 60000) && s.soc.v > 5 ? s.energy_kwh.v / (s.soc.v / 100.0) : 0;
-            if (cap > 0 && kw > 1.0) {
-                const double h = cap * (s.soc_target.v - s.soc.v) / 100.0 / kw; const int mins = (int)std::lround(h * 60);
+            if (fc_min >= 0 || (cap > 0 && kw > 1.0)) {
+                const double h = fc_min >= 0 ? fc_min / 60.0 : cap * (s.soc_target.v - s.soc.v) / 100.0 / kw; const int mins = (int)std::lround(h * 60);
                 m.energy_big_b = mins >= 60 ? std::to_string(mins / 60) + " h " + std::to_string(mins % 60) + " min" : std::to_string(std::max(1, mins)) + " min";
                 const time_t t = time(nullptr) + (time_t)(h * 3600);
                 if (time(nullptr) > 1735689600) { struct tm tmv; localtime_r(&t, &tmv); char b[16]; strftime(b, sizeof b, "%H:%M", &tmv); m.energy_sub_b = std::string("done about ") + b; }   // only with a believable clock

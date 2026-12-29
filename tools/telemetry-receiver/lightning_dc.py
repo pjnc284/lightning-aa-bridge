@@ -1,10 +1,13 @@
 """How a 2022 F-150 Lightning (extended range) limits a DC fast charge: a Python port of the "Lightning fast charge simulator" page's model.js (run()),
 used for the sample trip's charge curves. Standard library only. Keep it the same as that model: same constants, same 10-second steps.
 
-run(start, end, pack, tmin=None, pin=None, out, cable, frozen=False, kw=None, amps=None) -> [{t (min), s (%), kw (into the pack), e (kWh), a, why, pack, pin, lim}]
+run(start, end, pack, tmin=None, pin=None, out, cable, frozen=False, kw=None, amps=None, t0=0, boost0=0, chill0=0, a0=None)
+    -> [{t (min), s (%), kw (into the pack), e (kWh), a, why, pack, pin, lim}]
   pack: the hottest module (C), tmin: the coldest (default pack - 1), pin: the charge port pins (default out + 9), out: outside (C),
   cable: "cooled", "uncooled", "cooled+adapter" (a Supercharger with the NACS adapter) or "uncooled+adapter"; kw / amps: the station's limits.
   lim (added here): the current the truck itself allows at that step (everything but the station and the pins), as kW.
+  t0, boost0, chill0, a0 (added here): resume a charge already under way, for a prediction made during it: the seconds it has charged, the minutes of boost it
+  has used and that the cold pack was the limit (progress() from its curve so far), and the amps now. t0 = 0: from the start, as the simulator does.
 """
 import math
 
@@ -90,11 +93,15 @@ def soc_limit(s, tmin):
     return min(at(K["CURVE"], s), cold_limit(s, tmin))
 
 
-def run(start, end, pack, out, cable="cooled+adapter", tmin=None, pin=None, frozen=False, kw=None, amps=None):
+def run(start, end, pack, out, cable="cooled+adapter", tmin=None, pin=None, frozen=False, kw=None, amps=None, t0=0, boost0=0, chill0=0, a0=None):
     s, tx = float(start), float(pack)
     tn = pack - 1 if tmin is None else tmin
     pin = out + 9 if pin is None else pin
     t, e, boost, chill, fall, hot, pk, prev, soak, up = 0, 0.0, 0.0, 0.0, None, 0.0, None, None, None, None
+    if t0 > 0:                                                             # resumed: past the ramp, the boost used so far, at the current now
+        t, boost, chill = int(t0 // 10 * 10), float(boost0), float(chill0)
+        prev = a0
+    t_end = t + 6 * 3600
     cl = min(30, max(out, 20))
     step = 10
     dt = step / 60
@@ -104,7 +111,7 @@ def run(start, end, pack, out, cable="cooled+adapter", tmin=None, pin=None, froz
     if frozen:
         pin = min(pin, 30)
     hit = pin > K["PIN_C"] - 1.5
-    while s < end and t < 6 * 3600:
+    while s < end and t < t_end:
         env = env0 - (17 * math.exp(-t / 600) if frozen else 0)
         if soak is None and pin >= K["PIN_C"] and cable.startswith("uncooled"):
             soak = 0
@@ -170,3 +177,28 @@ def run(start, end, pack, out, cable="cooled+adapter", tmin=None, pin=None, froz
         z.update(t=t / 60, s=min(s, end), e=e, pack=tx, pin=pin)
         R.append(z)
     return R
+
+
+def amps_of(kw, s):
+    """The pack current (A) that puts kw into the pack at s % (the model's own volts)."""
+    a = kw * 1000 / volts(s, 300)
+    for _ in range(3):
+        a = kw * 1000 / volts(s, a)
+    return a
+
+
+def progress(points, tmin):
+    """How far a charge under way has got, from its curve so far: points = [(minutes since it began charging, battery %, kW into the pack)], oldest first;
+    tmin: the coldest module (C). Returns (boost, chill): the minutes of boost it has used and the minutes the cold pack was the limit while boosting."""
+    boost = chill = 0.0
+    for i in range(1, len(points)):
+        t0_, s0, k0 = points[i - 1]
+        t1, s1, k1 = points[i]
+        dt = t1 - t0_
+        if dt <= 0 or dt > 3:                                              # a gap (the truck quiet): not counted
+            continue
+        a = amps_of((k0 + k1) / 2, (s0 + s1) / 2)
+        boost += use(a, cold_limit(s1, tmin)) * dt
+        if boost < K["BOOST_MIN"] and tmin < K["COLD_HI"] and soc_limit(s1, tmin) < at(K["CURVE"], s1) - 1 and a >= soc_limit(s1, tmin) - 15:
+            chill += dt
+    return boost, chill

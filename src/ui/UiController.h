@@ -42,6 +42,7 @@
 #include "../trip/Consumption.h"
 #include <utility>
 #include "../TouchFrame.h"
+#include "../trip/DcForecast.h"
 #include "../Config.h"
 #include "../compositor/Compositor.h"
 #include "Gfx.h"
@@ -317,6 +318,7 @@ private:
     bool plugged_state_ = false, plug_candidate_ = false, auto_switched_ = false; int64_t plug_change_ms_ = 0;
     int64_t wifi_status_ms_ = 0;     // the footer's Wi-Fi indicator: last cheap status check (every 15 s)
     std::string wifiStatusLocked() const;   // "Wi-Fi ASUS_40 49%" / "Wi-Fi: not connected" / "" (no connector)
+    mutable trip::DcForecast dc_fc_; mutable int64_t dc_fc_ms_ = 0; mutable std::string dc_fc_id_;   // the Charging tab's DC prediction, worked out again every 30 s
     int64_t chg_short_since_ms_ = 0; bool chg_toast_done_ = false;   // the charger has been short of the request since (0 = it is not); the toast for this plug-in was shown
     void evalSensorsLocked();                              // effective reverse (Debug override) + the values sent to the phone
     bool phone_session_ = false;                           // a phone session is up (video may not have started yet)

@@ -122,6 +122,7 @@ public:
     bool condOpen() const { return cond_.active; }   // a plugged-in conditioning session is open
     Record currentTrip() const;                 // live statistics (a copy without the track); only meaningful while tripOpen()
     Record currentCharge() const;
+    static double pinTemp(const obd::Snapshot& s, double is_dc);   // the inlet pin temperature, C (-999 = not read): is_dc 1 the DC pins, 0 the AC coupler
 
     std::string checkpoint() const;             // text form of whatever is open ("" if nothing)
     // A trip checkpointed while the truck stood still (stopped=1) ended when the truck was switched off and cut the Pi's power: it is finished as
@@ -183,7 +184,6 @@ private:
     static double wallKw(const obd::Snapshot& s);                // AC power from the station now (kW, onboard chargers), 0 when not read
     void feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt);
     void chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snapshot* v, bool charging, int64_t dt);
-    static double pinTemp(const obd::Snapshot& s, double is_dc);   // the inlet pin temperature, C (-999 = not read)
     void finish(Open& o, const obd::Snapshot* s, int64_t wall_s, const char* reason, int64_t end_mono_ms);
     // Unique across service restarts within one boot: the start time (monotonic ms since boot) cannot repeat. A per-run counter did repeat: after a restart the next trip was
     // "<boot>-1" again, the unique id in trips.db refused it and the whole trip was silently lost.

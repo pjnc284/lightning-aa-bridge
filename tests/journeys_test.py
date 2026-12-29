@@ -492,6 +492,49 @@ class Predictor(unittest.TestCase):
         self.assertLessEqual(slow["peak_kw"], 50)
         self.assertGreater(slow["minutes"], 80)
 
+    def test_a_dc_charge_carries_what_was_predicted_at_plug_in(self):
+        import lightning_dc
+        R = lightning_dc.run(20, 80, 25, 15, "cooled")
+        pts = [[60 + int(round(q["t"] * 60)), round(q["kw"], 1), round(q["s"], 1), round(q["e"], 2), 0] for j, q in enumerate(R) if j % 3 == 0 or j == len(R) - 1]
+        pts.insert(0, [30, 0.2, 20.0, 0.0, 0])                                  # plugged in, not drawing yet
+        x = {"is_dc": 1, "session": 0, "soc_start": 20, "soc_end": 80, "t_pack_start_c": 25, "t_ext_start_c": 15,
+             "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est"], "points": pts}}
+        p = journeys.charge_detail({"id": "c1"}, x, {"network": "EVgo"})["pred"]
+        self.assertEqual(p["cable"], "cooled")
+        self.assertAlmostEqual(p["minutes"], R[-1]["t"] + 1 / 6.0, delta=0.05)
+        self.assertAlmostEqual(p["took"], p["minutes"], delta=1.0)
+        self.assertEqual(p["series"][0][0], 30)                                 # from the point before it began to draw power
+        self.assertGreaterEqual(p["series"][-1][2], 79.9)
+        self.assertEqual(journeys.charge_detail({"id": "c1"}, x, {"network": "Tesla"})["pred"]["cable"], "cooled+adapter")
+        warm = journeys.charge_detail({"id": "c1"}, dict(x, t_max_start_c=38), {})["pred"]   # the warmest module, when it was read
+        self.assertEqual(warm["pack_c"], 38)
+        self.assertGreater(warm["minutes"], p["minutes"])
+        for bad in (dict(is_dc=0), dict(session=1), dict(soc_end=None), dict(t_pack_start_c=None)):
+            self.assertIsNone(journeys.charge_detail({"id": "c1"}, dict(x, **bad), {})["pred"], bad)
+
+    def test_a_charge_under_way_resumes(self):
+        import lightning_dc
+        full = lightning_dc.run(10, 80, 8, 0, "cooled+adapter", tmin=6)
+        for cut in (10, 20):
+            k = next(i for i, q in enumerate(full) if q["t"] >= cut)
+            pts = [(q["t"], q["s"], q["kw"]) for q in full[:k + 1:3]]
+            boost, chill = lightning_dc.progress(pts, 6)
+            q = full[k]
+            R = lightning_dc.run(q["s"], 80, q["pack"], 0, "cooled+adapter", tmin=6, pin=q["pin"], t0=q["t"] * 60, boost0=boost, chill0=chill,
+                                 a0=lightning_dc.amps_of(q["kw"], q["s"]))
+            self.assertAlmostEqual(R[-1]["t"], full[-1]["t"], delta=1.0, msg=cut)
+
+    def test_the_sample_shows_a_stop_slower_than_predicted(self):
+        import time
+        took = []
+        for d in journeys.make_sample(time.time()):
+            if d["kind"] == "charge" and d["data"].get("is_dc") == 1:
+                p = journeys.charge_detail(d, d["data"], {"network": "Tesla"})["pred"]
+                self.assertIsNotNone(p)
+                took.append(p["took"] - p["minutes"])
+        self.assertTrue(any(v > 3 for v in took))                               # a stall sharing its cabinet
+        self.assertTrue(any(abs(v) < 1 for v in took))
+
     def test_bad_settings_are_refused(self):
         import dashboard
         q = lambda **k: {a: [str(b)] for a, b in k.items()}

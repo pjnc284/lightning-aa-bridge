@@ -96,6 +96,7 @@ struct Config {
     double ev_lv_low_v         = 11.8;    // LowLv: 12 V battery below this (truck awake, not charging) for 30 s
     std::string ev_batt_levels = "20,10,5";   // LowBattery thresholds in % (comma list, high to low); each fires once per drive while unplugged
     double ev_pack_sign        = 1.0;     // +1: pack_a positive = discharge (the assumed convention, still UNVERIFIED on a real truck); -1 flips it for trip/charge energy math
+    std::string dc_predict_cable = "cooled+adapter";   // the DC charge prediction on the Charging tab: the station's cable, "cooled", "uncooled", "cooled+adapter" (a Supercharger with the NACS adapter), "uncooled+adapter"
     std::string trip_log_dir   = "/var/lib/aa-bridge";   // trips.db (trip and charge records, GPS tracks queued for upload, the in-progress checkpoint) lives here
     int  trip_park_s           = 120;     // a trip ends after this long without movement
     int  trip_resume_s         = 300;     // a trip or charge left open by a service restart within this long (same boot) carries on as the same record instead of ending as "power-loss"; 0 = off
@@ -317,6 +318,7 @@ struct Config {
             else if (key == "ev_lv_low_v") c.ev_lv_low_v = std::stod(val);
             else if (key == "ev_batt_levels") c.ev_batt_levels = val;
             else if (key == "ev_pack_sign") c.ev_pack_sign = (std::stod(val) < 0 ? -1.0 : 1.0);
+            else if (key == "dc_predict_cable") c.dc_predict_cable = val;
             else if (key == "trip_log_dir") c.trip_log_dir = val;
             else if (key == "trip_park_s") c.trip_park_s = std::max(10, std::stoi(val));
             else if (key == "trip_resume_s") c.trip_resume_s = std::max(0, std::stoi(val));

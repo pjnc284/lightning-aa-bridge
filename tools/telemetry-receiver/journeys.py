@@ -254,7 +254,56 @@ def charge_detail(d, x, info):
         out[k] = known(x.get(k), none)
     for k in ("title", "address", "dc_plugs"):
         out[k] = info.get(k)
+    out["pred"] = dc_prediction(x, pts, info)
     return out
+
+
+_DC = None
+
+
+def dc_model():
+    """lightning_dc.py beside this file (the DC fast-charge model), loaded once."""
+    global _DC
+    if _DC is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("lightning_dc", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lightning_dc.py"))
+        _DC = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_DC)
+    return _DC
+
+
+def dc_prediction(x, pts, info):
+    """A DC charge: what the fast-charge model predicted at plug-in, from the battery % it started and ended at, the warmest module (else the pack) and the
+    outside temperature at the start, and the cable (a Tesla station: the cooled cable with the NACS adapter). Its time axis starts where the charge began
+    to draw power (the first curve point above 1 kW, from the point before it). None when not a DC charge or a reading it needs is missing.
+    Returns minutes (predicted), took (minutes, the charge's own, from that start to the last point that drew power), and the predicted curve
+    [[seconds since the record began, kW, battery %], ...]."""
+    if num(x.get("is_dc")) != 1 or num(x.get("session")) == 1 or len(pts) < 3:
+        return None
+    s0, s1 = known(x.get("soc_start"), -0.5), known(x.get("soc_end"), -0.5)
+    pack = known(x.get("t_max_start_c"), -900)
+    if pack is None:
+        pack = known(x.get("t_pack_start_c"), -900)
+    if s0 is None or s1 is None or pack is None or s1 < s0 + 2:
+        return None
+    out_c = known(x.get("t_ext_start_c"), -900)
+    out_c = 15.0 if out_c is None else out_c
+    tesla = "tesla" in str(info.get("network") or x.get("network") or "").lower()
+    cable = "cooled+adapter" if tesla else "cooled"
+    on = next((i for i, p in enumerate(pts) if p[1] > 1), None)
+    if on is None:
+        return None
+    t_on = pts[on - 1][0] if on > 0 else pts[on][0]
+    last = max(p[0] for p in pts if p[1] > 1)
+    try:
+        R = dc_model().run(s0, s1, pack, out_c, cable)
+    except Exception:
+        return None
+    if not R:
+        return None
+    curve = [[round(t_on + q["t"] * 60), round(q["kw"], 1), round(q["s"], 1)] for j, q in enumerate(R) if j % 3 == 0 or j == len(R) - 1]
+    return {"minutes": round(R[-1]["t"] + 1 / 6.0, 1), "took": round((last - t_on) / 60.0, 1), "pack_c": pack, "out_c": out_c, "cable": cable,
+            "start": s0, "end": s1, "series": curve}
 
 
 def leg_of(d, x, places, tr):
@@ -697,6 +746,9 @@ def _sample_drive(G, t0, soc0, tp0, rnd, precond):
             "cur": cur, "pts": pts}
 
 
+SAMPLE_PACK_OFF = 3.0        # a sample DC charge: its hottest module, above the recorded pack temperature (C)
+
+
 def make_sample(now_s):
     """The sample trip's records (a list of receiver documents), ending about a day before now_s."""
     import importlib.util, random
@@ -712,6 +764,7 @@ def make_sample(now_s):
         return int(day0 + day * 86400 + hour * 3600)
 
     out, n, soc, tp, t, last_end, last_pos = [], 0, 55.0, 12.0, 0, None, None
+    n_dc = 0
 
     def doc(kind, start, dur, reason, data):
         nonlocal n
@@ -768,7 +821,8 @@ def make_sample(now_s):
             target = min(95, max(50, 5 * math.ceil((need + 16) / 5)))
             out_c = sample_weather(st["lat"], t)
             t0 = t + rnd.randint(120, 300)                                   # parked and plugged in
-            R = lightning_dc.run(soc, target, tp, out_c, "cooled+adapter")
+            n_dc += 1                                                        # every third stop: the stall shares its cabinet with a busy neighbour (110 kW at most)
+            R = lightning_dc.run(soc, target, tp + SAMPLE_PACK_OFF, out_c, "cooled+adapter", kw=110 if n_dc % 3 == 2 else None)   # and the hottest module runs warmer than the pack reading
             htr = lambda q: 5.5 if q["pack"] < 18 else 0.0                    # a cold pack warmed by the coolant heater
             ac = lambda q: round(min(4.5, max(0.0, (q["pack"] - 31) * 0.55)) + (0.6 if out_c > 24 else 0.0), 2)   # a warm one chilled; the cabin A/C on a hot day
             cur = [[int(round(q["t"] * 60)), round(q["kw"], 1), round(q["s"], 1), round(q["e"], 2), 0, round(q["pack"], 1), round(q["pin"], 1), round(q["lim"], 1),

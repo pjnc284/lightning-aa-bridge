@@ -755,6 +755,23 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
             for (size_t i = 0; i < lines.size(); ++i) c.textCentered({box.x, y0 + (int)i * lh, box.w, lh}, lines[i], px, kDim, Font::Regular);
         }
     }
+    int chart_y0 = -1, chart_h = 0;                                         // a chart across the page (narrow windows): the rows' first page starts under it, the others at chart_y0
+    if (!m.trip_detail && m.energy_tab == 1 && m.charge_pred.size() >= 2) {   // the Charging tab, DC: the charge so far and the predicted rest of it
+        const int room = H_ - S(130) - y - S(14) - S(40);                  // under it: the pager, and at least one row
+        if (cw >= S(900)) {                                                // a wide page: in a box at the right, the rows beside it
+            rows_cw = cw * 55 / 100;
+            const Rect box{mg + rows_cw + S(24), y, cw - rows_cw - S(24), H_ - S(80) - y};
+            c.fillRoundRect(box, S(18), kPaneBg); c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
+            drawChargeCurve(c, m, box);
+        } else if (room >= S(150)) {                                       // narrow (the truck's own 1042 x 1080 window): across the first page; the rows under it and on the next pages
+            chart_y0 = y; chart_h = std::min(S(240), room) + S(14);
+            if (erow_tab_ != m.energy_tab || erow_page_ == 0) {
+                const Rect box{mg, y, cw, chart_h - S(14)};
+                c.fillRoundRect(box, S(18), kPaneBg); c.strokeRoundRect(box, S(18), std::max(1, S(2)), kPillBorder);
+                drawChargeCurve(c, m, box);
+            }
+        }
+    }
     if (m.trip_detail && m.trip_track.size() >= 2) {
         const Rect box{mg + rows_cw + S(24), y, cw - rows_cw - S(24), H_ - S(130) - y};
         double la0 = 1e9, la1 = -1e9, lo0 = 1e9, lo1 = -1e9;
@@ -917,7 +934,16 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     if (pageable && (int)shown.size() > cap && !tight) {                    // too many: the shorter rows a trip's detail uses first (often enough, and fewer pages)
         rh = S(36); lpx = S(21); vpx0 = S(25); rgap = S(3); cap = capacity(H_ - S(56));
     }
-    if (pageable && (int)shown.size() > cap) {
+    if (pageable && chart_y0 >= 0) {                                         // the chart takes the top of the first page
+        y = chart_y0 + chart_h; const int cap1 = capacity(H_ - S(130));
+        y = chart_y0; const int capn = capacity(H_ - S(130));
+        const int rest = std::max(0, (int)shown.size() - cap1);
+        erow_pages_ = 1 + (rest + capn - 1) / capn;
+        erow_page_ = std::clamp(erow_page_, 0, erow_pages_ - 1);
+        if (erow_page_ == 0) { y = chart_y0 + chart_h; cap = cap1; first = 0; } else { cap = capn; first = cap1 + (erow_page_ - 1) * capn; }
+        rowy = y;
+        if (erow_pages_ > 1) { const std::string pg = "Page " + std::to_string(erow_page_ + 1) + " / " + std::to_string(erow_pages_); c.text(mg, H_ - S(120) + S(26), pg, S(22), kDim, Font::Regular); }
+    } else if (pageable && (int)shown.size() > cap) {
         cap = capacity(H_ - S(130));                                          // the pager row takes the room a detail keeps for its Back button
         erow_pages_ = ((int)shown.size() + cap - 1) / cap;
         erow_page_ = std::clamp(erow_page_, 0, erow_pages_ - 1); first = erow_page_ * cap;
@@ -1064,32 +1090,37 @@ void Menu::drawChargeCurve(Canvas& c, const Model& m, const Rect& box) {
     c.text(x, ay + S(2), "avg", upx, kDim, Font::Regular); x += c.textWidth("avg", upx, Font::Regular) + S(5);
     c.text(x, ay, av, vpx, kText); x += c.textWidth(av, vpx) + S(5); c.text(x, ay + S(2), "kW", upx, kDim, Font::Regular);
     // gaps (no data) and estimated stretches
+    const auto& Q = m.charge_pred;                          // the prediction from now (the Charging tab while DC charging)
     std::vector<int> d; for (size_t i = 1; i < P.size(); ++i) d.push_back(P[i].t_s - P[i - 1].t_s);
-    std::vector<int> ds = d; std::nth_element(ds.begin(), ds.begin() + ds.size() / 2, ds.end());
-    const int gapmin = std::max(150, 3 * ds[ds.size() / 2]);
+    std::vector<int> ds = d; if (!ds.empty()) std::nth_element(ds.begin(), ds.begin() + ds.size() / 2, ds.end());
+    const int gapmin = ds.empty() ? 150 : std::max(150, 3 * ds[ds.size() / 2]);
     auto isGap = [&](size_t i) { return !(P[i].est && P[i - 1].est) && P[i].t_s - P[i - 1].t_s > gapmin; };
     bool anyGap = false, anyEst = false; for (size_t i = 1; i < P.size(); ++i) { anyGap |= isGap(i); anyEst |= P[i].est && P[i - 1].est; }
     std::vector<std::string> notes;
     const int npx = S(15), nlh = S(20);
     auto note = [&](const char* lng, const char* shrt) { notes.push_back(c.textWidth(lng, npx, Font::Regular) <= inner ? lng : shrt); };
+    const int swl = S(26);                                  // the prediction's note starts with a short piece of its dashed line
+    if (Q.size() >= 2 && !m.charge_pred_note.empty()) notes.push_back("\x01" + m.charge_pred_note);
     if (anyGap) note("Shaded: no data, the truck stopped answering (locked)", "Shaded: no data (locked)");
     if (anyEst) note("Dashed: estimated at the rate before it went quiet", "Dashed: estimated");
     // plot area
     double kmax = 1, kmin = 0; for (const auto& p : P) { kmax = std::max(kmax, (double)p.kw); kmin = std::min(kmin, (double)p.kw); }
-    kmax = std::max(kmax, m.charge_curve_avg);
+    for (const auto& q : Q) kmax = std::max(kmax, (double)q.second);
+    if (Q.empty()) kmax = std::max(kmax, m.charge_curve_avg);
     auto nice = [](double v) { const double e = std::pow(10.0, std::floor(std::log10(v))); for (double k : {1.0, 2.0, 2.5, 5.0, 10.0}) if (k * e >= v) return k * e; return 10 * e; };
     const double ystep = nice(kmax * 1.08 / 3.0), ytop = std::ceil(kmax * 1.08 / ystep) * ystep, ybot = kmin < 0 ? -std::ceil(-kmin * 1.1 / ystep) * ystep : 0;
     const int lpx = S(14), lw = std::max(c.textWidth(fmt("%.0f", ytop), lpx, Font::Regular), c.textWidth(fmt("%.0f", ybot), lpx, Font::Regular)) + S(8);
     const int top = (one ? hy : ay) + S(30), bottom = box.y + box.h - S(14) - (int)notes.size() * nlh - S(26);
     if (bottom - top < S(60)) return;
     const Rect pl{box.x + pad + lw, top, inner - lw, bottom - top};
-    const double tmax = std::max(60, P.back().t_s);
+    double tmax = std::max(60, P.empty() ? 0 : P.back().t_s);
+    if (!Q.empty()) tmax = std::max(tmax, (double)Q.back().first);
     auto X = [&](double t) { return pl.x + t / tmax * pl.w; };
     auto Y = [&](double kw) { return pl.y + (ytop - kw) / (ytop - ybot) * pl.h; };
     for (double v = ybot; v <= ytop + 1e-9; v += ystep) {
         const int yy = (int)Y(v); c.fillRoundRect({pl.x, yy, pl.w, std::max(1, S(1))}, 0, v == 0 ? kDim : kPillBorder);
         const std::string t = fmt("%.0f", v); c.text(pl.x - S(6) - c.textWidth(t, lpx, Font::Regular), yy, t, lpx, kDim, Font::Regular);
-        if (v + ystep > ytop + 1e-9) c.text(pl.x + S(6), yy + S(11), "kW", lpx, kDim, Font::Regular);   // the unit, under the top line inside the chart
+        if (v + ystep > ytop + 1e-9 && Q.empty()) c.text(pl.x + S(6), yy + S(11), "kW", lpx, kDim, Font::Regular);   // the unit, under the top line inside the chart (the prediction's chart runs up there: its header says kW)
     }
     {   // time along the bottom: 0 and a few round steps
         static const int steps[] = {300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800};
@@ -1133,12 +1164,31 @@ void Menu::drawChargeCurve(Canvas& c, const Model& m, const Rect& box) {
             dash_phase = std::fmod(dash_phase + L, per);
         } else { c.line(xa, ya, xb, yb, std::max(2.0, (double)S(3)), kAccent); dash_phase = 0; }
     }
-    {   // the average, dashed across the chart
+    if (Q.size() >= 2) {   // the prediction from now: dashed, warm; a dot where the charge is now
+        const double lwp = std::max(2.0, (double)S(3)), dl = S(9), gl = S(7), per = dl + gl; double ph = 0;
+        for (size_t i = 1; i < Q.size(); ++i) {
+            const double xa = X(Q[i - 1].first), xb = X(Q[i].first), ya = Y(Q[i - 1].second), yb = Y(Q[i].second), L = std::hypot(xb - xa, yb - ya);
+            for (double s = -ph; s < L; s += per) {
+                const double a0 = std::max(0.0, s), e = std::min(L, s + dl);
+                if (e > a0 && L > 0) c.line(xa + (xb - xa) * a0 / L, ya + (yb - ya) * a0 / L, xa + (xb - xa) * e / L, ya + (yb - ya) * e / L, lwp, kWarm);
+            }
+            ph = std::fmod(ph + L, per);
+        }
+        const int nx = (int)X(Q.front().first), ny = (int)Y(Q.front().second);
+        c.fillRoundRect({nx - S(6), ny - S(6), S(12), S(12)}, S(6), kText);
+    }
+    if (Q.empty()) {   // the average, dashed across the chart
         const double ya = Y(m.charge_curve_avg);
         for (double s = pl.x; s < pl.x + pl.w; s += S(14)) c.line(s, ya, std::min<double>(pl.x + pl.w, s + S(8)), ya, std::max(1.5, (double)S(2)), kText);
     }
-    for (size_t k = 0; k < notes.size(); ++k)
-        c.text(box.x + pad, pl.y + pl.h + S(26) + S(14) + (int)k * nlh, clipText(c, notes[k], npx, inner, Font::Regular), npx, kDim, Font::Regular);
+    for (size_t k = 0; k < notes.size(); ++k) {
+        const int ny = pl.y + pl.h + S(26) + S(14) + (int)k * nlh;
+        if (!notes[k].empty() && notes[k][0] == '\x01') {
+            const double lwp = std::max(2.0, (double)S(3));
+            c.line(box.x + pad, ny, box.x + pad + S(10), ny, lwp, kWarm); c.line(box.x + pad + S(16), ny, box.x + pad + swl - S(2), ny, lwp, kWarm);
+            c.text(box.x + pad + swl + S(6), ny, clipText(c, notes[k].substr(1), npx, inner - swl - S(6), Font::Regular), npx, kDim, Font::Regular);
+        } else c.text(box.x + pad, ny, clipText(c, notes[k], npx, inner, Font::Regular), npx, kDim, Font::Regular);
+    }
 }
 
 // The battery's thermal mode as a pill: a coloured dot and the words on a tint of the same colour (warm for heating, blue for cooling).

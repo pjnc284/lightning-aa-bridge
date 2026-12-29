@@ -469,6 +469,9 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
   r('Heater / A/C',D.kwh_heater!=null||D.kwh_cool!=null?`${D.kwh_heater!=null?fmt(D.kwh_heater,2):'?'} / ${D.kwh_cool!=null?'\u2248 '+fmt(D.kwh_cool,2):'?'} kWh <span class="muted">(coolant heater / A/C compressor, estimated)</span>`:null);
   h('Power');r('Average / peak',`${fmt(c.avg_kw,1)} / ${fmt(c.peak_kw,1)} kW`);
   if(dc)r('Power started to taper at',D.taper_soc!=null?fmt(D.taper_soc,0)+'%':null);
+  const PR=dc&&!c.cond?D.pred:null;
+  if(PR){const dm=PR.took-PR.minutes,why=Math.abs(dm)<1.5?'on time':dm>0?`${fmt(dm,0)} min slower than predicted`:`${fmt(-dm,0)} min faster than predicted`;
+    r('Predicted at plug-in',`${fmt(PR.minutes,0)} min to ${fmt(PR.end,0)}% <span class="muted">(took ${fmt(PR.took,0)}: ${why}. The model from ${fmt(PR.start,0)}%, the pack at ${fmt(F(PR.pack_c),0)} °F, ${fmt(F(PR.out_c),0)} °F outside, ${PR.cable==='cooled+adapter'?'a Supercharger cable with the adapter':'a CCS cable'})</span>`)}
   else{r('Onboard chargers',D.chargers!=null?String(D.chargers):null);r('Station',D.evse_v_avg?fmt(D.evse_v_avg,0)+' V':null);r('Amps, average / max',D.evse_a_max?`${D.evse_a_avg?fmt(D.evse_a_avg,0):'\u2014'} / ${fmt(D.evse_a_max,0)} A`:null);r('Station offered',D.evse_offer_a?fmt(D.evse_offer_a,0)+' A':null)}
   h('Where');r('Station',esc([c.network,D.title||c.name].filter(Boolean).join(' \u00b7 '))||null);r('Address',D.address?esc(D.address):null);r('Fast-charge plugs',D.dc_plugs!=null?String(D.dc_plugs):null);
   r('Place',placeName(c));
@@ -481,12 +484,13 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
     tc.push({get:M.get,name:both?'Heating and cooling':hH?'Coolant heater':'A/C compressor',u:both?'kW':hH?'kW':'kW, estimated from its current',c:M.c,zero:true,area:true,min:1,
       extra:both?[{get:A_.get,c:A_.c}]:[],key:both?[[H_.c,H_.t],[A_.c,A_.t]]:[],
       tip:q=>[q[6]!=null&&(hH||q[6]>0)?'heater '+fmt(q[6],1)+' kW':'',q[9]!=null&&(hA||q[9]>0)?'A/C \u2248 '+fmt(q[9],1)+' kW':''].filter(Boolean).join(' \u00b7 ')})}
-  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the session</h3><div class="sub">${S.length>2?`One time axis: power into the pack, the battery %, the pack temperature${hH&&hA?', the coolant heater and the A/C compressor (its power estimated from its current)':hH?', the coolant heater':hA?', the A/C compressor (its power estimated from its current)':''}. Dashed: estimated while the truck gave no readings.`:''}</div><div class="cser"></div>${dc&&c.curve.length>2?'<h3 style="margin-top:12px">Power by battery %</h3><div class="c1"></div>':''}</div></div><div class="cmp"></div>`;
+  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the session</h3><div class="sub">${S.length>2?`One time axis: power into the pack, the battery %, the pack temperature${hH&&hA?', the coolant heater and the A/C compressor (its power estimated from its current)':hH?', the coolant heater':hA?', the A/C compressor (its power estimated from its current)':''}. Dashed: estimated while the truck gave no readings.`:''}</div><div class="cser"></div>${dc&&c.curve.length>2?'<h3 style="margin-top:12px">Power by battery %</h3>'+(PR?'<div class="sub">Solid: this charge. Dashed: what the model predicted at plug-in.</div>':'')+'<div class="c1"></div>':''}</div></div><div class="cmp"></div>`;
   if(S.length>2)timeChart(el.querySelector('.cser'),S,c.start,[
-      {get:q=>q[1],name:'Power',u:'kW into the pack',c:'var(--series-2)',zero:true,area:true,tip:q=>fmt(q[1],1)+' kW'},
+      {get:q=>q[1],name:'Power',u:'kW into the pack',c:'var(--series-2)',zero:true,area:true,pred:PR?PR.series:null,key:PR?[['var(--series-2)','this charge'],['var(--text-secondary)','predicted at plug-in (dashed)']]:[],
+        tip:q=>fmt(q[1],1)+' kW'+(PR?(v=>v==null?'':` <span class="muted">(predicted ${fmt(v,0)})</span>`)(predAt(PR.series,q[0])):'')},
       {get:q=>q[2],name:'Battery',u:'%',c:'var(--series-1)',pct:true,ref:D.soc_target?{v:D.soc_target,label:'target '+fmt(D.soc_target,0)+'%'}:null,tip:q=>'battery '+fmt(q[2],0)+'%'},
       {get:q=>q[3]==null?null:F(q[3]),name:'Pack temperature',u:'\u00b0F',c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[3]),0)+' \u00b0F'},...tc],q=>q[4]);else el.querySelector('.cser').innerHTML='<div class="sub">No curve for this charge.</div>';
-  if(dc&&c.curve.length>2)chargeCurves(el.querySelector('.c1'),[c],230,'var(--series-2)');
+  if(dc&&c.curve.length>2)chargeCurves(el.querySelector('.c1'),PR?[c,{curve:PR.series.map(q=>[q[2],q[1]]),name:'Predicted at plug-in',col:'var(--text-secondary)',dash:true}]:[c],230,'var(--series-2)');
   chargeCompare(el.querySelector('.cmp'),c);wireCost(el,c)}
 // ---- one leg, opened: the drive over time (power, speed, elevation, heater with the battery's mode shaded, battery %, pack and outside temperature) and its readings
 function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
@@ -534,11 +538,13 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
 // Small multiples on one time axis (seconds into the record), one panel per reading, with one crosshair and tooltip across them. P: {get, name, u, c (colour),
 // zero (from 0) | signed (0 in the middle, neg colour below) | pct (0..100 at most), area, min (smallest top of the scale), ref {v, label}, shade (q -> colour), tip}.
 // est(q): the point was estimated (drawn dashed).
-function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},pw=W-m.l-m.r,PH=P.length>4?78:96,GAP=30,tmax=Math.max(60,S[S.length-1][0]),X=t=>m.l+t/tmax*pw;
+function predAt(P,t){if(!P||!P.length||t<P[0][0]||t>P[P.length-1][0])return null;for(let i=1;i<P.length;i++)if(P[i][0]>=t){const a=P[i-1],b=P[i],f=(t-a[0])/((b[0]-a[0])||1);return a[1]+(b[1]-a[1])*f}return null}
+// P[k].pred: [[t, value], ...] drawn dashed in the text colour over that panel (a prediction); the time axis reaches its end
+function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},pw=W-m.l-m.r,PH=P.length>4?78:96,GAP=30,tmax=Math.max(60,S[S.length-1][0],...P.filter(p=>p.pred&&p.pred.length).map(p=>p.pred[p.pred.length-1][0])),X=t=>m.l+t/tmax*pw;
   const H=P.length*(PH+GAP)+22,step=[300,600,900,1200,1800,3600,7200].find(s=>tmax/s<=7)||7200,tl=s=>{const mn=Math.round(s/60);return mn<60?mn+' min':Math.floor(mn/60)+' h'+(mn%60?' '+mn%60:'')};
   const gaps=S.slice(1).map((q,i)=>q[0]-S[i][0]).sort((a,b)=>a-b),gapmin=Math.max(45,3*(gaps[Math.floor(gaps.length/2)]||10)),id='t'+Math.random().toString(36).slice(2,8);
   let s='<defs>';
-  P.forEach((p,k)=>{const top=k*(PH+GAP)+14,v=[p,...(p.extra||[])].flatMap(g=>S.map(g.get)).filter(x=>x!=null);let lo=Math.min(...v),hi=Math.max(...v);
+  P.forEach((p,k)=>{const top=k*(PH+GAP)+14,v=[p,...(p.extra||[])].flatMap(g=>S.map(g.get)).concat((p.pred||[]).map(q=>q[1])).filter(x=>x!=null);let lo=Math.min(...v),hi=Math.max(...v);
     if(p.signed){hi=niceMax(Math.max(hi,1)*1.05);lo=lo<0?-niceMax(-lo*1.1):0}else if(p.zero){lo=0;hi=niceMax(Math.max(hi,p.min||1)*1.05)}
     else{const pad=Math.max((hi-lo)*.15,p.pct?3:2);lo=Math.floor(lo-pad);hi=Math.ceil(hi+pad);if(p.pct){lo=Math.max(0,lo);hi=Math.min(100,hi)}}
     Object.assign(p,{top,lo,hi,Y:x=>top+(hi-x)/(hi-lo||1)*PH});
@@ -560,6 +566,7 @@ function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},p
     const L=lineOf(p.get);
     s+=p.signed?draw(L,` clip-path="url(#${id}a${k})"`,p.c,.18)+draw(L,` clip-path="url(#${id}b${k})"`,p.neg,.25):draw(L,'',p.c,p.c==='var(--text-secondary)'?.12:.18);
     (p.extra||[]).forEach(g=>{s+=draw(lineOf(g.get),'',g.c,.14)});
+    if(p.pred&&p.pred.length>1)s+=`<path d="${p.pred.map((q,n)=>(n?'L':'M')+X(q[0]).toFixed(1)+','+Y(q[1]).toFixed(1)).join('')}" fill="none" stroke="var(--text-secondary)" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round"/>`;
     s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${base}" y2="${base}" stroke="var(--text-secondary)"/><circle class="dot" data-k="${k}" r="4" fill="${p.c}" stroke="var(--surface-0)" stroke-width="2" visibility="hidden"/>`+(p.extra||[]).map((g,x)=>`<circle class="dot" data-k="${k}" data-x="${x}" r="4" fill="${g.c}" stroke="var(--surface-0)" stroke-width="2" visibility="hidden"/>`).join('')});
   for(let t=0;t<=tmax;t+=step)s+=`<text x="${Math.min(X(t),W-m.r-18)}" y="${H-4}" text-anchor="${t?'middle':'start'}">${t?tl(t):'0'}</text>`;
   el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Readings over time">${s}<line class="xh" y1="8" y2="${H-20}" stroke="var(--text-secondary)" visibility="hidden"/><rect class="hit" x="${m.l}" y="0" width="${pw}" height="${H-18}" fill="transparent"/></svg>`;
@@ -751,13 +758,13 @@ function timeline(el,j){const T=j.timeline,t0=j.start,span=(j.end-t0)||1,W=el.cl
     showTip(e,`${tstr(b[0])}${ch?' \u00b7 charging':''}<br>Battery <b>${b[1]!=null?fmt(b[1],0)+'%':'\u2014'}</b><br>Pack <b>${b[2]!=null?fmt(F(b[2]),0)+' \u00b0F':'\u2014'}</b>`)};
   svg.onmouseleave=()=>{xl.setAttribute('visibility','hidden');hideTip()}}
 
-function chargeCurves(el,C,H=320,col=null){const SC=i=>col||SER[i%4];const W=el.clientWidth||900,m={l:46,r:14,t:12,b:40},pw=W-m.l-m.r,ph=H-m.t-m.b;
+function chargeCurves(el,C,H=320,col=null){const SC=i=>C[i].col||col||SER[i%4];const W=el.clientWidth||900,m={l:46,r:14,t:12,b:40},pw=W-m.l-m.r,ph=H-m.t-m.b;
   const kmax=niceMax(Math.max(50,...C.flatMap(c=>c.curve.map(p=>p[1])))),X=s=>m.l+s/100*pw,Y=v=>m.t+ph-Math.max(0,v)/kmax*ph;
   let out=ticks(0,kmax,5).map(v=>`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
   out+=[0,10,20,30,40,50,60,70,80,90,100].map(s=>`<text x="${X(s)}" y="${H-m.b+16}" text-anchor="middle">${s}</text>`).join('');
   out+=`<text x="${m.l+pw/2}" y="${H-4}" text-anchor="middle">Battery %</text><text x="12" y="${m.t+ph/2}" transform="rotate(-90 12 ${m.t+ph/2})" text-anchor="middle">kW</text>`;
   C.forEach((c,i)=>{const d=c.curve.map((p,k)=>(k?'L':'M')+X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join('');
-    out+=`<path d="${d}" fill="none" stroke="${SC(i)}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`});
+    out+=`<path d="${d}" fill="none" stroke="${SC(i)}" stroke-width="${c.dash?2:2.5}"${c.dash?' stroke-dasharray="6 4"':''} stroke-linejoin="round" stroke-linecap="round"/>`});
   out+=`<line class="x" y1="${m.t}" y2="${m.t+ph}" stroke="var(--text-secondary)" visibility="hidden"/>`;
   el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}">${out}</svg>`;
   const svg=el.querySelector('svg'),xl=svg.querySelector('.x');
@@ -810,9 +817,10 @@ function predictView(){
     <span class="sp"></span><button type="button" id="preset" title="Back to 10 \u2192 80 % at 59 \u00b0F, a liquid-cooled cable">Reset</button></div>
     <div class="pnote">A model of one 2022–23 Lightning with the extended range battery, from the "Lightning fast charge simulator": every 10 seconds the lowest limit sets the current (the ramp, the boost, the battery %, its temperature, the charge-port pins or the station). Another truck, the standard range battery or newer software can behave differently. Power here is what goes into the battery; the station shows about 2 % more. Leave the station's kW and A empty for a station that is not the limit.</div></div>
     <div id="pout"></div>`;
-  const read=()=>{const o={};$('#main').querySelectorAll('[data-k]').forEach(e=>o[e.dataset.k]=e.value.trim());return o};
+  const fields=()=>$('#main .pform').querySelectorAll('input[data-k],select[data-k]');   // the form's own (the chart's hover dots carry a data-k too)
+  const read=()=>{const o={};fields().forEach(e=>o[e.dataset.k]=e.value.trim());return o};
   const go=()=>{clearTimeout(PRED_T);PRED_T=setTimeout(()=>predictRun(read()),250)};
-  $('#main').querySelectorAll('[data-k]').forEach(e=>{e.oninput=go;e.onchange=go});
+  fields().forEach(e=>{e.oninput=go;e.onchange=go});
   $('#preset').onclick=()=>{localStorage.removeItem('predict');predictView()};
   predictRun(read())}
 async function predictRun(o){const out=$('#pout');if(!out)return;

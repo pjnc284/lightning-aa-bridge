@@ -122,6 +122,10 @@ struct Model {
     struct CurvePt { int t_s = 0; float kw = 0, kwh = 0; bool est = false; };
     std::vector<CurvePt> charge_curve;
     double charge_curve_avg = 0, charge_curve_kwh = 0;   // the header: average charging power (kW) and the energy delivered into the pack (kWh)
+    // The Charging tab while DC charging: the charge so far (charge_curve) and the prediction from now to the target (DcForecast): (t_s since the start, kW), drawn
+    // dashed in the same box; charge_pred_note names it under the chart ("Dashed: predicted to 80%, 23 min").
+    std::vector<std::pair<int, float>> charge_pred;
+    std::string charge_pred_note;
     bool door_on = false; std::string door_text;   // the gate / garage countdown prompt ("Opening gate in 4 s") with its Cancel button: drawn in every layout
     bool door_strip = false;              // the Energy + Radio window has the door strip along its bottom (config door_widget)
     std::string door_auto;                // what the automatic part will do for the nearest door: "open" / "close" (pending), "skipped" (cancelled in advance), "armed" (re-enabled), or empty (nothing / not automatic)

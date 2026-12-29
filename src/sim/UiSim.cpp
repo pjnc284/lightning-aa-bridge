@@ -1,13 +1,14 @@
 // ui-sim: the bridge's real on-screen UI (UiController, Menu, the renderer) driven by a simulated truck, shown in a web browser.
 //
-//   build/ui-sim [--port 8090] [--bind 0.0.0.0] [--config /etc/aa-bridge/aa-bridge.conf] [--set key=value ...] [--fresh]
+//   build/ui-sim [--port 8090] [--bind 0.0.0.0] [--config /etc/aa-bridge/aa-bridge.conf] [--set key=value ...] [--fresh] [--speed N]
+//   (--speed N: N simulated seconds per real second, for a whole charge in a few minutes)
 //   then open http://<pi>:8090 on the PC.
 //
 // What is real: everything that decides what the truck screen shows (layout, pages, tabs, the Trips tab with Trip A / B, toasts, Settings, Debug) is the bridge's
 // own code, drawn by its own renderer, at the truck's own window size (read from window.conf). The overlay is sent to the browser as a PNG; where it is transparent
 // the browser draws a mock Android Auto picture. Mouse / touch in the browser goes to UiController::onTouch exactly like the truck's touch screen.
 // What is simulated: the truck. A 1 Hz model (speed, gear, pack power from speed and acceleration, state of charge, AC / DC charging to the target, temperatures,
-// 12 V, GPS) feeds the same inputs main does (setEnergy, setVehicleSnapshot, setTruckSensor, the trip log, the event detector, the efficiency history).
+// 12 V, GPS; a DC fast charge follows the DcModel, run a little warmer than the truck reports so the Charging tab's prediction is not exactly right) feeds the same inputs main does (setEnergy, setVehicleSnapshot, setTruckSensor, the trip log, the event detector, the efficiency history).
 //
 // Safe to run on the Pi beside the bridge: it never opens the USB gadget, Bluetooth, the OBD adapter or the door service, and everything it writes (prefs,
 // trips.db, status, control fifo) is under its own directory (/tmp/aa-ui-sim). Debug > Restart / Reboot / Shutdown only log (Config::ui_sim).
@@ -40,6 +41,7 @@
 #include "../Config.h"
 #include "../compositor/Compositor.h"
 #include "../trip/Consumption.h"
+#include "../trip/DcModel.h"
 #include "../trip/EventDetector.h"
 #include "../trip/TripCounters.h"
 #include "../trip/TripLog.h"
@@ -86,6 +88,7 @@ struct Truck {
     bool night = false, phone = true, precond = false;
     double lat = 37.4220, lon = -122.0841, hdg = 90, odo_km = 12000;
     int chg_s = 0;                           // seconds since plugged in
+    std::vector<trip::dc::Step> dc_run; int dc_s = 0; double dc_pin = -999;   // a DC charge: the model's run from where it began charging, seconds into it, the pins (C)
     std::string trip_state = "none";
 };
 
@@ -117,19 +120,36 @@ void step(Truck& t) {
     if (charging) {
         t.chg_s++;
         const bool full = t.soc >= t.soc_target;
-        double p = t.scene == Scene::ChargeAc ? t.ac_kw : t.dc_kw * (t.soc < 50 ? 1.0 : t.soc < 80 ? 0.6 : 0.25);   // DC tapers
+        if (t.scene == Scene::ChargeDc && t.chg_s >= 4 && !full) {                                    // DC: the fast-charge model, a little warmer than the truck says
+            if (t.dc_run.empty()) {
+                trip::dc::In in; in.start = t.soc; in.end = t.soc_target; in.pack = t.pack_c + 1 + 3; in.tmin = t.pack_c - 1 + 2; in.out = (t.out_f - 32) * 5 / 9;
+                if (t.dc_kw < 150) in.kw = t.dc_kw;
+                t.dc_run = trip::dc::run(in); t.dc_s = 0;
+            }
+            const double ts = t.dc_s++; const size_t i = (size_t)(ts / 10); const double f = (ts - i * 10.0) / 10.0;
+            if (t.dc_run.empty() || i + 1 >= t.dc_run.size()) { t.ask_kw = 0; t.kw = 0; t.soc = std::max(t.soc, t.soc_target); }
+            else {
+                const auto& a = t.dc_run[i]; const auto& b = t.dc_run[i + 1];
+                const double p = a.kw + (b.kw - a.kw) * f;
+                t.ask_kw = p; t.kw = -p * t.deliver / 100.0;
+                t.soc = std::min(100.0, t.soc + (b.s - a.s) / 10.0 * t.deliver / 100.0);
+                t.pack_c = a.pack - 3 - 1 + (b.pack - a.pack) * f; t.dc_pin = a.pin + (b.pin - a.pin) * f;
+            }
+        } else {
+        double p = t.scene == Scene::ChargeAc ? t.ac_kw : 0;
         if (t.chg_s < 4 || full) p = 0;                                                              // the handshake, then done
         t.ask_kw = p; p *= t.deliver / 100.0;                                                        // the pack asks for p; a weak charger gives less
         t.kw = -p; t.soc = std::min(100.0, t.soc + p / 3600.0 / t.cap_kwh * 100.0);
+        }
     } else {
-        t.chg_s = 0;
+        t.chg_s = 0; t.dc_run.clear(); t.dc_pin = -999;
         double p = t.scene == Scene::Asleep ? 0 : 0.8 + (t.precond ? 6.0 : 0);                     // accessories (and the heater while preconditioning)
         if (v > 0.2) p += 0.6 + 0.16 * t.mph + 0.0032 * t.mph * t.mph;                              // rolling + aero, ~2.3 mi/kWh at 70 mph
         p += 3000.0 * a * v / 1000.0 * (a < 0 ? 0.7 : 1.1);                                          // accelerating costs, braking regenerates (70 %)
         t.kw = std::max(-120.0, p);
         t.soc = std::max(0.0, t.soc - t.kw / 3600.0 / t.cap_kwh * 100.0);
     }
-    t.pack_c += std::fabs(t.kw) * 0.0004 + (t.precond ? 0.01 : 0) - (t.pack_c - (t.out_f - 32) * 5 / 9 - 8) * 0.0005;   // ~1 C per 10 min at highway power, slowly back toward outside + 8
+    if (!(t.scene == Scene::ChargeDc && !t.dc_run.empty())) t.pack_c += std::fabs(t.kw) * 0.0004 + (t.precond ? 0.01 : 0) - (t.pack_c - (t.out_f - 32) * 5 / 9 - 8) * 0.0005;   // ~1 C per 10 min at highway power, slowly back toward outside + 8
     t.lv_v = t.scene == Scene::Asleep ? std::max(12.4, t.lv_v - 0.002) : 13.9;
     if (v > 0) {                                                                                   // drive a lazy loop
         t.hdg = std::fmod(t.hdg + (t.gear == 102 ? 0 : 2.0) + 360.0, 360.0);
@@ -162,6 +182,7 @@ void fillObd(const Truck& t, obd::Snapshot& s, int64_t now) {
         if (t.scene == Scene::ChargeAc) { set(s.evse_v, 241); set(s.evse_a, -t.kw * 500 / 241); set(s.evse_a2, -t.kw * 500 / 241); set(s.evse_hz, 60); set(s.pilot_duty, 80); set(s.chg_out_v, pv); set(s.chg_out_a, -t.kw * 1000 / pv); }
         set(s.chg_a_req, t.ask_kw * 1000 / pv); set(s.chg_v_req, pv + 10);
         set(s.dc_status, t.scene == Scene::ChargeDc ? 1 : 0);
+        if (t.scene == Scene::ChargeDc) { const double pin = t.dc_pin > -900 ? t.dc_pin : (t.out_f - 32) * 5 / 9 + 9; set(s.coupler_dc1_c, pin); set(s.coupler_dc3_c, pin - 1.5); }
     }
     set(s.motor_coil_c, t.pack_c + t.mph * 0.3); set(s.inverter_c, t.pack_c + t.mph * 0.2);
     set(s.lv_v, t.lv_v); set(s.lv_a, t.scene == Scene::Asleep ? -0.3 : 25); set(s.lv_soc, 88); set(s.dcdc_out_a, 45);
@@ -223,7 +244,7 @@ void reply(int fd, int code, const char* type, const std::string& body, const st
 }  // namespace
 
 int main(int argc, char** argv) {
-    int port = 8090; std::string bind_addr = "0.0.0.0", conf_path = "/etc/aa-bridge/aa-bridge.conf", dir = "/tmp/aa-ui-sim"; bool fresh = false;
+    int port = 8090; std::string bind_addr = "0.0.0.0", conf_path = "/etc/aa-bridge/aa-bridge.conf", dir = "/tmp/aa-ui-sim"; bool fresh = false; int speed = 1;
     std::vector<std::string> sets;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -234,7 +255,8 @@ int main(int argc, char** argv) {
         else if (a == "--dir") dir = next();
         else if (a == "--set") sets.push_back(next());
         else if (a == "--fresh") fresh = true;
-        else { std::printf("usage: ui-sim [--port 8090] [--bind 0.0.0.0] [--config file] [--dir /tmp/aa-ui-sim] [--set key=value]... [--fresh]\n"); return a == "--help" || a == "-h" ? 0 : 2; }
+        else if (a == "--speed") speed = std::clamp(std::atoi(next().c_str()), 1, 60);
+        else { std::printf("usage: ui-sim [--port 8090] [--bind 0.0.0.0] [--config file] [--dir /tmp/aa-ui-sim] [--set key=value]... [--fresh] [--speed N]\n"); return a == "--help" || a == "-h" ? 0 : 2; }
     }
     signal(SIGINT, [](int) { g_run = false; }); signal(SIGTERM, [](int) { g_run = false; }); signal(SIGPIPE, SIG_IGN);
     gst_init(&argc, &argv);
@@ -286,10 +308,10 @@ int main(int argc, char** argv) {
     ui->setTrackLookup([&store](const std::string& id, std::vector<trip::Point>& out) { return store.track(id, out); });
 
     std::thread sim([&] {
-        bool phone_was = false; int64_t next = nowMs();
+        bool phone_was = false; int64_t next = nowMs(); const int64_t real0 = next; int64_t vnow = next; const int64_t wall0 = (int64_t)time(nullptr);
         while (g_run) {
-            next += 1000; std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::milliseconds(next)));
-            const int64_t now = nowMs(); Truck t;
+            next += 1000 / speed; std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::milliseconds(next)));
+            vnow += 1000; const int64_t now = speed == 1 ? nowMs() : vnow; Truck t;   // --speed: the truck's clock runs N times faster
             { std::lock_guard<std::mutex> l(tm); step(truck); t = truck; }
             if (t.phone != phone_was) { ui->setPhonePresent(t.phone); phone_was = t.phone; }
             obd::Snapshot s; fillObd(t, s, now); vehicle::Snapshot v; fillVehicle(t, v, now);
@@ -302,7 +324,7 @@ int main(int argc, char** argv) {
             ui->setEnergy(s);
             for (const trip::Event& e : events.tick(s)) { std::cout << "[Event] " << e.text << std::endl; if (cfg.toast_enable) ui->pushToast(e.text, e.severity, e.icon); }
             cons.tick(now, t.mph * 0.44704, awake ? t.kw : NAN); ui->setConsumption(cons.view());
-            const int64_t wall = (int64_t)time(nullptr);
+            const int64_t wall = speed == 1 ? (int64_t)time(nullptr) : wall0 + (vnow - real0) / 1000;
             tlog.tick(s, awake ? &v : nullptr, wall);
             bool cc = false;
             for (const trip::Record& r : tlog.drain()) { std::cout << "[Sim] finished " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << " (" << r.end_reason << ")" << std::endl; store.append(r); cc |= counters.add(r); }
@@ -365,13 +387,13 @@ int main(int argc, char** argv) {
                 }
                 else if (k == "gear") t.gear = (int)d;
                 else if (k == "target_mph") t.target_mph = std::clamp(d, 0.0, 100.0);
-                else if (k == "soc") t.soc = std::clamp(d, 0.0, 100.0);
-                else if (k == "soc_target") t.soc_target = std::clamp(d, 50.0, 100.0);
+                else if (k == "soc") { t.soc = std::clamp(d, 0.0, 100.0); t.dc_run.clear(); }
+                else if (k == "soc_target") { t.soc_target = std::clamp(d, 50.0, 100.0); t.dc_run.clear(); }
                 else if (k == "ac_kw") t.ac_kw = std::clamp(d, 1.0, 19.2);
                 else if (k == "dc_kw") t.dc_kw = std::clamp(d, 10.0, 155.0);
                 else if (k == "deliver") t.deliver = std::clamp(d, 10.0, 100.0);
                 else if (k == "out_f") t.out_f = std::clamp(d, -20.0, 120.0);
-                else if (k == "pack_c") t.pack_c = std::clamp(d, -20.0, 60.0);
+                else if (k == "pack_c") { t.pack_c = std::clamp(d, -20.0, 60.0); t.dc_run.clear(); }
                 else if (k == "lv_v") t.lv_v = std::clamp(d, 10.0, 15.0);
                 else if (k == "night") t.night = d != 0;
                 else if (k == "phone") t.phone = d != 0;

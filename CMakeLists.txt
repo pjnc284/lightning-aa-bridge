@@ -77,6 +77,8 @@ set(AA_UI_SOURCES
     src/ui/Placeholder.cpp
     src/ui/PlaceholderData.cpp
     src/trip/TripLog.cpp
+    src/trip/DcModel.cpp
+    src/trip/DcForecast.cpp
 )
 
 # Compiled once, linked by aa-bridge and every test that needs the UI / compositor / OBD / trip code (each used to recompile the whole list).
@@ -298,6 +300,8 @@ add_executable(trip-test tests/trip_test.cpp src/trip/TripLog.cpp src/obd/Obd.cp
 target_link_libraries(trip-test pthread util)
 add_executable(tripstore-test tests/tripstore_test.cpp src/trip/TripStore.cpp src/trip/TripLog.cpp src/obd/Obd.cpp)
 target_link_libraries(tripstore-test SQLite::SQLite3 pthread util)
+add_executable(dcmodel-test tests/dcmodel_test.cpp src/trip/DcModel.cpp src/trip/DcForecast.cpp src/trip/TripLog.cpp src/obd/Obd.cpp)
+target_link_libraries(dcmodel-test pthread util)
 add_executable(trips-ui-test tests/trips_ui_test.cpp)
 target_link_libraries(trips-ui-test aa_ui)
 target_include_directories(trips-ui-test PRIVATE ${GSTREAMER_INCLUDE_DIRS} ${GST_APP_INCLUDE_DIRS} ${GST_VIDEO_INCLUDE_DIRS})
