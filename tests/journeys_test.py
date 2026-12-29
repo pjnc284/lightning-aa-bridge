@@ -253,13 +253,17 @@ class Sample(unittest.TestCase):
         j = next(x for x in J if x["kind"] == "trip")
         L = j["legs"][0]
         D = L["detail"]
-        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est, kWh]
-        self.assertTrue(all(len(p) == 12 for p in D["series"]))
+        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est, kWh, A/C kW]
+        self.assertTrue(all(len(p) == 13 for p in D["series"]))
         self.assertAlmostEqual(D["series"][-1][11], L["kwh_net"], delta=0.5)
         self.assertTrue(any(p[1] < 0 for p in D["series"]) and any((p[5] or 0) > 0 for p in D["series"]))   # regen, and the heater on a December morning in NC
         self.assertTrue(105 < max(p[2] for p in D["series"]) < 130)        # 65-80 mph on I-95
         self.assertIsNotNone(D["t_pack_end_c"]); self.assertGreater(D["kwh_out"], L["kwh_net"])
         keys = [l for l in j["legs"] if l["km"] < 70]                         # the Key West days: 30-60 min out and back
+        warm = [p for l in keys for p in l["detail"]["series"]]                # ... where the A/C runs: its kW over the drive adds up to the leg's kwh_cool
+        self.assertGreater(max(p[12] for p in warm), 0.4)
+        k0 = keys[0]["detail"]["series"]
+        self.assertAlmostEqual(sum(k0[i][12] * (k0[i][0] - k0[i - 1][0]) / 3600 for i in range(1, len(k0))), keys[0]["kwh_cool"], delta=0.05 + 0.1 * keys[0]["kwh_cool"])
         self.assertEqual(len(keys), 8)
         self.assertTrue(all(20 * 60 <= l["drive_s"] <= 62 * 60 for l in keys))
 

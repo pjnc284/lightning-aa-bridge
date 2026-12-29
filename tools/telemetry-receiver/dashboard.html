@@ -520,8 +520,12 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
   const thm=S.some(q=>q[6]>=0.5||q[7]>=0.5),P=[{get:q=>q[1],name:'Power',u:'kW \u00b7 above 0 drawn, below 0 regen',c:'var(--series-1)',neg:'var(--regen)',signed:true,area:true,tip:q=>q[1]<0?fmt(-q[1],1)+' kW regen':fmt(q[1],1)+' kW drawn'}];
   if(has(2))P.push({get:q=>q[2]==null?null:q[2]*KM,name:'Speed',u:'mph',c:'var(--series-1)',zero:true,tip:q=>fmt(q[2]*KM,0)+' mph'});
   if(has(3)&&span(3)*3.28084>=15)P.push({get:q=>q[3]==null?null:q[3]*3.28084,name:'Elevation',u:'ft',c:'var(--text-secondary)',area:true,tip:q=>fmt(q[3]*3.28084,0)+' ft'});
-  if(S.some(q=>q[5]>0.05)||thm)P.push({get:q=>q[5],name:'Coolant heater',u:'kW'+(thm?' \u00b7 shaded: battery mode HEAT (red) or cooling (teal)':''),c:'var(--heater)',zero:true,area:true,min:1,
-    shade:q=>q[6]>=0.5?'var(--heater)':q[7]>=0.5?'var(--cool)':null,tip:q=>(q[5]>0.05?'heater '+fmt(q[5],1)+' kW':'')+(q[6]>=0.5?' \u00b7 battery mode HEAT':q[7]>=0.5?' \u00b7 battery cooling':'')});
+  {const hH=S.some(q=>q[5]>0.05),hA=S.some(q=>q[12]>0.05);   // the coolant heater and the A/C compressor (estimated from its current) on one kW scale; the battery's mode shaded
+   if(hH||hA||thm){const both=hH&&hA,ac=hA&&!hH,sh=thm?' \u00b7 shaded: battery mode HEAT (red) or cooling (teal)':'';
+    P.push({get:q=>ac?q[12]:q[5],name:both?'Heating and cooling':ac?'A/C compressor':'Coolant heater',u:(ac?'kW, estimated from its current':'kW')+sh,c:ac?'var(--cool)':'var(--heater)',zero:true,area:true,min:1,
+      extra:both?[{get:q=>q[12],c:'var(--cool)'}]:[],key:both?[['var(--heater)','coolant heater'],['var(--cool)','A/C compressor (est.)']]:[],
+      shade:q=>q[6]>=0.5?'var(--heater)':q[7]>=0.5?'var(--cool)':null,
+      tip:q=>[q[5]>0.05||(hH&&q[5]!=null)?'heater '+fmt(q[5],1)+' kW':'',q[12]>0.05||(hA&&q[12]!=null)?'A/C \u2248 '+fmt(q[12],1)+' kW':'',q[6]>=0.5?'battery mode HEAT':q[7]>=0.5?'battery cooling':''].filter(Boolean).join(' \u00b7 ')})}}
   if(has(8))P.push({get:q=>q[8],name:'Battery',u:'%',c:'var(--series-1)',pct:true,tip:q=>'battery '+fmt(q[8],0)+'%'});
   if(has(9))P.push({get:q=>q[9]==null?null:F(q[9]),name:'Pack temperature',u:'\u00b0F',c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[9]),0)+' \u00b0F'});
   if(has(4)&&span(4,F)>=2)P.push({get:q=>q[4]==null?null:F(q[4]),name:'Outside',u:'\u00b0F',c:'var(--series-4)',tip:q=>fmt(F(q[4]),0)+' \u00b0F outside'});
@@ -573,11 +577,11 @@ function timeChart(el,S,start,P,est){const W=el.clientWidth||560,m={l:42,r:12},p
 // second axis. "Against each other": one reading across, one up, a dot per reading and the average up at each step across. A reading keeps its colour while
 // it is picked (slots 1-4 in the order picked). The choice is kept per kind (drive, charge) in this browser.
 const DRIVE_M=[{k:'kw',name:'Power',u:'kW',d:0,zero:true},{k:'mph',name:'Speed',u:'mph',d:0,zero:true},{k:'eff',name:'Efficiency',u:'mi/kWh',d:2,zero:true,robust:true,note:'over 2-minute stretches; the scale leaves out the briefest highs and lows'},
-  {k:'ft',name:'Elevation',u:'ft',d:0},{k:'tf',name:'Outside',u:'\u00b0F',d:0},{k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},
+  {k:'ft',name:'Elevation',u:'ft',d:0},{k:'tf',name:'Outside',u:'\u00b0F',d:0},{k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'ac',name:'A/C compressor',u:'kW (estimated from its current)',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},
   {k:'rem',name:'Energy remaining',u:'kWh',d:1,note:"the truck's reading at the start of each leg, less what the bridge measured used since"},{k:'used',name:'Energy used',u:'kWh',d:1,zero:true},
   {k:'tp',name:'Pack temperature',u:'\u00b0F',d:0}];
 const DRIVE_P=[{name:'Speed vs efficiency',mode:'xy',x:'mph',y:'eff'},{name:'Efficiency and elevation',mode:'line',sel:['eff','ft']},{name:'Efficiency and outside temperature',mode:'line',sel:['eff','tf']},
-  {name:'Battery % vs energy remaining',mode:'xy',x:'rem',y:'soc'},{name:'Power and speed',mode:'line',sel:['kw','mph']},{name:'Pack temperature and heater',mode:'line',sel:['tp','htr']}];
+  {name:'Battery % vs energy remaining',mode:'xy',x:'rem',y:'soc'},{name:'Power and speed',mode:'line',sel:['kw','mph']},{name:'Outside temperature, heater and A/C',mode:'line',sel:['tf','htr','ac']},{name:'Pack temperature and heater',mode:'line',sel:['tp','htr']}];
 const CHARGE_M=[{k:'kw',name:'Power',u:'kW into the pack',d:1,zero:true},{k:'soc',name:'Battery',u:'%',d:0},{k:'kwh',name:'Energy added',u:'kWh',d:1,zero:true},{k:'tp',name:'Pack temperature',u:'\u00b0F',d:0},
   {k:'htr',name:'Coolant heater',u:'kW',d:1,zero:true},{k:'ac',name:'A/C compressor',u:'kW (estimated from its current)',d:1,zero:true},{k:'pin',name:'Pin temperature',u:'\u00b0F (the charge inlet)',d:0},{k:'lim',name:'Pack allows',u:'kW',d:0,zero:true}];
 // a derate at the inlet: the power falls while the pack still allows more and the pins are hot; a taper: the power follows what the pack allows
@@ -591,7 +595,7 @@ function driveRows(legs){const rows=[];let mi0=0,used0=0;
       while(win.length&&q[0]-win[0][0]>120)win.shift();
       const wm=win.reduce((a,w)=>a+w[1],0),wk=win.reduce((a,w)=>a+w[2],0),u=q[11];
       part.push({seg:i,t:l.start+q[0],mi,kw:q[1],mph:q[2]!=null?q[2]*KM:null,eff:wk>0.03&&wm>0.05&&win.length>=3?Math.min(6,wm/wk):null,ft:q[3]!=null?q[3]*3.28084:null,
-        tf:q[4]!=null?F(q[4]):null,htr:q[5],soc:q[8],tp:q[9]!=null?F(q[9]):null,used:u!=null?used0+u:null,rem:rs!=null&&u!=null?rs-u:null,est:q[10]})});
+        tf:q[4]!=null?F(q[4]):null,htr:q[5],soc:q[8],tp:q[9]!=null?F(q[9]):null,used:u!=null?used0+u:null,rem:rs!=null&&u!=null?rs-u:null,est:q[10],ac:q[12]})});
     const sc=mi>0.05&&l.km>0?l.km*KM/mi:1;part.forEach(r=>{r.mi=mi0+r.mi*sc;rows.push(r)});   // the integrated speed, scaled to the leg's distance
     mi0+=l.km>0?l.km*KM:mi;used0+=l.kwh_net||0});
   return rows}

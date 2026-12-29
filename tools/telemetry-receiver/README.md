@@ -83,7 +83,7 @@ the whole trip; the route (the GPS track drawn without map tiles, so nothing abo
 whole trip with the charging shaded; and the fast charges' power by battery %.
 
 Click a leg to open it. It shows:
-- power (drawn and regen), speed, elevation, the coolant heater with the battery's HEAT / cooling time shaded, battery %, and pack and outside temperature, over the drive on one time axis;
+- power (drawn and regen), speed, elevation, the coolant heater and the A/C compressor (one kW scale; the compressor estimated from its current) with the battery's HEAT / cooling time shaded, battery %, and pack and outside temperature, over the drive on one time axis;
 - its readings: times, moving and total time, average and top speed, climb and descent, efficiency, energy drawn, regen and the heater's share, how long the battery heated or cooled, battery %, the truck's range estimate, temperatures and cell voltages;
 - the checks: the bridge's distance against the odometer, and its net kWh against the drop in the truck's energy-remaining reading. That second check reads n/a when the pack warmed or cooled 14 °F or more;
 - a data-quality line, and its own compare chart.
@@ -101,7 +101,7 @@ now redirects to the main page.
 - **Over distance / Over time:** pick up to four readings and they are drawn on one plot. Each line is scaled to its own range, which is shown on its button, so the shapes line up. There is no second axis; hover for the values.
 - **Against each other:** plot one reading across and one up. Each dot is a reading, and a line shows the average at each step across.
 
-Drive readings: power, speed, efficiency (mi/kWh over 2 minutes), elevation, outside temperature, coolant heater, battery %, energy remaining, energy used
+Drive readings: power, speed, efficiency (mi/kWh over 2 minutes), elevation, outside temperature, coolant heater, A/C compressor, battery %, energy remaining, energy used
 and pack temperature. Energy remaining is estimated: the truck's reading at the start of each leg, less what the bridge measured used since. The buttons
 set common pairs: speed vs efficiency, efficiency and elevation, efficiency and outside temperature, battery % vs energy remaining, power and speed, and
 pack temperature and heater.

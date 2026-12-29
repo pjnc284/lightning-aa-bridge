@@ -213,7 +213,8 @@ def thin(pts, n):
 
 def leg_detail(d, x):
     """What a leg's panel shows beyond its row: the drive over time (seconds in, kW (+ drawn, - regen), km/h, altitude m, outside C, heater kW, the share of
-    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated, kWh used so far) and its other readings; unknown values are None."""
+    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated, kWh used so far, A/C compressor kW) and its other readings; unknown values
+    are None."""
     pts = []
     for p in columns(x.get("curve")):
         t, kw = num(p.get("t_s")), num(p.get("kw"))
@@ -221,7 +222,7 @@ def leg_detail(d, x):
             continue
         pts.append([t, round(kw, 2), known(p.get("kph"), -0.5), known(p.get("alt_m"), -900), known(p.get("t_ext_c"), -900), known(p.get("heater_kw"), -0.5),
                     known(p.get("heat_f"), -0.5), known(p.get("cool_f"), -0.5), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0,
-                    num(p.get("kwh"))])
+                    num(p.get("kwh")), known(p.get("ac_kw"), -0.5)])
     out = {"series": thin(pts, 500), "wall_est": bool(d.get("wall_est")), "end_reason": d.get("end_reason")}
     for k, none in (("moving_s", -0.5), ("fast_s", -0.5), ("kwh_out", -0.5), ("kwh_stopped", -0.5), ("peak_kw", -1e9), ("peak_regen_kw", -1e9),
                     ("descent_m", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_end_c", -900),
@@ -685,7 +686,7 @@ def _sample_drive(G, t0, soc0, tp0, rnd, precond):
             kw = acc_kw / acc_n; acc_kw, acc_n = 0.0, 0
             net = used - regen
             cur.append([t, round(kw, 2), round(soc0 - net / SAMPLE_USABLE * 100, 1), round(net, 3), 0, round(v * 3.6, 1), round(alt, 1), round(out_c, 1),
-                        round(heater, 2), heat_f, cool_f, round(tp, 1)])
+                        round(heater, 2), heat_f, cool_f, round(tp, 1), round(cool, 2)])
         if t % 20 == 0:
             j = min(k + 1, len(G) - 1)
             hd = (math.degrees(math.atan2(G[j][1] - G[k][1], G[j][0] - G[k][0])) + 360) % 360
@@ -756,7 +757,7 @@ def make_sample(now_s):
                 "heat_s": r["heat_s"], "cool_s": r["cool_s"], "precond_s": r["pre_s"], "max_kph": round(r["max_kph"], 1), "climb_m": round(r["climb"]),
                 "descent_m": round(r["desc"]), "from_name": name_of(a, route), "to_name": name_of(b, route),
                 "track": {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"], "points": r["pts"]},
-                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"], "points": r["cur"]}})))
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw"], "points": r["cur"]}})))
             soc, tp, t = r["soc"], r["tp"], t + r["t"]
             last_end, last_pos = t, (G[-1][0], G[-1][1])
         elif step[0] == "dc":
