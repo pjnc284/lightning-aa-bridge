@@ -55,6 +55,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cstdlib>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -121,12 +122,21 @@ void HuSession::run() {
     LOG("session ended");
 }
 
+// A phone that walked away with Wi-Fi gone never closes the TCP connection: the read would wait forever, the session would look up (the last
+// picture frozen on the screen, Split asking a phone that cannot answer) and the Bluetooth nudges that bring it back stay paused (2026-12-29:
+// 3 min of a dead session at a stop). The phone pings us every 1.5 s (ping_configuration below) and streams video, so 20 s of nothing is a lost phone.
+static long phoneSilentMs() { const char* e = getenv("AA_PHONE_SILENT_MS"); return e ? std::max(100L, atol(e)) : 20000L; }   // (the variable: tests)
+
 void HuSession::readerLoop() {
     std::vector<uint8_t> buf(64 * 1024);
+    last_rx_ms_ = msNow();                                    // the silence is counted from the connection, too (a phone that connects and never speaks)
     while (running_) {
         pollfd pfd{fd_, POLLIN, 0};
         int pr = ::poll(&pfd, 1, 500);
-        if (pr == 0) continue;
+        if (pr == 0) {
+            if (msNow() - last_rx_ms_ > phoneSilentMs()) { LOG("phone silent for " << (msNow() - last_rx_ms_) / 1000 << " s (" << rx_msgs_ << " received this session): the phone is gone, ending the session"); break; }
+            continue;
+        }
         if (pr < 0) { if (errno == EINTR) continue; break; }
         ssize_t n = ::read(fd_, buf.data(), buf.size());
         if (n == 0) { LOG("phone closed the connection (TCP FIN from the phone; its last message was " << msNow() - last_rx_ms_ << " ms ago, " << rx_msgs_ << " received this session)"); break; }

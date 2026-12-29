@@ -3,6 +3,8 @@
 #include "../src/device/MdSession.h"
 #include "../src/headunit/HuSession.h"
 #include <sys/socket.h>
+#include <unistd.h>
+#include <cstdlib>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -143,6 +145,21 @@ int main(int argc, char** argv) {
     CHECK(hu.videoStarted());
     hu.stop(); phone.stop();
     th.join(); tp.join();
+    {   // a phone that went away without closing the connection (Wi-Fi out of range): the session ends after the silence instead of waiting forever
+        setenv("AA_PHONE_SILENT_MS", "1500", 1);
+        int s2[2]; if (socketpair(AF_UNIX, SOCK_STREAM, 0, s2)) { perror("socketpair"); return 2; }
+        HuSession lost(cfg, s2[1]);
+        std::atomic<bool> done{false};
+        const auto t0 = std::chrono::steady_clock::now();
+        std::thread tl([&] { lost.run(); done = true; });
+        for (int i = 0; i < 100 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        printf("silent phone: session ended after %ld ms\n", ms);
+        CHECK(done && ms >= 1400 && ms < 3500);
+        if (!done) lost.stop();
+        tl.join(); ::close(s2[0]);
+        unsetenv("AA_PHONE_SILENT_MS");
+    }
     printf(fails ? "FAILED (%d)\n" : "ALL PASSED\n", fails);
     return fails ? 1 : 0;
 }
