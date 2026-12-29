@@ -183,54 +183,88 @@ class Grouping(unittest.TestCase):
 
 
 class Sample(unittest.TestCase):
-    def test_the_sample_is_one_long_trip(self):
+    def test_the_sample_is_one_trip_from_home_and_back(self):
         R = journeys.make_sample(T0 + 3 * 86400)
         self.assertTrue(all(r["sample"] and r["id"].startswith("sample-") for r in R))
         J = journeys.build(R, {}, journeys.Places())
-        self.assertEqual(len(J), 1)
-        j = J[0]
-        self.assertTrue(j["sample"] and j["long"])
-        self.assertEqual((len(j["legs"]), len(j["charges"]), j["fast_charges"]), (4, 4, 3))
-        self.assertEqual((j["from"], j["to"], j["towns"]), ("Oakridge", "Summit City", ["Millbrook", "Prairie View", "Ridgefield"]))
-        self.assertEqual([c["network"] for c in j["charges"]], ["VoltStop", "ChargeLine", "PlugPoint", "Hotel"])
-        self.assertGreater(j["cost"], 50)
-        for leg, c in zip(j["legs"], j["charges"]):                       # each stop starts where the leg before it left the battery
-            self.assertLessEqual(abs(leg["soc_end"] - c["soc_start"]), 0.5)
-        self.assertTrue(all(len(l["eff"]) > 50 for l in j["legs"]) and len(j["timeline"]) > 100 and len(j["route"]) == 4)
+        T = [j for j in J if j["kind"] == "trip"]
+        self.assertEqual(len(T), 1)
+        self.assertEqual(sorted(j["charge"]["place"] for j in J if j["kind"] == "charge"), [1, 1])   # charged at home the night before and the night after
+        j = T[0]
+        self.assertTrue(j["sample"] and j["long"] and not j["open"])                          # back home: the last drive ends where it charged at home
+        self.assertEqual((len(j["legs"]), len(j["charges"]), j["fast_charges"]), (21, 15, 9))
+        self.assertEqual((j["name"], j["from"], j["to"]), ("Wilmington to Key West and back", "Wilmington, NC", "Wilmington, NC"))
+        self.assertEqual([c["network"] for c in j["charges"]].count("Tesla"), 9)
+        self.assertEqual([c["name"] for c in j["charges"] if c["network"] == "Hotel"], ["Jacksonville, FL"] * 2)
+        self.assertEqual([c["network"] for c in j["charges"]].count("Rental"), 4)
+        self.assertTrue(200 < j["cost"] < 500)
+        mi = j["km"] / 1.609344
+        self.assertTrue(1900 < mi < 2300 and 1.7 < mi / j["kwh_legs"] < 2.1)                   # about 2,100 mi at a Lightning's usual highway 1.9 mi/kWh
+        for leg in j["legs"]:
+            self.assertGreaterEqual(leg["soc_end"], 10)                                         # never arrives nearly empty
+        recs = sorted(R, key=lambda r: r["wall_start"])
+        for x, y in zip(recs, recs[1:]):
+            self.assertLessEqual(x["wall_end"], y["wall_start"])                                # one thing at a time
+            if x["kind"] == "trip" and y["kind"] == "charge":                                   # each charge starts where the drive left the battery
+                self.assertLessEqual(abs(x["data"]["soc_end"] - y["data"]["soc_start"]), 0.5)
+        self.assertTrue(all(len(l["eff"]) > 10 for l in j["legs"]) and len(j["timeline"]) > 100 and len(j["route"]) == 21)
+
+    def test_the_charge_model_is_the_simulators(self):
+        import lightning_dc
+        R = lightning_dc.run(10, 80, 25, 15, "cooled+adapter")                  # the simulator page's model.js, run in a browser: 40.5 min, 90.8 kWh, 175 kW peak
+        self.assertAlmostEqual(R[-1]["t"], 40.5, delta=0.1)
+        self.assertAlmostEqual(R[-1]["e"], 90.8, delta=0.1)
+        self.assertAlmostEqual(max(q["kw"] for q in R), 175.3, delta=0.5)
+        R = lightning_dc.run(20, 100, 35, 30, "uncooled+adapter")               # ... a hot day on an uncooled adapter: 130.5 min, 106.7 kWh
+        self.assertAlmostEqual(R[-1]["t"], 130.5, delta=0.1)
+        self.assertAlmostEqual(R[-1]["e"], 106.7, delta=0.1)
+        self.assertIn("pin", {q["why"] for q in R})
 
     def test_a_charge_stop_carries_its_session(self):
         J = journeys.build(journeys.make_sample(T0 + 3 * 86400), {"stations": []}, journeys.Places())
-        dc, ac = J[0]["charges"][0], J[0]["charges"][3]
+        j = next(x for x in J if x["kind"] == "trip")
+        dc = next(c for c in j["charges"] if c["dc"] == 1)
         D = dc["detail"]
-        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW]
+        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW, pin C, the pack's limit kW]
         t, kw, soc, tp, est, kwh, htr, pin, lim = D["series"][-1]
-        self.assertTrue(20 < max(q[7] for q in D["series"]) < 60 and all(q[8] >= q[1] - 3 for q in D["series"]))   # a good inlet: warm, the power follows what the pack allows
-        hot = J[0]["charges"][1]["detail"]                                 # the derated stop: hot pins, the power well under what the pack allows
-        self.assertGreater(hot["pin_max_c"], 80)
-        self.assertTrue(any(q[7] > 80 and q[8] - q[1] > 30 for q in hot["series"]))
-        self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1) and kwh > 50 and htr is None)
+        self.assertTrue(20 < max(q[7] for q in D["series"]) < 81 and all(q[8] >= q[1] - 3 for q in D["series"]))   # a cooled cable: the power follows what the pack allows
+        self.assertTrue(165 < dc["peak_kw"] < 195 and 25 * 60 < dc["charge_s"] < 40 * 60)    # a Lightning at a Supercharger: about 180 kW at first, 28 -> 80 % in half an hour
+        self.assertTrue(t > 0 and kw > 0 and 0 < soc <= 100 and tp is not None and est in (0, 1) and kwh > 50)
         self.assertEqual([p[0] for p in D["series"]], sorted(p[0] for p in D["series"]))
+        self.assertEqual((dc["network"], dc["name"]), ("Tesla", "Manning, SC"))
+        self.assertEqual((D["title"], D["address"], D["dc_plugs"]), ("Manning, SC - Tesla Supercharger", "2742 Paxville Highway, Manning, SC", 60))
         self.assertIsNotNone(D["t_pack_start_c"]); self.assertEqual(D["soc_target"], 100)
-        self.assertEqual((ac["detail"]["chargers"], ac["detail"]["evse_a_max"]), (1, 32))
-        self.assertIsNone(ac["detail"]["taper_soc"])
+        hotel = next(c for c in j["charges"] if c["network"] == "Hotel")
+        self.assertEqual((hotel["detail"]["evse_a_max"], hotel["soc_end"]), (41.7, 100))
+        self.assertTrue(hotel["kwh_wall"] > hotel["kwh_pack"] and 8.5 < hotel["avg_kw"] < 9.5)        # 10 kW from the wall
+        rental = next(c for c in j["charges"] if c["network"] == "Rental")
+        self.assertEqual(rental["detail"]["evse_a_max"], 48)
+        self.assertIsNone(hotel["detail"]["taper_soc"])
 
     def test_a_leg_carries_its_drive(self):
         J = journeys.build(journeys.make_sample(T0 + 3 * 86400), {}, journeys.Places())
-        D = J[0]["legs"][0]["detail"]
+        j = next(x for x in J if x["kind"] == "trip")
+        L = j["legs"][0]
+        D = L["detail"]
         self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est, kWh]
         self.assertTrue(all(len(p) == 12 for p in D["series"]))
-        self.assertAlmostEqual(D["series"][-1][11], J[0]["legs"][0]["kwh_net"], delta=0.5)
-        self.assertTrue(any(p[1] < 0 for p in D["series"]) and any(p[6] and p[6] >= 0.5 for p in D["series"]))   # regen, and the pack heating at the start
-        self.assertEqual((D["heat_s"], D["cool_s"]), (1500, 0))
-        self.assertIsNotNone(D["t_pack_end_c"]); self.assertGreater(D["kwh_out"], J[0]["legs"][0]["kwh_net"])
+        self.assertAlmostEqual(D["series"][-1][11], L["kwh_net"], delta=0.5)
+        self.assertTrue(any(p[1] < 0 for p in D["series"]) and any((p[5] or 0) > 0 for p in D["series"]))   # regen, and the heater on a December morning in NC
+        self.assertTrue(105 < max(p[2] for p in D["series"]) < 130)        # 65-80 mph on I-95
+        self.assertIsNotNone(D["t_pack_end_c"]); self.assertGreater(D["kwh_out"], L["kwh_net"])
+        keys = [l for l in j["legs"] if l["km"] < 70]                         # the Key West days: 30-60 min out and back
+        self.assertEqual(len(keys), 8)
+        self.assertTrue(all(20 * 60 <= l["drive_s"] <= 62 * 60 for l in keys))
 
     def test_a_station_found_by_name_stations_gives_its_address(self):
         R = journeys.make_sample(T0 + 3 * 86400)
-        c = next(r for r in R if r["id"] == "sample-c2"); c["data"].pop("station", None); c["data"].pop("network", None)
+        c = next(r for r in R if r["data"].get("is_dc") == 1)
+        for k in ("station", "network", "title", "address", "dc_plugs"):
+            c["data"].pop(k, None)
         c["data"]["lat"], c["data"]["lon"] = 35.6, -78.5
         st = {"network": "IONNA", "name": "Garner, NC", "lat": 35.6001, "lon": -78.5001, "radius_m": 300, "title": "Garner Rechargery", "address": "1 Main St", "dc_plugs": 10}
-        j = journeys.build(R, {"stations": [st]}, journeys.Places())[0]
-        D = next(x for x in j["charges"] if x["id"] == "sample-c2")["detail"]
+        j = next(x for x in journeys.build(R, {"stations": [st]}, journeys.Places()) if x["kind"] == "trip")
+        D = next(x for x in j["charges"] if x["id"] == c["id"])["detail"]
         self.assertEqual((D["title"], D["address"], D["dc_plugs"]), ("Garner Rechargery", "1 Main St", 10))
 
     def test_the_sample_never_joins_real_records(self):
@@ -240,7 +274,7 @@ class Sample(unittest.TestCase):
         for r in real:
             r["wall_start"] += shift; r["wall_end"] += shift
         J = journeys.build(R + real, {}, journeys.Places())
-        self.assertEqual(sorted((j["sample"], len(j["legs"])) for j in trips(J)), [(False, 1), (False, 3), (True, 4)])
+        self.assertEqual(sorted((j["sample"], len(j["legs"])) for j in trips(J)), [(False, 1), (False, 3), (True, 21)])
 
     def test_add_and_remove_touch_only_the_sample(self):
         with tempfile.TemporaryDirectory() as d:
@@ -248,10 +282,11 @@ class Sample(unittest.TestCase):
             mine = os.path.join(d, "trip", "abc-1.json")
             open(mine, "w").write("{}")
             journeys.add_sample(d, T0)
-            self.assertEqual(len(os.listdir(journeys.sample_path(d))), 8)
+            N = len(journeys.make_sample(T0))
+            self.assertEqual(len(os.listdir(journeys.sample_path(d))), N)
             other = os.path.join(journeys.sample_path(d), "notes.txt")     # something else put in the folder stays
             open(other, "w").write("x")
-            self.assertEqual(journeys.remove_sample(d), 8)
+            self.assertEqual(journeys.remove_sample(d), N)
             self.assertTrue(os.path.exists(mine) and os.path.exists(other))
             os.remove(other)
             journeys.add_sample(d, T0); journeys.remove_sample(d)
@@ -282,14 +317,14 @@ class Sample(unittest.TestCase):
                 self.assertFalse(os.path.exists(journeys.sample_path(d)))
                 self.assertEqual(post("add"), 200)
                 recs = json.load(urllib.request.urlopen(url + "/api/records", timeout=10))
-                self.assertEqual(sum(1 for r in recs if r.get("sample")), 8)
+                self.assertEqual(sum(1 for r in recs if r.get("sample")), len(journeys.make_sample(T0)))
                 J = json.load(urllib.request.urlopen(url + "/api/trips", timeout=10))
-                self.assertEqual([j["sample"] for j in J], [True])
-                j = json.load(urllib.request.urlopen(url + "/api/trip?id=sample-t1", timeout=10))
-                self.assertEqual(len(j["legs"]), 4)
+                self.assertEqual([j["sample"] for j in J], [True, True, True])          # the trip and the two charges at home
+                j = json.load(urllib.request.urlopen(url + "/api/trip?id=sample-t2", timeout=10))
+                self.assertEqual(len(j["legs"]), 21)
                 self.assertIn(b"F-150 Lightning: trips and charges", urllib.request.urlopen(url + "/", timeout=10).read())
-                r = urllib.request.urlopen(url + "/journeys?id=sample-t1", timeout=10)     # the old long trips page sends you on
-                self.assertTrue(r.geturl().endswith("/?trip=sample-t1"))
+                r = urllib.request.urlopen(url + "/journeys?id=sample-t2", timeout=10)     # the old long trips page sends you on
+                self.assertTrue(r.geturl().endswith("/?trip=sample-t2"))
                 self.assertEqual(post("remove"), 200)
                 self.assertEqual(json.load(urllib.request.urlopen(url + "/api/records", timeout=10)), [])
                 self.assertEqual(post("nonsense"), 400)
@@ -414,16 +449,63 @@ class Editing(unittest.TestCase):
                 except urllib.error.HTTPError as e:
                     return e.code
             try:
-                self.assertEqual(post("/api/charge", {"id": "sample-c2", "cost": 12.0}, header=False), 403)
+                self.assertEqual(post("/api/charge", {"id": "sample-c3", "cost": 12.0}, header=False), 403)
                 self.assertFalse(os.path.exists(os.path.join(d, "journeys.json")))
                 self.assertEqual(post("/api/charge", {"id": "nope", "cost": 12.0}), 404)
-                self.assertEqual(post("/api/charge", {"id": "sample-c2", "cost": -1}), 400)
-                self.assertEqual(post("/api/charge", {"id": "sample-c2", "cost": "12"}), 400)
-                self.assertEqual(post("/api/charge", {"id": "sample-c2", "price_kwh": 0.5}), 200)
-                self.assertEqual(journeys.load_overrides(d)["charges"], {"sample-c2": {"price_kwh": 0.5}})
+                self.assertEqual(post("/api/charge", {"id": "sample-c3", "cost": -1}), 400)
+                self.assertEqual(post("/api/charge", {"id": "sample-c3", "cost": "12"}), 400)
+                self.assertEqual(post("/api/charge", {"id": "sample-c3", "price_kwh": 0.5}), 200)
+                self.assertEqual(journeys.load_overrides(d)["charges"], {"sample-c3": {"price_kwh": 0.5}})
                 self.assertEqual(post("/api/settings", {"base_home": 0}), 400)
                 self.assertEqual(post("/api/settings", {"base_home": 2}), 200)
                 self.assertEqual(json.load(urllib.request.urlopen(url + "/api/settings", timeout=10)), {"base_home": 2})
+            finally:
+                srv.shutdown()
+
+
+class Predictor(unittest.TestCase):
+    def test_it_is_the_simulators_charge(self):
+        import dashboard
+        q = lambda **k: {a: [str(b)] for a, b in k.items()}
+        code, r = dashboard.predict(q(start=10, end=80, out=15, pack=25))
+        self.assertEqual(code, 200)
+        self.assertAlmostEqual(r["minutes"], 40.5, delta=0.3)
+        self.assertAlmostEqual(r["kwh"], 90.8, delta=0.3)
+        self.assertAlmostEqual(r["peak_kw"], 175.3, delta=0.3)
+        self.assertAlmostEqual(sum(r["why"].values()), r["minutes"], delta=0.3)
+        self.assertEqual([b[:2] for b in r["bands"]], [[10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 70], [70, 80]])
+        self.assertGreaterEqual(r["points"][-1][2], 79.9)
+        # a station that tops out at 50 kW sets the current, and the charge takes longer
+        code, slow = dashboard.predict(q(start=10, end=80, out=15, pack=25, kw=50))
+        self.assertEqual(code, 200)
+        self.assertLessEqual(slow["peak_kw"], 50)
+        self.assertGreater(slow["minutes"], 80)
+
+    def test_bad_settings_are_refused(self):
+        import dashboard
+        q = lambda **k: {a: [str(b)] for a, b in k.items()}
+        ok = dict(start=10, end=80, out=15, pack=25)
+        for bad in (dict(end=10), dict(end=5), dict(start=-1), dict(end=101), dict(out=60), dict(pack="x"),
+                    dict(pack="nan"), dict(kw=0), dict(amps=5), dict(cable="garden hose")):
+            code, msg = dashboard.predict(q(**dict(ok, **bad)))
+            self.assertEqual(code, 400, bad)
+            self.assertIsInstance(msg, str)
+        self.assertEqual(dashboard.predict({})[0], 400)
+
+    def test_the_endpoint(self):
+        import json, threading, urllib.request, urllib.error
+        from http.server import ThreadingHTTPServer
+        import dashboard
+        with tempfile.TemporaryDirectory() as d:
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(d))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = "http://127.0.0.1:%d/api/predict" % srv.server_port
+            try:
+                r = json.load(urllib.request.urlopen(url + "?start=10&end=80&out=15&pack=25&cable=cooled", timeout=10))
+                self.assertAlmostEqual(r["minutes"], 40.5, delta=0.3)
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(url + "?start=80&end=10&out=15&pack=25", timeout=10)
+                self.assertEqual(e.exception.code, 400)
             finally:
                 srv.shutdown()
 

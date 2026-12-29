@@ -294,7 +294,8 @@ def charge_of(d, x, ov, places, last_pos):
     info = dict((ov.get("charges") or {}).get(d["id"]) or {})
     if d.get("sample"):                                 # the sample names its own stations and prices
         priced = ((ov.get("charges") or {}).get(d["id"]) or {}).get("price_kwh") is not None
-        for k, v in (("network", x.get("network")), ("name", x.get("station")), ("cost", None if priced else x.get("cost_usd"))):
+        for k, v in (("network", x.get("network")), ("name", x.get("station")), ("cost", None if priced else x.get("cost_usd")),
+                     ("title", x.get("title")), ("address", x.get("address")), ("dc_plugs", x.get("dc_plugs"))):
             if v is not None:
                 info.setdefault(k, v)
     if pos and not info.get("name"):
@@ -483,7 +484,7 @@ def trip_of(g, ov, places):
     tw = [(l["km"], l["t_ext_avg_c"] if l["t_ext_avg_c"] is not None else l["t_ext_start_c"]) for l in legs]
     tw = [(k, t) for k, t in tw if t is not None and k > 0]
     return {
-        "kind": "trip", "id": jid, "open": bool(g[0].get("_open")), "name": (ov.get("names") or {}).get(jid), "sample": bool(g[0].get("sample")), "start": g[0]["wall_start"],
+        "kind": "trip", "id": jid, "open": bool(g[0].get("_open")), "name": (ov.get("names") or {}).get(jid) or ((g[0].get("data") or {}).get("trip_name") if g[0].get("sample") else None), "sample": bool(g[0].get("sample")), "start": g[0]["wall_start"],
         "end": max(end_of(d) for d in g), "from": legs[0]["from"], "to": legs[-1]["to"],
         "towns": [l["to"] for l in legs[:-1] if l["to"]] or ([legs[0]["to"]] if legs[0]["to"] and len(legs) == 1 else []),
         "km": round(km, 2), "drive_s": sum(l["drive_s"] or 0 for l in legs), "duration_s": sum(l["duration_s"] or 0 for l in legs), "kwh_net": round(net, 2),
@@ -529,97 +530,289 @@ def summary(j):
 
 
 # ---- the sample long trip -------------------------------------------------------------------------------------------------------------------------------
-# A made-up road trip (four legs, three DC fast charges, an AC charge at the destination) in the receiver's own format, to show the long-trip page before a
-# real one is recorded. Its records are marked "sample": true and live in <data>/sample/, apart from the received ones, so removing it touches nothing else.
-# The towns, the networks and the prices are invented; the route is a smooth line between made-up points.
+# A road trip in the receiver's own format, to show the trip page before a real one is recorded: Wilmington, NC to Key West and back, a night at a hotel in
+# Jacksonville each way (10 kW overnight), five days in Key West on a 48 A level-2 station with a short drive each day. Its records are marked
+# "sample": true and live in <data>/sample/, apart from the received ones, so removing it touches nothing else.
+# Real: the roads (OpenStreetMap, routed by OSRM) and the Tesla Superchargers on the way that take other makes (sample_trip.json says where they came from).
+# Simulated: the speeds (from the roads' own), the energy (a 2022 Lightning ER's road load, heating, A/C, climbs, regen), the DC charge curves (lightning_dc,
+# a port of the "Lightning fast charge simulator"), the weather (a December day by latitude and hour) and the prices (typical, not the stations' own).
 SAMPLE_DIR = "sample"
-SAMPLE_TOWNS = [("Oakridge", 39.10, -94.60), ("Millbrook", 38.85, -97.60), ("Prairie View", 39.40, -101.05), ("Ridgefield", 39.25, -103.70), ("Summit City", 39.74, -104.98)]
-SAMPLE_LEGS_KM = [290, 310, 230, 120]
-SAMPLE_DC = [("VoltStop", 85, 188, 0.48), ("ChargeLine", 80, 180, 0.42), ("PlugPoint", 70, 176, 0.45)]   # network, charged to %, peak kW, $/kWh (from where the leg left it)
-SAMPLE_DERATED = 1             # this stop's inlet runs hot (a worn connector, say): past 80 C the power is cut while the pack still allows more
+SAMPLE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_trip.json")
+SAMPLE_USABLE = 131.0            # kWh, the extended range pack
+SAMPLE_TZ_S = 5 * 3600           # the trip's clock: Eastern time (UTC-5)
+SAMPLE_PRICE = {"manning": 0.52, "richmond": 0.56, "melbourne": 0.50, "hollywood": 0.58, "marathon": 0.59}   # $/kWh
+SAMPLE_LOOPS = {"kw_loop": "Stock Island", "kw_old": "Old Town", "kw_bahia": "Bahia Honda Key", "kw_sugar": "Sugarloaf Key", "kw_bigpine": "Big Pine Key"}
+# day, hour (local) of each departure; ("dc", station): charged to what the next leg needs plus a margin; ("ac", place, target %, hour plugged in or None)
+SAMPLE_PLAN = [
+    ("ac", "home", 100, 0, 20.5),
+    ("go", 1, 8.0), ("drive", "wil_jax", "start", "manning"), ("dc", "manning"), ("drive", "wil_jax", "manning", "richmond"), ("dc", "richmond"),
+    ("drive", "wil_jax", "richmond", "end"), ("ac", "hotel", 100, None, None),
+    ("go", 2, 7.5), ("drive", "jax_kw", "start", "melbourne"), ("dc", "melbourne"), ("drive", "jax_kw", "melbourne", "hollywood"), ("dc", "hollywood"),
+    ("drive", "jax_kw", "hollywood", "marathon"), ("dc", "marathon"), ("drive", "jax_kw", "marathon", "end"), ("ac", "rental", 80, None, None),
+    ("go", 3, 10.0), ("drive", "kw_loop", "start", "end"),
+    ("go", 4, 9.5), ("drive", "kw_bahia", "start", "end"), ("go", 4, 15.5), ("drive", "-kw_bahia", "start", "end"), ("ac", "rental", 80, None, None),
+    ("go", 5, 11.0), ("drive", "kw_sugar", "start", "end"), ("go", 5, 14.0), ("drive", "-kw_sugar", "start", "end"),
+    ("go", 6, 9.0), ("drive", "kw_bigpine", "start", "end"), ("go", 6, 13.5), ("drive", "-kw_bigpine", "start", "end"), ("ac", "rental", 80, None, None),
+    ("go", 7, 10.5), ("drive", "kw_old", "start", "end"), ("ac", "rental", 100, 7, 18.5),
+    ("go", 8, 7.0), ("drive", "-jax_kw", "start", "hollywood"), ("dc", "hollywood"), ("drive", "-jax_kw", "hollywood", "melbourne"), ("dc", "melbourne"),
+    ("drive", "-jax_kw", "melbourne", "end"), ("ac", "hotel", 100, None, None),
+    ("go", 9, 7.5), ("drive", "-wil_jax", "start", "richmond"), ("dc", "richmond"), ("drive", "-wil_jax", "richmond", "manning"), ("dc", "manning"),
+    ("drive", "-wil_jax", "manning", "end"), ("ac", "home", 80, 9, 19.0),
+]
+
+
+def sample_weather(lat, t_s):
+    """Outside C on a December day: warmer to the south, coolest at dawn, warmest mid-afternoon (local time)."""
+    hour = ((t_s - SAMPLE_TZ_S) % 86400) / 3600.0
+    return 21.0 - (lat - 24.5) * 1.3 + 5.0 * math.cos(2 * math.pi * (hour - 15) / 24)
+
+
+def sample_road_kw(mph, wind):
+    """Battery kW at a steady speed on the flat with no heating or A/C: fitted to a Lightning ER's usual 3.1 mi/kWh at 25 mph, 2.6 at 45, 2.15 at 60,
+    1.9 at 70 and 1.75 at 75."""
+    return 0.8 + 0.26205 * mph - 0.00015537 * mph * mph + 5.4735e-05 * mph ** 3 * wind
+
+
+def _sample_geom(D, route, a, b):
+    rev = route.startswith("-")
+    P = D["routes"][route.lstrip("-")]
+    P = [list(p) for p in (P[::-1] if rev else P)]
+
+    def idx(k, first):
+        if k == "start":
+            return 0
+        if k == "end":
+            return len(P) - 1
+        s = D["stations"][k]
+        return min(range(len(P)), key=lambda i: haversine_km((s["lat"], s["lon"]), (P[i][0], P[i][1])))
+    i0, i1 = idx(a, True), idx(b, False)
+    G = P[i0:i1 + 1]
+    if a in D["stations"]:
+        s = D["stations"][a]; G = [[s["lat"], s["lon"], 30]] + G
+    if b in D["stations"]:
+        s = D["stations"][b]; G = G + [[s["lat"], s["lon"], 30]]
+    return G
+
+
+def _sample_drive(G, t0, soc0, tp0, rnd, precond):
+    """One drive along G ([lat, lon, road km/h]): a 1-second simulation, kept every 10 s (the curve) and 20 s (the track)."""
+    cum = [0.0]
+    for i in range(1, len(G)):
+        cum.append(cum[-1] + haversine_km(G[i - 1][:2], G[i][:2]) * 1000)
+    total = cum[-1]
+    wind = 1 + rnd.uniform(-0.07, 0.09)
+    m, k, pos, v, t = 3250.0, 0, 0.0, 0.0, 0
+    tp, used, regen, htr_e, cool_e, climb, desc = tp0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    heat_s = cool_s = pre_s = moving = 0
+    walk, stop_left, slow_left, next_light = 0.0, 0, 0, rnd.uniform(800, 3000)
+    phase = rnd.uniform(0, 6.28)
+    alt_prev, pts, cur, acc_kw, acc_n = None, [], [], 0.0, 0
+    max_kph = 0.0
+    while pos < total and t < 8 * 3600:
+        while k < len(G) - 2 and cum[k + 1] <= pos:
+            k += 1
+        f = (pos - cum[k]) / max(1e-6, cum[k + 1] - cum[k])
+        lat = G[k][0] + (G[k + 1][0] - G[k][0]) * f
+        lon = G[k][1] + (G[k + 1][1] - G[k][1]) * f
+        road = G[k][2]
+        km = pos / 1000.0
+        base = 3 + max(0.0, lat - 29) * 8
+        alt = base + (1 + max(0.0, lat - 29) * 3) * (math.sin(km / 7.3 + phase) + 0.6 * math.sin(km / 2.9 + 1) + 0.3 * math.sin(km / 1.1 + 2))
+        walk += rnd.gauss(0, 0.35) - walk * 0.01
+        if road >= 85:
+            target = 112 + 3 * math.sin(km / 23 + phase) + walk
+        elif road >= 70:
+            target = min(105, road * 1.2) + walk * 0.6
+        elif road >= 45:
+            target = min(90, road * 1.3) + walk * 0.5
+        else:
+            target = max(15, road * 1.2) + walk * 0.3
+        if road >= 85 and slow_left == 0 and rnd.random() < 0.00012:
+            slow_left = rnd.randint(90, 300)
+        if slow_left:
+            slow_left -= 1; target = min(target, 55 + walk)
+        if road < 70 and pos > next_light:                             # a light or a stop sign
+            next_light = pos + rnd.uniform(700, 3500)
+            if rnd.random() < 0.55:
+                stop_left = rnd.randint(10, 70)
+        if total - pos < 160 or (stop_left and v < 0.5):
+            target = 0 if total - pos < 25 or stop_left else min(target, 20)
+        if stop_left and v < 0.5:
+            stop_left -= 1
+        elif stop_left:
+            target = 0
+        tv = max(0.0, target) / 3.6
+        amax = 1.8 if v < 14 else 1.0
+        a = max(-2.5, min(amax, tv - v))
+        if total - pos < 25 and v < 1:
+            v, a = 0.0, 0.0
+            pos = total
+        v = max(0.0, v + a)
+        if v < 0.3 and target > 0 and not stop_left:
+            v = 1.0
+        pos += v
+        t += 1
+        if v > 0.5:
+            moving += 1
+        max_kph = max(max_kph, v * 3.6)
+        dh = 0.0 if alt_prev is None else alt - alt_prev
+        alt_prev = alt
+        climb += max(0.0, dh); desc += max(0.0, -dh)
+        out_c = sample_weather(lat, t0 + t)
+        extra = m * 9.81 * dh / 1000 + m * a * v / 1000                      # kW to climb and to speed up (below 0: what regen can take back)
+        p = sample_road_kw(v * 2.23694, wind) if v > 0.2 else 0.8
+        p += extra / 0.88 if extra > 0 else extra * 0.65
+        heater = max(0.0, min(4.0, 0.2 * (17 - out_c))) * (1.5 if t < 900 else 1.0)
+        cool = max(0.0, 0.45 + 0.16 * (out_c - 22)) if out_c > 22 else 0.0
+        heat_f = cool_f = 0.0
+        if precond and total - pos < v * 1500 + 200:                           # navigating to a fast charger: the pack warmed (or cooled) on the way
+            if tp < 20:
+                heat_f, heater = 1.0, heater + 5.0
+            elif tp > 35:
+                cool_f, cool = 1.0, cool + 2.0
+            pre_s += 1
+        p += heater + cool
+        p += rnd.gauss(0, 0.6)
+        e = p / 3600.0
+        used += max(0.0, e); regen += max(0.0, -e); htr_e += heater / 3600.0; cool_e += cool / 3600.0
+        heat_s += 1 if heat_f else 0
+        cool_s += 1 if cool_f else 0
+        goal = max(out_c + 3, 17 + 0.16 * max(0.0, p)) + (6 if heat_f else 0) - (5 if cool_f else 0)
+        tp += (min(36.0, goal) - tp) * (1 - math.exp(-1 / 2600.0))
+        acc_kw += p; acc_n += 1
+        if t % 10 == 0:
+            kw = acc_kw / acc_n; acc_kw, acc_n = 0.0, 0
+            net = used - regen
+            cur.append([t, round(kw, 2), round(soc0 - net / SAMPLE_USABLE * 100, 1), round(net, 3), 0, round(v * 3.6, 1), round(alt, 1), round(out_c, 1),
+                        round(heater, 2), heat_f, cool_f, round(tp, 1)])
+        if t % 20 == 0:
+            j = min(k + 1, len(G) - 1)
+            hd = (math.degrees(math.atan2(G[j][1] - G[k][1], G[j][0] - G[k][0])) + 360) % 360
+            pts.append([t, round(lat, 6), round(lon, 6), round(alt, 1), round(v * 3.6, 1), round(hd)])
+    net = used - regen
+    return {"t": t, "km": total / 1000.0, "used": used, "regen": regen, "net": net, "soc": soc0 - net / SAMPLE_USABLE * 100, "tp": tp, "heater": htr_e,
+            "cool": cool_e, "heat_s": heat_s, "cool_s": cool_s, "pre_s": pre_s, "moving": moving, "max_kph": max_kph, "climb": climb, "desc": desc,
+            "cur": cur, "pts": pts}
 
 
 def make_sample(now_s):
-    """The sample long trip's records (a list of receiver documents), starting two days before now_s at 12:00 UTC."""
-    import random
+    """The sample trip's records (a list of receiver documents), ending about a day before now_s."""
+    import importlib.util, random
+    spec = importlib.util.spec_from_file_location("lightning_dc", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lightning_dc.py"))
+    lightning_dc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lightning_dc)
+    with open(SAMPLE_FILE, encoding="utf-8") as f:
+        D = json.load(f)
     rnd = random.Random(7)
-    t = int(now_s // 86400) * 86400 - 2 * 86400 + 12 * 3600
-    soc, tpack, out, n = 100.0, 14.0, [], 0
-    usable = 131.0
+    day0 = int(now_s // 86400) * 86400 - 11 * 86400 + SAMPLE_TZ_S        # local midnight, eleven days back
 
-    def doc(kind, idn, start, dur, reason, data):
-        return {"v": 1, "id": "sample-%s" % idn, "kind": kind, "sample": True, "device": "sample", "boot_id": "sample", "units": "si",
-                "wall_start": start, "wall_end": start + dur, "duration_s": dur, "wall_est": False, "truncated": False, "sign_suspect": False,
+    def at_local(day, hour):
+        return int(day0 + day * 86400 + hour * 3600)
+
+    out, n, soc, tp, t, last_end, last_pos = [], 0, 55.0, 12.0, 0, None, None
+
+    def doc(kind, start, dur, reason, data):
+        nonlocal n
+        n += 1
+        return {"v": 1, "id": "sample-%s%d" % ("t" if kind == "trip" else "c", n), "kind": kind, "sample": True, "device": "sample", "boot_id": "sample", "units": "si",
+                "wall_start": int(start), "wall_end": int(start + dur), "duration_s": int(dur), "wall_est": False, "truncated": False, "sign_suspect": False,
                 "flags": 0, "end_reason": reason, "data": data}
 
-    for i, km in enumerate(SAMPLE_LEGS_KM):
-        a, b = SAMPLE_TOWNS[i], SAMPLE_TOWNS[i + 1]
-        dur = int(km / 106.0 * 3600)
-        pts, cur, used, regen, heater, climb, alt_prev = [], [], 0.0, 0.0, 0.0, 0.0, None
-        soc0, tp0, text = soc, tpack, 4.0 + i * 1.5
-        for s in range(10, dur + 1, 10):
-            f = s / dur
-            lat = a[1] + (b[1] - a[1]) * f + 0.06 * math.sin(f * 8 + i)
-            lon = a[2] + (b[2] - a[2]) * f + 0.04 * math.cos(f * 6 + i)
-            alt = 300 + i * 350 + 250 * f + 40 * math.sin(f * 11)
-            kph = min(122, 108 + 9 * math.sin(s / 420.0) + rnd.uniform(-7, 7)) if 120 < s < dur - 120 else 45 + rnd.uniform(-5, 5)
-            kw = kph * 0.30 + (alt - alt_prev) * 0.9 if alt_prev is not None else kph * 0.30
-            kw += rnd.uniform(-6, 6)
-            if rnd.random() < 0.06:                                   # braking and downhill stretches: regen
-                kw = -rnd.uniform(20, 45)
-            htr = 4.0 if (i == 0 and s < 1500) else 0.0
-            heat = 1.0 if (i == 0 and s < 1500) else 0.0
-            if alt_prev is not None and alt > alt_prev:
-                climb += alt - alt_prev
-            alt_prev = alt
-            e = kw * 10 / 3600.0
-            used += max(0.0, e); regen += max(0.0, -e); heater += htr * 10 / 3600.0
-            soc = soc0 - (used - regen) / usable * 100
-            tpack = tp0 + (22 - tp0) * (1 - math.exp(-s / 2400.0)) if i == 0 else tp0 - 0.0004 * s
-            if s % 20 == 0:
-                pts.append([s, round(lat, 6), round(lon, 6), round(alt, 1), round(kph, 1), 0])
-            cur.append([s, round(kw, 2), round(soc, 1), round(used - regen, 3), 0, round(kph, 1), round(alt, 1), text, round(htr, 2), heat, 0.0, round(tpack, 1)])
-        n += 1
-        out.append(doc("trip", "t%d" % n, t, dur, "parked", {
-            "distance_km": km, "kwh_out": round(used, 3), "kwh_regen": round(regen, 3), "soc_start": round(soc0, 1), "soc_end": round(soc, 1),
-            "moving_s": dur - 240, "t_ext_start_c": text, "t_ext_end_c": text + 1, "t_ext_avg_c": text + 0.5, "t_pack_start_c": round(tp0, 1), "t_pack_end_c": round(tpack, 1),
-            "t_pack_max_c": round(max(tp0, tpack), 1), "kwh_heater": round(heater, 3), "heat_s": 1500 if i == 0 else 0, "cool_s": 0, "precond_s": 1500 if i == 0 else 0,
-            "max_kph": 122, "climb_m": round(climb), "descent_m": round(climb * 0.6), "from_name": a[0], "to_name": b[0],
-            "track": {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"], "points": pts},
-            "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"], "points": cur}}))
-        t += dur + 300
-        if i < len(SAMPLE_DC):
-            net, s1, peak, price = SAMPLE_DC[i]
-            s0 = round(soc)
-            soc, s, e, cur, tp0 = float(s0), 0, 0.0, [], tpack
-            amb = 4.0 + i * 1.5 + 2                                   # the inlet starts near the outside temperature
-            hot = i == SAMPLE_DERATED
-            pin, heat_k = amb + 2, 0.0045 if hot else 0.0012          # how warm the pins run: C above outside per kW squared (a good inlet ~45 C at full power)
-            while soc < s1:
-                lim = peak if soc < 50 else max(55.0, peak - (soc - 50) * 4.0)   # what the pack allows: the taper
-                cap = lim * max(0.45, 1 - (pin - 80) * 0.07) if pin > 80 else lim   # the inlet derate
-                kw = min(lim, cap) + rnd.uniform(-2, 2)
-                e += kw * 30 / 3600.0; soc += kw * 30 / 3600.0 / usable * 100; s += 30
-                tpack = min(38.0, tp0 + s / 110.0)
-                pin += (amb + heat_k * kw * kw - pin) * (1 - math.exp(-30 / 420.0))
-                cur.append([s, round(kw, 1), round(soc, 1), round(e, 2), 0, round(tpack, 1), round(pin, 1), round(lim + rnd.uniform(-1, 1), 1)])
-            n += 1
-            out.append(doc("charge", "c%d" % n, t, s + 60, "unplugged", {
-                "is_dc": 1, "session": 0, "place": 0, "soc_start": s0, "soc_end": round(soc), "kwh_pack": round(e, 2), "kwh_by_counter": round(e * 0.98, 2),
-                "peak_kw": round(max(p[1] for p in cur), 1), "avg_kw": round(e / (s / 3600.0), 1), "charge_s": s, "soc_target": 100,
-                "t_pack_start_c": round(tp0, 1), "t_pack_end_c": round(tpack, 1), "t_pack_max_c": round(tpack, 1), "lat": b[1], "lon": b[2],
-                "network": net, "station": b[0], "cost_usd": round(e * 1.06 * price, 2), "pin_max_c": max(p[6] for p in cur),
+    def settle(now):                                                  # the pack drifts to the outside temperature while parked
+        nonlocal tp
+        if last_end is not None and last_pos is not None:
+            amb = sample_weather(last_pos[0], now)
+            tp = amb + (tp - amb) * math.exp(-max(0, now - last_end) / (9 * 3600.0))
+
+    def name_of(k, route):
+        if k in D["stations"]:
+            return D["stations"][k]["name"]
+        r = route.lstrip("-")
+        if r in SAMPLE_LOOPS:
+            return "Key West, FL" if (k == "start") != route.startswith("-") or r in ("kw_loop", "kw_old") else SAMPLE_LOOPS[r]
+        ends = {"wil_jax": ("home", "hotel"), "jax_kw": ("hotel", "rental")}[r]
+        if route.startswith("-"):
+            ends = ends[::-1]
+        return D["places"][ends[0] if k == "start" else ends[1]]["name"]
+
+    plan = SAMPLE_PLAN
+    for i, step in enumerate(plan):
+        if step[0] == "go":
+            t = max(t, at_local(step[1], step[2]))
+        elif step[0] == "drive":
+            _, route, a, b = step
+            G = _sample_geom(D, route, a, b)
+            settle(t)
+            nxt = plan[i + 1] if i + 1 < len(plan) else None
+            r = _sample_drive(G, t, soc, tp, rnd, precond=bool(nxt and nxt[0] == "dc"))
+            t_ext0, t_ext1 = sample_weather(G[0][0], t), sample_weather(G[-1][0], t + r["t"])
+            out.append(doc("trip", t, r["t"], "parked", dict({"trip_name": "Wilmington to Key West and back"} if not any(o["kind"] == "trip" for o in out) else {}, **{
+                "distance_km": round(r["km"], 3), "kwh_out": round(r["used"], 3), "kwh_regen": round(r["regen"], 3), "soc_start": round(soc, 1), "soc_end": round(r["soc"], 1),
+                "moving_s": r["moving"], "t_ext_start_c": round(t_ext0, 1), "t_ext_end_c": round(t_ext1, 1),
+                "t_ext_avg_c": round(sum(p[7] for p in r["cur"]) / max(1, len(r["cur"])), 1),
+                "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(r["tp"], 1), "t_pack_max_c": round(max([tp] + [p[11] for p in r["cur"]]), 1),
+                "t_pack_min_c": round(min([tp] + [p[11] for p in r["cur"]]), 1), "kwh_heater": round(r["heater"], 3), "kwh_cool": round(r["cool"], 3),
+                "heat_s": r["heat_s"], "cool_s": r["cool_s"], "precond_s": r["pre_s"], "max_kph": round(r["max_kph"], 1), "climb_m": round(r["climb"]),
+                "descent_m": round(r["desc"]), "from_name": name_of(a, route), "to_name": name_of(b, route),
+                "track": {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"], "points": r["pts"]},
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c"], "points": r["cur"]}})))
+            soc, tp, t = r["soc"], r["tp"], t + r["t"]
+            last_end, last_pos = t, (G[-1][0], G[-1][1])
+        elif step[0] == "dc":
+            st = D["stations"][step[1]]
+            nxt = next(s for s in plan[i + 1:] if s[0] == "drive")
+            G = _sample_geom(D, *nxt[1:])
+            need = sum(haversine_km(G[j - 1][:2], G[j][:2]) for j in range(1, len(G))) * 0.34 / SAMPLE_USABLE * 100   # the next leg at about 1.9 mi/kWh
+            target = min(95, max(50, 5 * math.ceil((need + 16) / 5)))
+            out_c = sample_weather(st["lat"], t)
+            t0 = t + rnd.randint(120, 300)                                   # parked and plugged in
+            R = lightning_dc.run(soc, target, tp, out_c, "cooled+adapter")
+            cur = [[int(round(q["t"] * 60)), round(q["kw"], 1), round(q["s"], 1), round(q["e"], 2), 0, round(q["pack"], 1), round(q["pin"], 1), round(q["lim"], 1)]
+                   for j, q in enumerate(R) if j % 3 == 0 or j == len(R) - 1]
+            e, ch_s = R[-1]["e"], int(round(R[-1]["t"] * 60))
+            dcdc = 0.35 * ch_s / 3600.0
+            out.append(doc("charge", t0, ch_s + 60, "unplugged", {
+                "is_dc": 1, "session": 0, "place": 0, "soc_start": round(soc, 1), "soc_end": round(R[-1]["s"], 1), "kwh_pack": round(e, 2), "kwh_by_counter": round(e * 0.985, 2),
+                "kwh_dcdc": round(dcdc, 3), "kwh_heater": 0.0, "peak_kw": round(max(q["kw"] for q in R), 1), "avg_kw": round(e / (ch_s / 3600.0), 1), "charge_s": ch_s,
+                "soc_target": 100, "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(R[-1]["pack"], 1), "t_pack_max_c": round(max(q["pack"] for q in R), 1),
+                "pin_max_c": round(max(q["pin"] for q in R), 1), "t_ext_start_c": round(out_c, 1), "t_ext_end_c": round(out_c, 1), "lat": st["lat"], "lon": st["lon"],
+                "network": "Tesla", "station": st["name"], "title": st["title"], "address": st["address"], "dc_plugs": st["dc_plugs"],
+                "cost_usd": round(SAMPLE_PRICE[step[1]] * (e * 1.02 + dcdc / 0.92), 2),
                 "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c", "pin_c", "lim_kw"], "points": cur}}))
-            t += s + 60 + 240
-    # the destination: plugged in at a level-2 station for the evening
-    t += 1500
-    pts = [[k * 600, 5.6, round(soc + (60 - soc) * k / 18, 1), round(0.93 * k, 2), 0, round(tpack - 0.4 * k, 1)] for k in range(1, 19)]
-    n += 1
-    out.append(doc("charge", "c%d" % n, t, 18 * 600 + 120, "unplugged", {
-        "is_dc": 0, "session": 0, "place": 0, "soc_start": round(soc), "soc_end": 60, "kwh_pack": 16.7, "kwh_wall": 18.5, "peak_kw": 6.4, "avg_kw": 5.6,
-        "charge_s": 18 * 600, "evse_v_avg": 240, "evse_a_max": 32, "chargers": 1, "soc_target": 80, "lat": SAMPLE_TOWNS[-1][1], "lon": SAMPLE_TOWNS[-1][2],
-        "t_pack_start_c": round(tpack, 1), "t_pack_end_c": round(tpack - 7, 1), "network": "Hotel", "station": SAMPLE_TOWNS[-1][0], "cost_usd": 0.0,
-        "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"], "points": pts}}))
+            soc, tp, t = R[-1]["s"], R[-1]["pack"], t0 + ch_s + 60 + rnd.randint(120, 420)
+            last_end, last_pos = t, (st["lat"], st["lon"])
+        else:                                                              # ("ac", place, target %, day, hour): level 2 at home, at the hotel, at the rental
+            _, where, target, day, hour = step
+            if day is not None:
+                t = max(t, at_local(day, hour))
+            settle(t)
+            P = D["places"][where]
+            pos = last_pos or ((D["routes"]["wil_jax"][0][0], D["routes"]["wil_jax"][0][1]) if where == "home" else (P["lat"], P["lon"]))
+            volts, amps, offer = {"home": (228.0, 78.0, 80), "hotel": (240.0, 41.7, 42), "rental": (240.0, 48.0, 48)}[where]
+            wall = volts * amps / 1000.0
+            t0 = t + rnd.randint(300, 900)
+            s, e, ew, sec, cur, reached = soc, 0.0, 0.0, 0, [], None
+            while s < target - 1e-6 and sec < 20 * 3600:
+                taper = max(0.35, 1 - (s - 97) * 0.22) if s > 97 else 1.0
+                pk = (wall * 0.925 - 0.25) * taper + rnd.gauss(0, 0.05)
+                s += pk * 60 / 3600.0 / SAMPLE_USABLE * 100
+                e += pk / 60.0; ew += (pk + 0.25) / 0.925 / 60.0; sec += 60
+                tp += (sample_weather(pos[0], t0 + sec) + 2 - tp) * (1 - math.exp(-60 / 7200.0))
+                cur.append([sec, round(pk, 2), round(min(s, target), 1), round(e, 2), 0, round(tp, 1)])
+            reached = sec
+            at_home = where == "home"
+            data = {"is_dc": 0, "session": 0, "place": 1 if at_home else 0, "soc_start": round(soc, 1), "soc_end": round(min(s, target), 1), "kwh_pack": round(e, 2),
+                    "kwh_by_counter": round(e * 0.985, 2), "kwh_wall": round(ew, 2), "peak_kw": round(max(q[1] for q in cur), 1), "avg_kw": round(e / (sec / 3600.0), 1),
+                    "charge_s": sec, "evse_v_avg": volts, "evse_a_avg": amps, "evse_a_max": amps, "evse_offer_a": offer, "soc_target": target,
+                    "target_reached_s": reached, "t_pack_start_c": cur[0][5], "t_pack_end_c": cur[-1][5], "lat": pos[0], "lon": pos[1],
+                    "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"], "points": cur}}
+            if at_home:
+                data.update(place_n=1, chargers=2)
+            else:
+                data.update(network="Hotel" if where == "hotel" else "Rental", station=P["name"], cost_usd=0.0)
+            out.append(doc("charge", t0, sec, "complete", data))
+            soc, t = min(s, target), t0 + sec
+            last_end, last_pos = t, pos
     return out
 
 

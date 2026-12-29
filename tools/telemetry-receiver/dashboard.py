@@ -12,12 +12,58 @@ one there is the only change it makes to what the receiver stored. Otherwise it 
 journeys.json.bak) and the sample trip's folder. It listens on 127.0.0.1 by default: the documents are your driving history, so do not put this behind
 the public proxy. The list reloads the data every minute.
 """
-import argparse, glob, json, os, re, sys, threading, time
+import argparse, glob, json, math, os, re, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # journeys.py sits beside this file (also when run with python -I)
 import journeys
+import lightning_dc
+
+CABLES = ("cooled", "uncooled", "cooled+adapter", "uncooled+adapter")
+
+
+def predict(q):
+    """The charge predictor (?predict): a DC fast charge as the Lightning model (lightning_dc) has it, from the page's settings. q: the query's values
+    (strings). Returns (200, result) or (400, message). Temperatures in C. Nothing is read or written: it only computes."""
+    def num(k, lo, hi, default=None):
+        v = (q.get(k) or [""])[0].strip()
+        if v == "":
+            if default is None:
+                raise ValueError("%s is missing" % k)
+            return default
+        x = float(v)
+        if not (lo <= x <= hi):
+            raise ValueError("%s must be %g to %g" % (k, lo, hi))
+        return x
+    try:
+        start, end = num("start", 0, 99), num("end", 1, 100)
+        if end <= start:
+            raise ValueError("the stop % must be above the start %")
+        out, pack = num("out", -30, 50), num("pack", -20, 45)
+        kw, amps = num("kw", 1, 1000, 0) or None, num("amps", 10, 1000, 0) or None
+    except ValueError as e:
+        return 400, str(e)
+    cable = (q.get("cable") or ["cooled"])[0]
+    if cable not in CABLES:
+        return 400, "cable must be one of " + ", ".join(CABLES)
+    R = lightning_dc.run(start, end, pack, out, cable, kw=kw, amps=amps)
+    pts = [[round(r["t"] * 60), round(r["kw"], 1), round(r["s"], 2), round(r["e"], 2), round(r["pack"], 1), round(r["pin"], 1), round(r["lim"], 1), r["why"]]
+           for i, r in enumerate(R) if i % 3 == 0 or i == len(R) - 1]
+    why = {}                                                            # what set the current, minutes each
+    for a, b in zip(R, R[1:]):
+        why[a["why"]] = why.get(a["why"], 0) + (b["t"] - a["t"])
+    bands, lo = [], math.floor(start / 10) * 10                          # minutes for each 10 % (the first and last part ones)
+    while lo < end:
+        hi = min(lo + 10, end)
+        inb = [r["t"] for r in R if max(lo, start) <= r["s"] <= hi]
+        if len(inb) > 1:
+            bands.append([max(lo, start), hi, round(inb[-1] - inb[0], 1)])
+        lo += 10
+    z = R[-1]
+    return 200, {"minutes": round(z["t"], 1), "kwh": round(z["e"], 2), "soc_end": round(z["s"], 1), "peak_kw": round(max(r["kw"] for r in R), 1),
+                 "avg_kw": round(z["e"] / (z["t"] / 60), 1) if z["t"] > 0 else None, "pack_max_c": round(max(r["pack"] for r in R), 1),
+                 "pin_max_c": round(max(r["pin"] for r in R), 1), "why": {k: round(v, 1) for k, v in why.items()}, "bands": bands, "points": pts}
 
 
 def load(data_dir):
@@ -110,6 +156,12 @@ def make_handler(data_dir, places=None, tiles=None):
                 self.send_header("Location", "./" + ("?trip=" + quote(q["id"][0]) if q.get("id") else ""))
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif path == "/api/predict":
+                code, res = predict(parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {})
+                if code == 200:
+                    self._send(200, "application/json", json.dumps(res).encode())
+                else:
+                    self._send(code, "text/plain; charset=utf-8", (res + "\n").encode())
             elif path == "/api/shots":
                 self._send(200, "application/json", json.dumps(shots(data_dir)).encode())
             elif path.startswith("/shots/") and SHOT_NAME.match(path[7:]):   # only names the receiver could have stored: no path tricks
@@ -141,11 +193,15 @@ def make_handler(data_dir, places=None, tiles=None):
             # required: a page on another site cannot send one without the browser asking this server first (which it does not answer), so only this
             # dashboard's own pages can do these.
             path = self.path.split("?", 1)[0]
+            try:                                         # read the (small) body first, even to refuse: closing with it unread can reset the connection (Windows)
+                raw = self.rfile.read(max(0, min(int(self.headers.get("Content-Length") or 0), 1000)))
+            except ValueError:
+                raw = b""
             if path not in ("/api/sample", "/api/charge", "/api/settings", "/api/shot-delete") or self.headers.get("X-Dashboard") != "1":
                 self._send(403, "text/plain", b"refused\n")
                 return
             try:
-                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1000)) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 body = {}
             if not isinstance(body, dict):

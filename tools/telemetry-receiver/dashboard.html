@@ -10,13 +10,44 @@
   --text-secondary:#9c9c9c;--series-1:#338ced;--series-2:#e76624;--regen:#3cbf5e;--heater:#f0605e;--cool:#3cc3dc;--warning:#fbb315;--critical:#eb6263}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-.viz-root{background:var(--surface-0);color:var(--text-primary);min-height:100vh;padding:24px 28px 40px}
-header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:18px}
-h1{font-size:20px;margin:0;font-weight:650}
+.viz-root{background:var(--surface-0);color:var(--text-primary);min-height:100vh}
+[hidden]{display:none!important}
+/* the bar along the top: the brand, the three pages, the theme */
+.topnav{position:sticky;top:0;z-index:8;background:color-mix(in srgb,var(--surface-1) 88%,transparent);backdrop-filter:saturate(1.4) blur(10px);
+  border-bottom:1px solid var(--border)}
+.topnav .nin{max-width:1680px;margin:0 auto;padding:0 28px;display:flex;align-items:center;gap:26px;height:56px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:680;font-size:15px;color:var(--text-primary);white-space:nowrap}
+.brand:hover{text-decoration:none}
+.brand .mark{width:30px;height:30px;border-radius:8px;background:var(--series-1);display:grid;place-items:center;color:#fff}
+.brand .mark svg{width:17px;height:17px}
+.tabs{display:flex;align-items:stretch;gap:4px;height:100%;overflow-x:auto;scrollbar-width:none}
+.tab{display:flex;align-items:center;gap:7px;padding:0 12px;color:var(--text-secondary);font-weight:560;white-space:nowrap;position:relative;border-radius:0}
+.tab svg{width:16px;height:16px;flex:none}
+.tab:hover{color:var(--text-primary);text-decoration:none}
+.tab:hover::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:2px;border-radius:2px 2px 0 0;background:var(--border)}
+.tab[aria-current="page"]{color:var(--text-primary)}
+.tab[aria-current="page"]::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--series-1)}
+.tab .count{font-size:11.5px;font-weight:620;min-width:20px;padding:0 6px;border-radius:999px;background:var(--grid);color:var(--text-secondary);text-align:center;line-height:18px}
+.topnav .sp{flex:1}
+button.icon{width:34px;height:34px;padding:0;display:grid;place-items:center;border-radius:9px;color:var(--text-secondary)}
+button.icon:hover{color:var(--text-primary)}
+button.icon svg{width:18px;height:18px}
+.page{max-width:1680px;margin:0 auto;padding:22px 28px 48px}
+.phead{display:flex;align-items:flex-end;gap:14px 24px;flex-wrap:wrap;margin-bottom:18px}
+.ptitle{min-width:0}
+.crumb{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:560;margin-bottom:4px}
+h1{font-size:22px;margin:0;font-weight:680;letter-spacing:-.01em;line-height:1.25}
+.phead .sub{margin-top:3px}
 h2{font-size:15px;margin:0 0 2px;font-weight:620}
 .sub{color:var(--text-secondary);font-size:13px}
-.controls{margin-left:auto;display:flex;gap:8px;align-items:center}
-button,select{font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:5px 10px;cursor:pointer}
+.controls{margin-left:auto;display:flex;gap:8px 10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.grp{display:inline-flex;align-items:center;gap:10px;padding:3px 4px 3px 11px;border:1px solid var(--border);border-radius:10px;background:var(--surface-1)}
+.grp .glab{font-size:12px;font-weight:620;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em}
+.grp label.rate input{background:var(--surface-0)}
+button,select,input{font:inherit;color:var(--text-primary);background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:5px 10px}
+button,select{cursor:pointer;transition:border-color .12s,background .12s}
+button:hover,select:hover{border-color:var(--text-secondary)}
+:is(a,button,select,input):focus-visible{outline:2px solid var(--series-1);outline-offset:2px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
 .tile,.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px}
 .tile{padding:12px 14px}
@@ -24,7 +55,7 @@ button,select{font:inherit;color:var(--text-primary);background:var(--surface-1)
 .tile .v{font-size:24px;font-weight:650;margin-top:2px;font-variant-numeric:tabular-nums}
 .tile .u{font-size:13px;color:var(--text-secondary);font-weight:400;margin-left:3px}
 .tile .n{font-size:12px;color:var(--text-secondary)}
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;margin-bottom:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:12px;margin-bottom:16px}
 .card{padding:14px 16px;position:relative}
 .card .sub{margin-bottom:8px}
 svg{display:block;width:100%;overflow:visible}
@@ -138,13 +169,40 @@ tr.detail td>.cin{max-width:1250px}
 .shot figcaption .sp{flex:1}
 .shot button{font-size:12.5px;padding:2px 8px}
 h3.day{font-size:14px;font-weight:620;margin:4px 0 0}
+.pform{display:flex;flex-wrap:wrap;gap:14px 18px;align-items:flex-end}
+.fld{display:flex;flex-direction:column;gap:5px}
+.fld .fl{font-size:12px;font-weight:620;color:var(--text-secondary)}
+.fi{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:8px;background:var(--surface-0);transition:border-color .12s}
+.fi:hover{border-color:var(--text-secondary)}
+.fi:focus-within{border-color:var(--series-1);box-shadow:0 0 0 3px color-mix(in srgb,var(--series-1) 22%,transparent)}
+.fi input{border:0;background:transparent;width:60px;-moz-appearance:textfield;appearance:textfield;padding:6px 4px 6px 10px;font-variant-numeric:tabular-nums;outline:none}
+.fi .fu{color:var(--text-secondary);font-size:12.5px;padding-right:10px;white-space:nowrap}
+.fi input::-webkit-inner-spin-button,.fi input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.fld{min-width:0;max-width:100%}.fld select{background:var(--surface-0);padding:6px 10px;max-width:100%}
+.pform .div{width:1px;align-self:stretch;background:var(--border);margin:0 2px}
+.pform .sp{flex:1}
+.pgrid{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:16px}
+@media (max-width:900px){.pgrid{grid-template-columns:1fr}}
+.pnote{font-size:12.5px;color:var(--text-secondary);margin-top:10px;line-height:1.5}
+@media (max-width:760px){.topnav .nin{padding:0 14px;gap:12px}.brand .bt{display:none}.page{padding:16px 14px 40px}.tab{padding:0 9px}.tab .tlab{display:none}
+  .pform .div{display:none}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.controls{margin-left:0;justify-content:flex-start}.grp{flex-wrap:wrap}}
 </style></head>
 <body><div class="viz-root">
-<header><h1 id="title">F-150 Lightning: trips and charges</h1><span class="sub" id="subtitle"></span>
-<div class="controls"><button id="sample" type="button" hidden></button><a id="back" href="./" hidden style="font-weight:600">All trips</a><a id="shotlink" href="?shots" title="Pictures of the truck's screen, from the camera button on the bridge's menu">Screenshots</a>
-<select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
-<label class="rate" id="basebox" hidden title="Trips start from and end at this home; a charge at the other home is part of a trip (saved in journeys.json)">Trips from <select id="base" style="padding:4px 6px"></select></label><span id="rates" style="display:contents"></span><button id="theme" type="button" title="Light / dark">Theme</button></div></header>
-<main id="main"><div class="empty">Loading\u2026</div></main>
+<nav class="topnav" aria-label="Pages"><div class="nin">
+<a class="brand" href="./"><span class="mark"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2 4.5 13.5h6L9.5 22l9-11.5h-6z"/></svg></span><span class="bt">F-150 Lightning</span></a>
+<div class="tabs">
+<a class="tab" id="triplink" href="./" title="Trips from home and back, and the charges"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="5" r="2.2"/><path d="M8.2 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.8"/></svg><span class="tlab">Trips</span></a>
+<a class="tab" id="shotlink" href="?shots" title="Pictures of the truck's screen, from the camera button on the bridge's menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5h3.5l2-3h6l2 3h3.5v11h-17z"/><circle cx="12" cy="13.5" r="3.3"/></svg><span class="tlab">Screenshots</span><span class="count" id="shotn" hidden></span></a>
+<a class="tab" id="predlink" href="?predict" title="How long a DC fast charge takes: power, battery %, temperatures, from a model of the 2022–23 Lightning ER"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13.5" r="1.3" fill="currentColor"/></svg><span class="tlab">Charge predictor</span></a>
+</div><span class="sp"></span>
+<button id="theme" class="icon" type="button" title="Light / dark" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+</div></nav>
+<div class="page">
+<header class="phead"><div class="ptitle"><a id="back" class="crumb" href="./" hidden>&#8249; All trips</a><h1 id="title">Trips and charges</h1><div class="sub" id="subtitle"></div></div>
+<div class="controls" id="tools" hidden><select id="range" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select>
+<label class="rate" id="basebox" hidden title="Trips start from and end at this home; a charge at the other home is part of a trip (saved in journeys.json)">Trips from <select id="base" style="padding:4px 6px"></select></label><span class="grp" title="Electricity prices, per kWh, for the costs (kept in this browser)"><span class="glab">Prices</span><span id="rates" style="display:contents"></span></span><button id="sample" type="button" hidden></button></div></header>
+<main id="main"><div class="empty">Loading&hellip;</div></main>
+</div>
 <div class="tip" id="tip"></div>
 </div>
 <script>
@@ -165,8 +223,12 @@ function hideTip(){tip.style.display='none'}
 function niceMax(v){if(!(v>0))return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));for(const m of[1,1.5,2,2.5,3,4,5,6,8,10])if(m*p>=v)return m*p;return 10*p}
 function ticks(lo,hi,n=4){const s=niceMax((hi-lo)/n),a=[];for(let v=Math.ceil(lo/s)*s;v<=hi+1e-9;v+=s)a.push(+v.toFixed(6));return a}
 const HASH=location.hash.slice(1).split(/[&,;]/).filter(Boolean);   // #light, #dark, #rates=0.13/0/0.48 (home/work/away)
+{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}
 for(const h of HASH)if(h==='light'||h==='dark')document.documentElement.dataset.theme=h;
-$('#theme').onclick=()=>{const r=document.documentElement,c=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=c==='dark'?'light':'dark'};
+$('#theme').onclick=()=>{const r=document.documentElement,c=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=c==='dark'?'light':'dark';localStorage.setItem('theme',r.dataset.theme)};
+function nav(page,trip){   // the tab shown as current; the toolbar (range, homes, prices, sample) only with the trips; the range only on the list
+  for(const [id,p] of [['#triplink','trips'],['#shotlink','shots'],['#predlink','predict']]){const a=$(id);if(p===page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+  $('#tools').hidden=page!=='trips';$('#range').hidden=!!trip;$('#back').hidden=!trip}
 const eff=(km,kwh)=>km>0&&kwh>0?km*KM/kwh:null;
 const stat=(v,u,k)=>`<div class="st"><div class="v">${v}${u?`<span class="u">${u}</span>`:''}</div><div class="k">${k}</div></div>`;
 const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
@@ -201,7 +263,7 @@ function buildRates(){   // Home (or Home 1, Home 2 ...), Work, Away; rebuilt on
 // ---- data quality ---------------------------------------------------------------------------------------------------------------------------------------
 const FLAGS=[[1,'power sign unsure'],[2,'power lost mid-record'],[4,'distance disagrees with odometer'],[8,'GPS track cut'],[16,'little power data']];
 function flagList(flags,truncated,west){const out=[];FLAGS.forEach(([b,t])=>{if(flags&b)out.push(t)});if(truncated&&!(flags&2))out.push('cut short');if(west)out.push('start time estimated');return out}
-function flagCell(f,sample,log){if(sample)return '<span class="flag sample" title="Part of the sample trip: made up, not recorded. Remove it with the button at the top.">sample</span>';
+function flagCell(f,sample,log){if(sample)return '<span class="flag sample" title="Part of the sample trip: simulated, not recorded. Remove it with the button at the top.">sample</span>';
   if(log)return '<span class="muted" title="Entered from your charge log; the time of day is not known">charge log</span>';
   return f.length?`<span class="flag warn" title="${esc(f.join('; '))}"><i>!</i>${f[0]}${f.length>1?' +'+(f.length-1):''}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'}
 
@@ -235,7 +297,7 @@ function listSum(rs){const T=rs.filter(i=>i.kind==='trip'),mi=T.reduce((a,j)=>a+
 function stopsCell(S){if(!S.length)return '<span class="muted">none</span>';const dc=S.filter(c=>c.dc===1).length,ac=S.length-dc,kwh=S.reduce((a,c)=>a+(c.kwh_pack||0),0);
   return `${[dc?dc+' DC':'',ac?ac+' AC':''].filter(Boolean).join(', ')} \u00b7 ${fmt(kwh,0)} kWh`}
 function list(){
-  document.title='F-150 Lightning: trips and charges';$('#title').textContent='F-150 Lightning: trips and charges';$('#back').hidden=true;$('#range').hidden=false;
+  document.title='F-150 Lightning: trips and charges';$('#title').textContent='Trips and charges';nav('trips',false);
   const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0,I=DATA.filter(i=>!days||(i.start||0)>=since);
   const T=I.filter(i=>i.kind==='trip'),S=I.filter(i=>i.kind==='charge').map(i=>i.charge),C=[...S.filter(c=>!c.cond),...T.flatMap(j=>j.stops)];
   const main=$('#main');if(!I.length){main.innerHTML='<div class="card empty">No trips or charges in this range yet.</div>';return}
@@ -310,7 +372,7 @@ function scatter(el,T){const P=T.filter(t=>t.whmi!=null&&t.tAvg!=null&&t.whmi>0)
 
 // a charge's cost line, with "Set price": a total for this charge, or a price per kWh, saved in journeys.json
 function costRow(c){const k=costOf(c),kwh=c.kwh_billed??(c.kwh_wall>0?c.kwh_wall:c.dc===1&&c.kwh_est>0?c.kwh_est:c.kwh_pack),per=k&&kwh>0?k.v/kwh:null,mine=c.cost_src==='set'||c.cost_src==='price'||c.billed_set;
-  const how=c.cost_src==='price'?`$${fmt(c.price_kwh,3)}/kWh, set here`:c.cost_src==='set'?'set here':c.cost_src==='log'?'from your charge log':c.cost_src==='sample'?'made up':k&&k.rate?`at your ${c.place===2?'work':c.place===0?'away':placeName(c)?.toLowerCase()||'home'} rate`:'';
+  const how=c.cost_src==='price'?`$${fmt(c.price_kwh,3)}/kWh, set here`:c.cost_src==='set'?'set here':c.cost_src==='log'?'from your charge log':c.cost_src==='sample'?'simulated (sample)':k&&k.rate?`at your ${c.place===2?'work':c.place===0?'away':placeName(c)?.toLowerCase()||'home'} rate`:'';
   return `<span class="costv">${k?costTxt(k)+(per&&c.cost_src!=='price'?` <span class="muted">($${fmt(per,2)}/kWh${how?', '+how:''})</span>`:how?` <span class="muted">(${how})</span>`:''):'<span class="muted">not priced: set the rates at the top, or this charge\'s price</span>'}</span>
     <button type="button" class="chip" data-setcost title="Set what this charge cost, or its price per kWh and the kWh the station billed">${mine?'Change':'Set price'}</button>
     <div class="costform" hidden><label>Total $<input type="number" step="0.01" min="0" data-f="cost" placeholder="${k?fmt(k.v,2):'0.00'}"></label><span class="muted">or</span>
@@ -343,7 +405,7 @@ function logPanel(el,c){const D=c.detail||{},k=costOf(c),F_=[],h=t=>F_.push(`<di
 function detail(j){
   document.title=jname(j);$('#title').textContent=jname(j);const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),same=dstr(j.start)===dstr(j.end);
   $('#subtitle').textContent=(same?`${dstr(j.start)} \u00b7 ${tm(j.start)} to ${tm(j.end)}`:`${tstr(j.start)} to ${tstr(j.end)}`)+(j.open?' \u00b7 not back home yet':'');
-  $('#back').hidden=false;$('#range').hidden=true;
+  nav('trips',true);
   const dcs=j.charges.filter(c=>c.dc===1),legs=j.legs,byId=Object.fromEntries([...legs.map((l,i)=>[l.id,['leg',l,i]]),...j.charges.map((c,i)=>[c.id,['charge',c,i]])]);
   const tiles=[[fmt(j.km*KM,0),'mi','Distance'],[hm(j.drive_s),'','Driving'],[fmt(eff(j.km_legs,j.kwh_legs),2),'mi/kWh','Efficiency'],[fmt(j.kwh_net,0),'kWh','Used while driving'],
     [String(j.fast_charges),'',`Fast charge${j.fast_charges===1?'':'s'}${j.fast_charges?', '+hm(j.fast_s):''}`]];
@@ -362,7 +424,7 @@ function detail(j){
       rows+=`<button type="button" class="stop" data-key="C${e[2]}" aria-expanded="false" title="Show this charge's curve and details"><span class="caret">\u25b6</span><span class="dot" style="background:${c.dc===1?'var(--series-2)':'var(--text-secondary)'}"></span><span class="who">${esc(chargeName(c))}
         <span class="muted">${c.dc===1?'DC':c.dc===0?'AC':''}</span></span><span class="nums">${c.start?`<span class="muted">${tstr(c.start)}</span>`:''}<span>${c.soc_start!=null?fmt(c.soc_start,0):'?'} \u2192 ${c.soc_end!=null?fmt(c.soc_end,0):'?'}%</span>
         <span>${hm(c.duration_s)}</span><span>${fmt(kwh,0)} kWh</span>${c.dc===1?`<span>${fmt(c.peak_kw,0)} kW peak</span>`:''}${costOf(c)?`<span>${costTxt(costOf(c))}</span>`:''}</span></button><div class="cpanel" data-key="C${e[2]}" hidden></div>`}}
-  $('#main').innerHTML=(j.sample?`<div class="note">A made-up sample, to show what a trip with charge stops looks like: the towns, networks and prices are invented. <b>Remove sample</b> at the top deletes it.</div>`:'')+`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
+  $('#main').innerHTML=(j.sample?`<div class="note">A sample trip, to show what a road trip looks like here: Wilmington, NC to Key West and back. The roads and the Tesla Superchargers are real (stations that take other makes); the drives, the charge curves (a model of a 2022–23 Lightning ER), the weather and the prices are simulated. <b>Remove sample</b> at the top deletes it.</div>`:'')+`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
     <div class="card" style="margin-bottom:16px"><h2>The legs</h2><div class="sub">Each leg: mi/kWh along the drive (over 2-minute stretches), dashed = the leg's average. Between them, the charge stops. Click a leg or a stop to see it over time, with its details and its own compare chart.</div>${rows}</div>
     <div class="card" style="margin-bottom:16px"><h2>Compare over the trip</h2><div class="sub">Pick the readings to see together${legs.length>1?', across all the legs (the dashed lines are the stops between them)':''}, or plot one against another.</div><div class="tcmp cmp"></div></div>
     <div class="grid2"><div class="card"><h2>Route</h2><div class="sub">${TILES?'The GPS track over OpenStreetMap; dots are charge stops. The map pictures are downloaded from the map server, which sees the area shown (your track itself stays here).':'The GPS track; dots are charge stops. No map background (start the dashboard with --map osm for one): nothing about the route is sent anywhere.'}</div><div class="map"></div></div>
@@ -413,7 +475,7 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
   if(!c.cond)r('Cost',costRow(c));
   h('Checks');r('Truck energy counter',D.kwh_by_counter!=null?fmt(D.kwh_by_counter,1)+' kWh'+(kwh>0.5?` <span class="muted">(bridge ${fmt(kwh,1)} kWh into the pack)</span>`:''):null);
   r('Lowest module voltage',D.cell_v_min!=null?fmt(D.cell_v_min,3)+' V':null);r('Module SOC spread at end',D.soc_spread_end!=null?fmt(D.soc_spread_end,2)+'%':null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
-  {const f=flagList(c.flags,c.truncated,D.wall_est);r('Data',c.sample?'<span class="muted">made up (sample)</span>':f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
+  {const f=flagList(c.flags,c.truncated,D.wall_est);r('Data',c.sample?'<span class="muted">simulated (sample)</span>':f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
   el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the session</h3><div class="sub">${S.length>2?'One time axis: power into the pack, the battery %, the pack temperature. Dashed: estimated while the truck gave no readings.':''}</div><div class="cser"></div>${dc&&c.curve.length>2?'<h3 style="margin-top:12px">Power by battery %</h3><div class="c1"></div>':''}</div></div><div class="cmp"></div>`;
   if(S.length>2)timeChart(el.querySelector('.cser'),S,c.start,[
       {get:q=>q[1],name:'Power',u:'kW into the pack',c:'var(--series-2)',zero:true,area:true,tip:q=>fmt(q[1],1)+' kW'},
@@ -695,7 +757,7 @@ function chargeCurves(el,C,H=320,col=null){const SC=i=>col||SER[i%4];const W=el.
 
 // ---- screenshots (?shots): the pictures of the truck's screen the bridge uploaded, newest first, by day ----
 function shotsView(L){
-  document.title='Screenshots from the truck';$('#title').textContent='Screenshots from the truck';$('#back').hidden=false;$('#range').hidden=true;$('#shotlink').hidden=true;$('#sample').hidden=true;$('#basebox').style.display='none';
+  document.title='Screenshots from the truck';$('#title').textContent='Screenshots from the truck';nav('shots');showCount(L.length);
   $('#subtitle').textContent=L.length?`${plural(L.length,'screenshot')} \u00b7 taken with the camera button on the bridge's menu`:'';
   const main=$('#main');
   if(!L.length){main.innerHTML='<div class="card empty">No screenshots yet. Tap the camera button on the menu at the right edge of the truck\'s screen; the picture is uploaded with the trips the next time the Pi is on your home Wi-Fi.</div>';return}
@@ -712,18 +774,68 @@ function shotsView(L){
     const r=await fetch('api/shot-delete',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({name:b.dataset.del})});
     if(!r.ok){alert('Could not delete: '+(await r.text()));return}
     shotsView(L.filter(x=>x.name!==b.dataset.del))})}
-async function shotCount(){try{const L=await (await fetch('api/shots',{cache:'no-store'})).json(),a=$('#shotlink');a.textContent=L.length?`Screenshots (${L.length})`:'Screenshots'}catch(e){}}
+function showCount(n){const c=$('#shotn');c.hidden=!n;c.textContent=n}
+async function shotCount(){try{showCount((await (await fetch('api/shots',{cache:'no-store'})).json()).length)}catch(e){}}
+
+// ---- the charge predictor (?predict): a DC fast charge as the Lightning model has it (lightning_dc.py on the dashboard's side: /api/predict) ----
+const WHY={full:"the truck's top current (489 A), or the ramp up at the start",boost:'the boost ending: after about 7 minutes at full current the truck steps down',
+  soc:'the battery %: above 59 % the current falls',cold:'a cold battery',ledge:'above 80 %: the truck lowers the current in steps',
+  pack:'battery temperature: the hottest module at 45 \u00b0C (113 \u00b0F)',pin:'charge-port pin temperature',station:"the station's limit"};
+const PRED_DEF={start:10,end:80,out:59,pack:77,cable:'cooled',kw:'',amps:''};
+const CABLES=[['cooled','CCS, liquid-cooled cable (most 150-350 kW stations)'],['uncooled','CCS, uncooled cable'],['cooled+adapter','Tesla Supercharger with the NACS adapter'],['uncooled+adapter','NACS adapter on an uncooled cable (an estimate)']];
+let PRED_T=0;
+function predictView(){
+  document.title='Charge predictor';$('#title').textContent='DC charge predictor';nav('predict');shotCount();
+  $('#subtitle').textContent='a 2022–23 F-150 Lightning, extended range battery';
+  let v;try{v=Object.assign({},PRED_DEF,JSON.parse(localStorage.getItem('predict')||'{}'))}catch(e){v=Object.assign({},PRED_DEF)}
+  const inp=(k,label,u,a)=>`<label class="fld"><span class="fl">${label}</span><span class="fi"><input data-k="${k}" type="number" inputmode="decimal" value="${esc(String(v[k]))}" ${a}><span class="fu">${u}</span></span></label>`;
+  $('#main').innerHTML=`<div class="card" style="margin-bottom:16px"><div class="pform">
+    ${inp('start','Start','%','min="0" max="99" step="1"')}${inp('end','Stop','%','min="1" max="100" step="1"')}<span class="div"></span>
+    ${inp('out','Outside air','\u00b0F','min="-22" max="122" step="1"')}${inp('pack','Battery temperature','\u00b0F','min="-4" max="113" step="1" title="The hottest module: about the outside temperature after a night parked, warmer after a drive or preconditioning"')}
+    <span class="div"></span><label class="fld"><span class="fl">Station and cable</span><select data-k="cable">${CABLES.map(([k,t])=>`<option value="${k}"${k===v.cable?' selected':''}>${esc(t)}</option>`).join('')}</select></label>
+    ${inp('kw','Station power','kW max','min="1" max="1000" step="any" list="pkw" placeholder="any"')}${inp('amps','Station current','A max','min="10" max="1000" step="any" placeholder="any"')}
+    <datalist id="pkw"><option value="50"><option value="62.5"><option value="150"><option value="250"><option value="350"></datalist>
+    <span class="sp"></span><button type="button" id="preset" title="Back to 10 \u2192 80 % at 59 \u00b0F, a liquid-cooled cable">Reset</button></div>
+    <div class="pnote">A model of one 2022–23 Lightning with the extended range battery, from the "Lightning fast charge simulator": every 10 seconds the lowest limit sets the current (the ramp, the boost, the battery %, its temperature, the charge-port pins or the station). Another truck, the standard range battery or newer software can behave differently. Power here is what goes into the battery; the station shows about 2 % more. Leave the station's kW and A empty for a station that is not the limit.</div></div>
+    <div id="pout"></div>`;
+  const read=()=>{const o={};$('#main').querySelectorAll('[data-k]').forEach(e=>o[e.dataset.k]=e.value.trim());return o};
+  const go=()=>{clearTimeout(PRED_T);PRED_T=setTimeout(()=>predictRun(read()),250)};
+  $('#main').querySelectorAll('[data-k]').forEach(e=>{e.oninput=go;e.onchange=go});
+  $('#preset').onclick=()=>{localStorage.removeItem('predict');predictView()};
+  predictRun(read())}
+async function predictRun(o){const out=$('#pout');if(!out)return;
+  const C=f=>f===''?'':String(Math.round((+f-32)/1.8*10)/10),q=new URLSearchParams({start:o.start,end:o.end,out:C(o.out),pack:C(o.pack),cable:o.cable,kw:o.kw,amps:o.amps});
+  let r;try{const x=await fetch('api/predict?'+q,{cache:'no-store'});if(!x.ok){out.innerHTML=`<div class="card"><div class="empty">${esc((await x.text()).trim())}</div></div>`;return}r=await x.json()}
+  catch(e){out.innerHTML=`<div class="card"><div class="empty">Could not compute: ${esc(e.message)}</div></div>`;return}
+  localStorage.setItem('predict',JSON.stringify(o));
+  const P=r.points,now=Date.now()/1000,mins=m=>m<60?fmt(m,0)+' min':Math.floor(m/60)+' h '+Math.round(m%60)+' min';
+  const tiles=[[mins(r.minutes),'',`${fmt(+o.start,0)} \u2192 ${fmt(r.soc_end,0)} %`],[fmt(r.kwh,1),'kWh','Into the battery'],[fmt(r.kwh*1.02,1),'kWh','From the station, about'],
+    [fmt(r.peak_kw,0),'kW','Peak'],[fmt(r.avg_kw,0),'kW','Average'],[clock(now+r.minutes*60),'','Done, if plugged in now'],[fmt(F(r.pack_max_c),0),'\u00b0F','Warmest battery module'],[fmt(F(r.pin_max_c),0),'\u00b0F','Warmest charge-port pins']];
+  const tot=Object.values(r.why).reduce((a,b)=>a+b,0)||1,W=Object.entries(r.why).sort((a,b)=>b[1]-a[1]);
+  const bmax=Math.max(...r.bands.map(b=>b[2]),1);
+  out.innerHTML=`<div class="tiles">${tiles.map(t=>`<div class="tile"><div class="v">${t[0]}${t[1]?`<span class="u">${t[1]}</span>`:''}</div><div class="k">${t[2]}</div></div>`).join('')}</div>
+    <div class="pgrid"><div class="card"><h2>Over the charge</h2><div class="sub">One time axis from plugging in: power into the battery, the battery %, the temperatures. Hover for what sets the current at each moment.</div><div class="pser"></div></div>
+    <div class="card"><h2>Minutes per 10 %</h2><table><tbody>${r.bands.map(b=>`<tr><td>${fmt(b[0],0)}\u2013${fmt(b[1],0)} %</td><td style="width:55%"><div style="height:10px;border-radius:4px;background:var(--series-2);width:${(b[2]/bmax*100).toFixed(1)}%"></div></td><td style="text-align:right"><b>${fmt(b[2],1)}</b> min</td></tr>`).join('')}</tbody></table>
+      <h2 style="margin-top:18px">What sets the current</h2><table><tbody>${W.map(([k,m])=>`<tr><td>${esc(WHY[k]||k)}</td><td style="text-align:right;white-space:nowrap"><b>${mins(m)}</b> <span class="muted">${fmt(m/tot*100,0)} %</span></td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card" style="margin-bottom:16px"><h2>Power by battery %</h2><div class="sub">kW into the battery at each %.</div><div class="pc"></div></div>`;
+  timeChart(out.querySelector('.pser'),P,now,[
+    {get:q=>q[1],name:'Power',u:'kW into the battery',c:'var(--series-2)',zero:true,area:true,tip:q=>fmt(q[1],0)+' kW \u00b7 '+esc(WHY[q[7]]||q[7])},
+    {get:q=>q[2],name:'Battery',u:'%',c:'var(--series-1)',pct:true,ref:{v:+o.end,label:'stop '+fmt(+o.end,0)+'%'},tip:q=>'battery '+fmt(q[2],0)+'%'},
+    {get:q=>F(q[4]),name:'Battery temperature',u:'\u00b0F, hottest module',c:'var(--series-3)',tip:q=>'battery '+fmt(F(q[4]),0)+' \u00b0F'},
+    {get:q=>F(q[5]),name:'Charge-port pins',u:'\u00b0F',c:'var(--series-4)',tip:q=>'pins '+fmt(F(q[5]),0)+' \u00b0F'}],()=>0);
+  chargeCurves(out.querySelector('.pc'),[{curve:P.map(p=>[p[2],p[1]]),name:'Predicted'}],260,'var(--series-2)')}
 
 // ---- loading ---------------------------------------------------------------------------------------------------------------------------------------------
 let VIEW=null;   // the trip shown (its page), or null: the list
 function sampleButton(){const has=DATA.some(i=>i.sample),b=$('#sample');
-  b.hidden=false;b.textContent=has?'Remove sample':'Add a sample trip';b.title=has?'Delete the made-up sample (its trips and charges); your own records are not touched':'Adds a made-up road trip with charge stops';
-  b.onclick=async()=>{if(has&&!confirm('Delete the sample trip? Only its made-up records go; your own are not touched.'))return;
+  b.hidden=false;b.textContent=has?'Remove sample':'Add a sample trip';b.title=has?'Delete the sample (its trips and charges); your own records are not touched':'Adds a simulated road trip, Wilmington to Key West and back, with real Supercharger stops';
+  b.onclick=async()=>{if(has&&!confirm('Delete the sample trip? Only its simulated records go; your own are not touched.'))return;
     await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:has?'remove':'add'})});
     if(has&&VIEW&&VIEW.sample)location.search='';else load()}}
-function redraw(){if(VIEW&&VIEW.shots)return;if(VIEW)detail(VIEW);else if(DATA)list()}
+function redraw(){if(VIEW&&(VIEW.shots||VIEW.predict))return;if(VIEW)detail(VIEW);else if(DATA)list()}
 async function load(){const qs=new URLSearchParams(location.search),id=qs.get('trip');
-  if(qs.has('shots')){VIEW={shots:true};try{const r=await fetch('api/shots',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);shotsView(await r.json())}
+  if(qs.has('predict')){VIEW={predict:true};predictView();return}
+  if(qs.has('shots')){VIEW={shots:true};nav('shots');try{const r=await fetch('api/shots',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);shotsView(await r.json())}
     catch(e){$('#main').innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`}return}
   shotCount();
   try{const r=await fetch('api/trips',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);DATA=await r.json();

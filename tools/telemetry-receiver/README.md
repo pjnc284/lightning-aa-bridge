@@ -144,13 +144,22 @@ position (its own, or where the drive before it ended) to those services, once; 
 where both found nothing is remembered (`station_misses`) and not asked again. Charges without a position (from before the bridge kept one) are listed to
 be named by hand. `--ac` includes AC charges away from home; `--places` names OpenStreetMap results that have no address. Tests: `tests/name_stations_test.py`.
 
-**Sample.** "Add a sample trip" writes a made-up road trip to `<data>/sample/`: four legs, three DC fast charges and an AC charge at the destination,
-with invented towns, networks and prices. It shows in the list marked *sample*, and counts in the totals while it is there. "Remove sample" deletes
+**Sample.** "Add a sample trip" writes a simulated road trip to `<data>/sample/`: Wilmington, NC to Key West and back over ten days. Each way it
+stops at Tesla Superchargers that take other makes and spends a night at a hotel in Jacksonville (10 kW overnight); in Key West it has five days on a
+48 A level-2 station with a short drive each day. Real: the roads (OpenStreetMap, routed by OSRM) and the stations (the national alternative fuel
+stations list), in `sample_trip.json`. Simulated: the speeds, the energy (a 2022 Lightning ER's road load, heating, A/C, climbs, regen), the DC charge
+curves (`lightning_dc.py`, a port of the "Lightning fast charge simulator" model), the weather and the prices. It shows in the list marked *sample*, and counts in the totals while it is there. "Remove sample" deletes
 `sample-*.json` from that folder and nothing else. The dashboard only accepts these two requests
 from its own pages (they need a header another site's page cannot send).
 
-**Screenshots** (the header link, with the count once there are some; `?shots`, which says how to take one while there are none): the pictures of the truck's screen, newest first and by day. Click one for full size;
+The bar along the top has three tabs: **Trips** (the list and each trip's page), **Screenshots** and **Charge predictor**, and the light/dark switch (remembered in the browser).
+
+**Screenshots** (the tab, with the count once there are some; `?shots`, which says how to take one while there are none): the pictures of the truck's screen, newest first and by day. Click one for full size;
 Download saves it, Delete removes the file from `<data>/screenshot/` (the dashboard's only change to what the receiver stored).
+
+**Charge predictor** (`?predict`): how a DC fast charge goes on a 2022–23 Lightning ER, from the start and stop %, the outside and battery temperatures,
+the cable (liquid-cooled, uncooled, the NACS adapter) and an optional station kW or A limit: the time, the energy, power, battery % and temperatures over the charge,
+the minutes per 10 % and what sets the current. It is `lightning_dc.py` (the simulator's model) behind `/api/predict`; it reads and stores nothing.
 
 It listens on 127.0.0.1 by default. The documents are your driving history, so keep it off the public proxy. Add `#light` or `#dark` to the URL to force a theme.
 
