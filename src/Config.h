@@ -170,6 +170,7 @@ struct Config {
     long precond_replay_field1 = -1;      // charging-stop block field 1; -1 = captured 100709 (units unknown)
     bool precond_replay_field3 = true;    // include block field 3 (-1)
     int  precond_replay_plain  = 3;       // how many states without the charging stop go first (Maps sent 4)  // "replay" = resend, byte for byte, what Google Maps sent on the ui47a drive (status, state w/ steps + charging stop, position); "synth" = our own minimal destination (did NOT trigger on ui47a)   // ... the destination text (shows wherever Sync shows the AA destination)
+    bool bt_phone_recover      = true;    // the phone adapter reports a hardware error (kernel log): detach and re-attach it to its driver (like a power cycle) instead of leaving it dead until power-off
     bool bt_monitor            = false;   // DIAG: run btmon -w /var/log/aa-bridge-btmon.log (full HCI capture of both radios; large during calls)
     std::string bt_call_veh_sco = "connect";   // vehicle SCO: "connect" = the AG (us) opens it when the phone's audio arrives; "wait" = give the vehicle bt_call_veh_sco_wait_ms to open it first
     int  bt_call_veh_sco_wait_ms = 2000;
@@ -367,6 +368,7 @@ struct Config {
             else if (key == "radio_exclude") c.radio_exclude = val;
             else if (key == "bt_call_aa_duck") c.bt_call_aa_duck = (val == "1" || val == "true");
             else if (key == "bt_call_bridge") c.bt_call_bridge = (val == "1" || val == "true");
+            else if (key == "bt_phone_recover") c.bt_phone_recover = (val == "1" || val == "true");
             else if (key == "bt_call_name") c.bt_call_name = val;
             else if (key == "bt_call_discoverable") c.bt_call_discoverable = std::atoi(val.c_str());
             else if (key == "bt_phone_profile") c.bt_phone_profile = val;

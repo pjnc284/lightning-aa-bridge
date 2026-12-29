@@ -3,6 +3,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 static int fails = 0;
@@ -38,6 +39,31 @@ int main() {
     int sw[2]; socketpair(AF_UNIX, SOCK_STREAM, 0, sw);
     bool ok2 = btboot::runWifiBootstrap(sw[0], p, [](const std::string&) {}, 300);
     CHECK(!ok2);
+    {   // phone adapter recovery: which kernel log lines mean the phone adapter died
+        CHECK(btboot::kmsgHardwareError("3,4711,8123456,-;Bluetooth: hci2: hardware error 0x00", "hci2"));
+        CHECK(btboot::kmsgHardwareError("Bluetooth: hci2: Opcode 0x0c03 failed: -110", "hci2"));
+        CHECK(!btboot::kmsgHardwareError("3,4711,8123456,-;Bluetooth: hci1: hardware error 0x00", "hci2"));     // another adapter (the vehicle's)
+        CHECK(!btboot::kmsgHardwareError("3,4711,8123456,-;Bluetooth: hci2: ACL packet for unknown connection handle 12", "hci2"));
+        CHECK(!btboot::kmsgHardwareError("4,1,2,-;Bluetooth: Unexpected continuation frame (len 0)", "hci2"));
+        CHECK(!btboot::kmsgHardwareError("3,1,2,-;Bluetooth: hci2: hardware error 0x00", ""));
+        CHECK(!btboot::kmsgHardwareError("3,1,2,-;Bluetooth: hci21: hardware error 0x00", "hci2"));
+    }
+    {   // re-attach: unbind then bind with the device's name, on a fake /sys
+        char tmpl[] = "/tmp/btrecXXXXXX"; const std::string root = mkdtemp(tmpl);
+        auto sh = [](const std::string& c) { return system(c.c_str()); };
+        sh("mkdir -p " + root + "/sys/devices/serial0/serial0-0 " + root + "/sys/bus/serial/drivers/hci_uart_bcm " + root + "/sys/class/bluetooth/hci2");
+        sh("ln -s " + root + "/sys/bus/serial/drivers/hci_uart_bcm " + root + "/sys/devices/serial0/serial0-0/driver");
+        sh("ln -s " + root + "/sys/devices/serial0/serial0-0 " + root + "/sys/class/bluetooth/hci2/device");
+        sh("touch " + root + "/sys/bus/serial/drivers/hci_uart_bcm/bind " + root + "/sys/bus/serial/drivers/hci_uart_bcm/unbind");
+        std::string what;
+        CHECK(btboot::rebindAdapter(root, "hci2", what, 10));
+        printf("rebind: %s\n", what.c_str());
+        auto rd = [&](const char* f) { FILE* fp = fopen((root + "/sys/bus/serial/drivers/hci_uart_bcm/" + f).c_str(), "r"); char b[64] = {0}; if (fp) { if (!fgets(b, sizeof b, fp)) b[0] = 0; fclose(fp); } return std::string(b); };
+        CHECK(rd("unbind") == "serial0-0" && rd("bind") == "serial0-0");
+        CHECK(what.find("hci_uart_bcm") != std::string::npos);
+        std::string w2; CHECK(!btboot::rebindAdapter(root, "hci9", w2, 10));     // no such adapter: nothing written
+        sh("rm -rf " + root);
+    }
     printf(fails ? "FAILED (%d)\n" : "ALL PASSED\n", fails);
     return fails ? 1 : 0;
 }

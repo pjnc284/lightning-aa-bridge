@@ -2,6 +2,7 @@
 #include "../btcall/CallBridge.h"
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include <map>
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <cctype>
 #include <functional>
 #include <algorithm>
@@ -122,6 +124,33 @@ static const char* kAgentXml =
     "<method name='Cancel'/>"
     "</interface></node>";
 
+namespace btboot {
+bool kmsgHardwareError(const std::string& line, const std::string& hci) {
+    if (hci.empty()) return false;
+    const size_t semi = line.find(';');
+    const std::string msg = semi != std::string::npos && line.find("Bluetooth:") > semi ? line.substr(semi + 1) : line;
+    const std::string tag = "Bluetooth: " + hci + ": ";
+    const size_t at = msg.find(tag); if (at == std::string::npos) return false;
+    const std::string rest = msg.substr(at + tag.size());
+    return rest.rfind("hardware error", 0) == 0 || rest.rfind("Opcode 0x0c03 failed", 0) == 0;   // 0x0c03: HCI Reset, the kernel's own recovery failing
+}
+
+bool rebindAdapter(const std::string& sysroot, const std::string& hci, std::string& what, int gap_ms) {
+    char buf[4096];
+    const std::string devlink = sysroot + "/sys/class/bluetooth/" + hci + "/device";
+    if (!realpath(devlink.c_str(), buf)) { what = devlink + ": " + strerror(errno); return false; }
+    const std::string dev = buf;
+    if (!realpath((dev + "/driver").c_str(), buf)) { what = dev + " has no driver: " + strerror(errno); return false; }
+    const std::string drv = buf, name = dev.substr(dev.rfind('/') + 1), dname = drv.substr(drv.rfind('/') + 1);
+    what = name + " (driver " + dname + ")";
+    auto put = [&](const char* f) { std::ofstream o(drv + "/" + f); o << name; o.flush(); return (bool)o; };
+    if (!put("unbind")) { what += ": unbind failed"; return false; }
+    std::this_thread::sleep_for(std::chrono::milliseconds(gap_ms));
+    if (!put("bind")) { what += ": bind failed"; return false; }
+    return true;
+}
+}  // namespace btboot
+
 class BtBootstrap::Impl {
 public:
     explicit Impl(const Config& c) : cfg_(c) { aa_wanted_ = !c.aa_requires_truck; if (const char* g = getenv("AA_BT_AA_GRACE_S")) aa_grace_s_ = std::max(1, atoi(g)); }   // AA is offered from the start unless the truck link is required first (test hook: the grace)
@@ -132,6 +161,7 @@ public:
         if (loop_) g_main_loop_quit(loop_);
         if (thread_.joinable()) thread_.join();
         if (forget_thread_.joinable()) forget_thread_.join();
+        if (recover_thread_.joinable()) recover_thread_.join();        // (run() joins it; this covers a stop() during the start-up)
     }
 
     // Settings > Phone Bluetooth: unpair every phone of the phone adapter (a stale bond on either side is the usual reason a phone cannot connect). An OBD-II adapter
@@ -193,6 +223,62 @@ private:
     std::map<std::string, std::string> last_state_;                               // last logged description per device: log only changes
     std::chrono::steady_clock::time_point t_ready_ = std::chrono::steady_clock::now();
     int nudge_s_ = 8;
+    std::thread recover_thread_;
+    // bt_phone_recover: watch the kernel log for the phone adapter's hardware error, then re-attach it (btboot::rebindAdapter) and set it up again. At most
+    // one recovery a minute, six per run: a chip that keeps failing is left alone (and logged) rather than reset in a loop.
+    void recoverLoop() {
+        const int fd = ::open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) { LOG("phone adapter recovery off: cannot read the kernel log (" << strerror(errno) << ")"); return; }
+        ::lseek(fd, 0, SEEK_END);                                   // only what happens from now on
+        std::string hci = ad_.size() > 11 ? ad_.substr(11) : "";
+        LOG("phone adapter recovery on: watching the kernel log for a hardware error of " << hci);
+        int done = 0; auto last = std::chrono::steady_clock::now() - std::chrono::hours(1);
+        char buf[8192];
+        while (!stopping_) {
+            pollfd pfd{fd, POLLIN, 0};
+            if (::poll(&pfd, 1, 1000) <= 0) continue;
+            const ssize_t n = ::read(fd, buf, sizeof buf - 1);
+            if (n <= 0) continue;                                    // EPIPE: records overwritten before we read them; EAGAIN: nothing yet
+            const std::string line(buf, (size_t)n);
+            if (!btboot::kmsgHardwareError(line, hci)) continue;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last < std::chrono::seconds(60)) continue;     // the same failure repeats for a while: one recovery for it
+            if (done >= 6) { if (done++ == 6) LOG("phone adapter " << hci << " failed again: six recoveries already, leaving it (power the truck off and on)"); continue; }
+            ++done; last = now;
+            const size_t semi = line.find(';');
+            LOG("phone adapter " << hci << " FAILED (" << (semi != std::string::npos ? line.substr(semi + 1, line.find('\n', semi) - semi - 1) : line) << "): re-attaching it (" << done << "/6)");
+            std::this_thread::sleep_for(std::chrono::seconds(2));    // let the kernel's own reset finish or give up first
+            std::string what;
+            if (!btboot::rebindAdapter("", hci, what)) { LOG("phone adapter recovery FAILED: " << what); continue; }
+            LOG("phone adapter " << hci << " re-attached: " << what << "; waiting for it to come back");
+            std::string name;
+            for (int i = 0; i < 30 && !stopping_; ++i) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                const std::string on = phoneAdapterName();
+                const std::string cand = on.empty() ? hci : on;
+                GVariant* r = g_dbus_connection_call_sync(conn_, "org.bluez", ("/org/bluez/" + cand).c_str(), "org.freedesktop.DBus.Properties", "Get",
+                    g_variant_new("(ss)", "org.bluez.Adapter1", "Address"), nullptr, G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, nullptr);
+                if (r) { g_variant_unref(r); name = cand; break; }
+            }
+            if (name.empty()) { LOG("phone adapter did not come back within 30 s after the re-attach"); continue; }
+            hci = name;
+            struct Back { Impl* self; std::string path; };
+            g_idle_add([](gpointer d) -> gboolean {                  // the adapter path and its set-up belong to the GLib thread
+                auto* b = static_cast<Back*>(d); Impl* s = b->self;
+                s->ad_ = b->path; const char* ad = s->ad_.c_str();
+                s->setProp(ad, "org.bluez.Adapter1", "Powered", g_variant_new_boolean(TRUE));
+                s->setProp(ad, "org.bluez.Adapter1", "Alias", g_variant_new_string(s->cfg_.bt_name.c_str()));
+                s->setProp(ad, "org.bluez.Adapter1", "Pairable", g_variant_new_boolean(TRUE));
+                s->setProp(ad, "org.bluez.Adapter1", "PairableTimeout", g_variant_new_uint32(0));
+                s->setProp(ad, "org.bluez.Adapter1", "Discoverable", g_variant_new_boolean(TRUE));
+                s->setProp(ad, "org.bluez.Adapter1", "DiscoverableTimeout", g_variant_new_uint32(0));
+                s->backoff_until_.clear();                           // nudge the phone again right away
+                LOG("phone adapter " << s->ad_ << " is back: powered, discoverable as '" << s->cfg_.bt_name << "'; the phone is nudged to reconnect");
+                delete b; return G_SOURCE_REMOVE;
+            }, new Back{this, "/org/bluez/" + name});
+        }
+        ::close(fd);
+    }
 public:
     bool wantHfp() const { return cfg_.bt_phone_profile == "hfp" || (cfg_.bt_phone_profile.empty() && (cfg_.bt_call_bridge || cfg_.bt_call_aa)); }
     std::set<std::string> hsp_fallback_;          // phones that refused a hands-free connect: woken over the headset profile instead (GLib thread only)
@@ -735,9 +821,10 @@ private:
         t_ready_ = std::chrono::steady_clock::now();
         g_timeout_add_seconds(nudge_s_, onNudge, this);
         if (cfg_.bt_pair_proxy) watch_thread_ = std::thread([this] { watchDevices(); });
+        if (cfg_.bt_phone_recover) recover_thread_ = std::thread([this] { recoverLoop(); });
         if (stopping_) return;
         g_main_loop_run(loop_);
-        stopping_ = true; if (watch_thread_.joinable()) watch_thread_.join(); if (car_thread_.joinable()) car_thread_.join(); if (dongle_thread_.joinable()) dongle_thread_.join(); if (call_) { call_->stop(); call_.reset(); }
+        stopping_ = true; if (watch_thread_.joinable()) watch_thread_.join(); if (recover_thread_.joinable()) recover_thread_.join(); if (car_thread_.joinable()) car_thread_.join(); if (dongle_thread_.joinable()) dongle_thread_.join(); if (call_) { call_->stop(); call_.reset(); }
         g_main_loop_unref(loop_); loop_ = nullptr;
         g_object_unref(conn_); conn_ = nullptr;
     }

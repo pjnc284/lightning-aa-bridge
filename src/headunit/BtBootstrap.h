@@ -31,6 +31,15 @@ std::string encodeWifiInfoResponse(const WifiParams& p);
 // Blocking exchange on a connected RFCOMM-like stream fd. Returns true when the phone completed all stages.
 // `log` receives human-readable stage lines. timeout_ms applies per read.
 bool runWifiBootstrap(int fd, const WifiParams& p, const std::function<void(const std::string&)>& log, int timeout_ms = 10000);
+
+// Phone adapter recovery (bt_phone_recover). The Pi's own Bluetooth (the phone side, on the same chip as the phone's Wi-Fi) can die with
+// "Bluetooth: hciN: hardware error 0x00" and then fail every reset ("Opcode 0x0c03 failed: -110"): it stays dead until power-off (2026-12-29).
+// kmsgHardwareError: true for a kernel log line saying that of adapter hci ("hci2"); the line as /dev/kmsg gives it ("6,123,456,-;Bluetooth: ...") or without its prefix.
+bool kmsgHardwareError(const std::string& line, const std::string& hci);
+// rebindAdapter: detach adapter hci from its kernel driver and attach it again (<sysroot>/sys/class/bluetooth/<hci>/device: its driver's unbind, then bind),
+// which reloads the chip and its firmware like a power cycle; works for the onboard UART chip (hci_uart_bcm) and a USB dongle (btusb). sysroot "" is the real
+// system (tests give a directory). what: the device and driver, or why it could not. gap_ms: between unbind and bind.
+bool rebindAdapter(const std::string& sysroot, const std::string& hci, std::string& what, int gap_ms = 1500);
 }
 
 class BtBootstrap {
