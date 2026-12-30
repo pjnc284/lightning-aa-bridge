@@ -1185,6 +1185,10 @@ int main() {
             // each curve point: the A/C compressor's and the heater's average power over its interval
             bool ac = !r.curve.empty(); for (const CurvePoint& p : r.curve) ac = ac && near(p.ac_kw, 5.24 * 0.4, 0.01) && near(p.heater_kw, 3.0, 0.01); CHECK(ac);
             CHECK(!back.curve.empty() && near(back.curve[0].ac_kw, r.curve[0].ac_kw, 0.001));
+            // ... and the 12 V battery's voltage at each point, through the checkpoint; a checkpoint from before it has none
+            bool lv = r.curve.size() > 2; for (size_t i = 0; i + 1 < r.curve.size(); ++i) lv = lv && near(r.curve[i].lv_v, 14.0, 1e-9); CHECK(lv);   // the last point, after the unplug, may find the reading stale: unknown
+            CHECK(!back.curve.empty() && near(back.curve[0].lv_v, 14.0, 0.005));
+            Record o15; CHECK(parseRecord("kind=charge\nq=10,20.000,60.0,0.0556,0,-1.0,-100000000.0,15.0,5.000,1.000,0.000,21.0,40.0,150.0,2.000\n", o15) && o15.curve.size() == 1 && o15.curve[0].lv_v < 0 && near(o15.curve[0].ac_kw, 2, 1e-9));   // a 15-field checkpoint
             Record o14; CHECK(parseRecord("kind=charge\nq=10,20.000,60.0,0.0556,0,-1.0,-100000000.0,15.0,5.000,1.000,0.000,21.0,40.0,150.0\n", o14) && o14.curve.size() == 1 && o14.curve[0].ac_kw < 0 && near(o14.curve[0].lim_kw, 150, 1e-9));   // a 14-field checkpoint
         }
     }

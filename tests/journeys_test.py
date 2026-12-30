@@ -225,8 +225,9 @@ class Sample(unittest.TestCase):
         j = next(x for x in J if x["kind"] == "trip")
         dc = next(c for c in j["charges"] if c["dc"] == 1)
         D = dc["detail"]
-        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW, pin C, the pack's limit kW, A/C kW]
-        t, kw, soc, tp, est, kwh, htr, pin, lim, ac = D["series"][-1]
+        self.assertGreater(len(D["series"]), 20)                           # [seconds in, kW, battery %, pack C, estimated, kWh so far, heater kW, pin C, the pack's limit kW, A/C kW, 12 V]
+        t, kw, soc, tp, est, kwh, htr, pin, lim, ac, lv = D["series"][-1]
+        self.assertTrue(all(q[10] is not None and 13.5 < q[10] < 14.6 for q in D["series"]))   # the 12 V battery, held a little over 14 V by the DC/DC
         # the pack warms as it charges and the A/C compressor chills it: its power follows the pack temperature, and its energy is the charge's kwh_cool
         S = D["series"]
         self.assertTrue(all(q[6] is not None and q[9] is not None for q in S))

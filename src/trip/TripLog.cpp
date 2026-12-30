@@ -362,7 +362,7 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
         }
         p.t_ext_c = valOr(s.t_ext, now, 300000, -999);
         p.t_pack_c = valOr(s.t_pack, now, 60000, -999);
-        if (!trip) { p.pin_c = pinTemp(s, r.is_dc); p.lim_kw = valOr(s.chg_power_limit_kw, now, 15000, -1); }
+        if (!trip) { p.pin_c = pinTemp(s, r.is_dc); p.lim_kw = valOr(s.chg_power_limit_kw, now, 15000, -1); p.lv_v = valOr(s.lv_v, now, 15000, -1); if (p.lv_v <= 5) p.lv_v = -1; }
         if (o.curve_htr_ms * 3 >= span) p.heater_kw = o.curve_htr_kwh / ((double)o.curve_htr_ms / 3600000.0);
         if (o.curve_ac_ms * 3 >= span) p.ac_kw = o.curve_ac_kwh / ((double)o.curve_ac_ms / 3600000.0);
         if (o.curve_thm_ms * 3 >= span) { p.heat_f = (double)o.curve_heat_ms / (double)o.curve_thm_ms; p.cool_f = (double)o.curve_cool_ms / (double)o.curve_thm_ms; }
@@ -378,7 +378,7 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
                     q.heat_f = avg(a.heat_f, q.heat_f, a.heat_f >= 0, q.heat_f >= 0); q.cool_f = avg(a.cool_f, q.cool_f, a.cool_f >= 0, q.cool_f >= 0);
                     q.t_pack_c = avg(a.t_pack_c, q.t_pack_c, a.t_pack_c > -900, q.t_pack_c > -900);
                     q.pin_c = avg(a.pin_c, q.pin_c, a.pin_c > -900, q.pin_c > -900); q.lim_kw = avg(a.lim_kw, q.lim_kw, a.lim_kw >= 0, q.lim_kw >= 0);
-                    q.ac_kw = avg(a.ac_kw, q.ac_kw, a.ac_kw >= 0, q.ac_kw >= 0);
+                    q.ac_kw = avg(a.ac_kw, q.ac_kw, a.ac_kw >= 0, q.ac_kw >= 0); q.lv_v = avg(a.lv_v, q.lv_v, a.lv_v > 0, q.lv_v > 0);
                     t.push_back(q);
                 }
                 else { t.push_back(r.curve[i]); if (i + 1 < r.curve.size()) t.push_back(r.curve[i + 1]); }
@@ -668,7 +668,7 @@ std::string serializeRecord(const Record& r) {
     kv("coverage", g(r.coverage)); kv("flags", std::to_string(r.flags)); kv("end_reason", r.end_reason);
     for (const XField& f : XFIELDS) kv(f.key, g(r.*(f.p)));
     for (const Point& p : r.track) { char b[160]; std::snprintf(b, sizeof b, "p=%d,%.7f,%.7f,%.1f,%.1f,%.0f\n", p.t_s, p.lat, p.lon, p.alt_m, p.kph, p.hdg); o += b; }
-    for (const CurvePoint& p : r.curve) { char b[240]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.3f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw, p.heat_f, p.cool_f, p.t_pack_c, p.pin_c, p.lim_kw, p.ac_kw); o += b; }
+    for (const CurvePoint& p : r.curve) { char b[240]; std::snprintf(b, sizeof b, "q=%d,%.3f,%.1f,%.4f,%d,%.1f,%.1f,%.1f,%.3f,%.3f,%.3f,%.1f,%.1f,%.1f,%.3f,%.2f\n", p.t_s, p.kw, p.soc, p.kwh, p.est, p.kph, p.alt_m, p.t_ext_c, p.heater_kw, p.heat_f, p.cool_f, p.t_pack_c, p.pin_c, p.lim_kw, p.ac_kw, p.lv_v); o += b; }
     return o;
 }
 
@@ -695,12 +695,13 @@ bool parseRecord(const std::string& text, Record& r) {
         else if (k == "coverage") out.coverage = d(v); else if (k == "flags") out.flags = (unsigned)i64(v); else if (k == "end_reason") out.end_reason = v;
         else if ([&] { for (const XField& f : XFIELDS) if (k == f.key) { out.*(f.p) = d(v); return true; } return false; }()) {}
         else if (k == "p") { Point p; if (std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.lat, &p.lon, &p.alt_m, &p.kph, &p.hdg) == 6) out.track.push_back(p); }
-        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw, &p.heat_f, &p.cool_f, &p.t_pack_c, &p.pin_c, &p.lim_kw, &p.ac_kw);
+        else if (k == "q") { CurvePoint p; const int n = std::sscanf(v.c_str(), "%d,%lf,%lf,%lf,%d,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf", &p.t_s, &p.kw, &p.soc, &p.kwh, &p.est, &p.kph, &p.alt_m, &p.t_ext_c, &p.heater_kw, &p.heat_f, &p.cool_f, &p.t_pack_c, &p.pin_c, &p.lim_kw, &p.ac_kw, &p.lv_v);
                              if (n == 9) p.heat_f = p.cool_f = -1;
                              if (n < 12) p.t_pack_c = -999;
                              if (n < 14) { p.pin_c = -999; p.lim_kw = -1; }
                              if (n < 15) p.ac_kw = -1;
-                             if (n == 5 || n == 9 || n == 11 || n == 12 || n == 14 || n == 15) out.curve.push_back(p); }   // 5, 9, 11, 12, 14: checkpoints from before the profile / thermal fields / pack temperature / inlet pins / A/C
+                             if (n < 16) p.lv_v = -1;
+                             if (n == 5 || n == 9 || n == 11 || n == 12 || n == 14 || n == 15 || n == 16) out.curve.push_back(p); }   // 5, 9, 11, 12, 14, 15: checkpoints from before the profile / thermal fields / pack temperature / inlet pins / A/C / 12 V
     }
     if (!kind) return false;
     r = std::move(out);

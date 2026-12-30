@@ -235,7 +235,8 @@ def leg_detail(d, x):
 
 def charge_detail(d, x, info):
     """What a charge's panel shows beyond its line: the session over time (seconds in, kW into the pack, battery %, pack temperature, estimated, kWh into
-    the pack so far, heater kW, the inlet's pin temperature, the kW the pack allowed, the A/C compressor's kW) and its other readings; unknown values are None."""
+    the pack so far, heater kW, the inlet's pin temperature, the kW the pack allowed, the A/C compressor's kW, the 12 V battery's volts) and its other
+    readings; unknown values are None."""
     pts = []
     for p in columns(x.get("curve")):
         t, kw = num(p.get("t_s")), num(p.get("kw"))
@@ -243,7 +244,7 @@ def charge_detail(d, x, info):
             continue
         pts.append([t, round(kw, 2), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0, num(p.get("kwh")),
                     known(p.get("heater_kw"), -0.5), known(p.get("pin_c"), -900), known(p.get("lim_kw"), -0.5),
-                    known(p.get("ac_kw"), -0.5)])
+                    known(p.get("ac_kw"), -0.5), known(p.get("lv_v"), 5)])
     out = {"series": thin(pts, 400), "wall_est": bool(d.get("wall_est"))}
     for k, none in (("taper_soc", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_start_c", -900),
                     ("t_ext_end_c", -900), ("chargers", -0.5), ("evse_v_avg", 0), ("evse_a_avg", 0), ("evse_a_max", 0), ("kwh_heater", -0.5), ("kwh_cool", -0.5), ("pin_max_c", -900),
@@ -825,8 +826,9 @@ def make_sample(now_s):
             R = lightning_dc.run(soc, target, tp + SAMPLE_PACK_OFF, out_c, "cooled+adapter", kw=110 if n_dc % 3 == 2 else None)   # and the hottest module runs warmer than the pack reading
             htr = lambda q: 5.5 if q["pack"] < 18 else 0.0                    # a cold pack warmed by the coolant heater
             ac = lambda q: round(min(4.5, max(0.0, (q["pack"] - 31) * 0.55)) + (0.6 if out_c > 24 else 0.0), 2)   # a warm one chilled; the cabin A/C on a hot day
+            lv = lambda q: round(14.05 + 0.2 * min(1.0, q["t"] / 6.0) - 0.04 * (htr(q) > 0) - 0.03 * (ac(q) > 1), 2)   # the DC/DC holds the 12 V battery a little over 14 V; a heater or compressor load pulls it down a touch
             cur = [[int(round(q["t"] * 60)), round(q["kw"], 1), round(q["s"], 1), round(q["e"], 2), 0, round(q["pack"], 1), round(q["pin"], 1), round(q["lim"], 1),
-                    htr(q), ac(q)] for j, q in enumerate(R) if j % 3 == 0 or j == len(R) - 1]
+                    htr(q), ac(q), lv(q)] for j, q in enumerate(R) if j % 3 == 0 or j == len(R) - 1]
             dt_h = [(R[j]["t"] - R[j - 1]["t"]) / 60.0 for j in range(1, len(R))]
             kwh_htr, kwh_ac = sum(htr(R[j]) * dt_h[j - 1] for j in range(1, len(R))), sum(ac(R[j]) * dt_h[j - 1] for j in range(1, len(R)))
             e, ch_s = R[-1]["e"], int(round(R[-1]["t"] * 60))
@@ -838,7 +840,7 @@ def make_sample(now_s):
                 "pin_max_c": round(max(q["pin"] for q in R), 1), "t_ext_start_c": round(out_c, 1), "t_ext_end_c": round(out_c, 1), "lat": st["lat"], "lon": st["lon"],
                 "network": "Tesla", "station": st["name"], "title": st["title"], "address": st["address"], "dc_plugs": st["dc_plugs"],
                 "cost_usd": round(SAMPLE_PRICE[step[1]] * (e * 1.02 + (dcdc + kwh_htr + kwh_ac) / 0.92), 2),
-                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c", "pin_c", "lim_kw", "heater_kw", "ac_kw"], "points": cur}}))
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c", "pin_c", "lim_kw", "heater_kw", "ac_kw", "lv_v"], "points": cur}}))
             soc, tp, t = R[-1]["s"], R[-1]["pack"], t0 + ch_s + 60 + rnd.randint(120, 420)
             last_end, last_pos = t, (st["lat"], st["lon"])
         else:                                                              # ("ac", place, target %, day, hour): level 2 at home, at the hotel, at the rental
@@ -858,14 +860,14 @@ def make_sample(now_s):
                 s += pk * 60 / 3600.0 / SAMPLE_USABLE * 100
                 e += pk / 60.0; ew += (pk + 0.25) / 0.925 / 60.0; sec += 60
                 tp += (sample_weather(pos[0], t0 + sec) + 2 - tp) * (1 - math.exp(-60 / 7200.0))
-                cur.append([sec, round(pk, 2), round(min(s, target), 1), round(e, 2), 0, round(tp, 1)])
+                cur.append([sec, round(pk, 2), round(min(s, target), 1), round(e, 2), 0, round(tp, 1), round(13.95 + 0.25 * min(1.0, sec / 900.0), 2)])
             reached = sec
             at_home = where == "home"
             data = {"is_dc": 0, "session": 0, "place": 1 if at_home else 0, "soc_start": round(soc, 1), "soc_end": round(min(s, target), 1), "kwh_pack": round(e, 2),
                     "kwh_by_counter": round(e * 0.985, 2), "kwh_wall": round(ew, 2), "peak_kw": round(max(q[1] for q in cur), 1), "avg_kw": round(e / (sec / 3600.0), 1),
                     "charge_s": sec, "evse_v_avg": volts, "evse_a_avg": amps, "evse_a_max": amps, "evse_offer_a": offer, "soc_target": target,
                     "target_reached_s": reached, "t_pack_start_c": cur[0][5], "t_pack_end_c": cur[-1][5], "lat": pos[0], "lon": pos[1],
-                    "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c"], "points": cur}}
+                    "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "t_pack_c", "lv_v"], "points": cur}}
             if at_home:
                 data.update(place_n=1, chargers=2)
             else:
