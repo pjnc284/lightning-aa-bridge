@@ -506,7 +506,7 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
   if(dc&&c.curve.length>2)chargeCurves(el.querySelector('.c1'),PR?[c,{curve:PR.series.map(q=>[q[2],q[1]]),name:'Predicted at plug-in',col:'var(--text-secondary)',dash:true}]:[c],230,'var(--series-2)');
   chargeCompare(el.querySelector('.cmp'),c);wireCost(el,c)}
 // ---- one leg, opened: the drive over time (power, speed, elevation, heater with the battery's mode shaded, battery %, pack and outside temperature) and its readings
-function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
+function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u,d=0)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,d)} \u2192 ${b==null?'?':fmt(b,d)}${u}`;
   const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),mi=l.km*KM,e2=eff(l.km,l.kwh_net),F_=[];
   const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
   h('Drive');r('Date',l.start?dspan(l.start,l.end):null);r('Time',`${tm(l.start)} to ${tm(l.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Distance',fmt(mi,1)+' mi');
@@ -520,7 +520,7 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
   r('A/C compressor',l.kwh_cool!=null?(l.kwh_cool<0.005?'off':`\u2248 ${fmt(l.kwh_cool,2)} kWh`+(l.kwh_net>0.1?` <span class="muted">(${fmt(l.kwh_cool/l.kwh_net*100,0)}% of the energy used; estimated from the compressor's current)</span>`:'')):null);
   r('Battery mode',D.heat_s>0||D.cool_s>0?[D.heat_s>0?'heating '+hm(D.heat_s):'',D.cool_s>0?'cooling '+hm(D.cool_s):''].filter(Boolean).join(', '):D.heat_s===0&&D.cool_s===0?'neither heating nor cooling':null);
   r('Used while stopped',D.kwh_stopped>0.05?fmt(D.kwh_stopped,2)+' kWh':null);r('Peak power / regen',D.peak_kw!=null?`${fmt(D.peak_kw,0)} / ${D.peak_regen_kw!=null?fmt(Math.abs(D.peak_regen_kw),0):'\u2014'} kW`:null);
-  h('Battery');r('Battery',pair(l.soc_start,l.soc_end,'%'));r('Remaining',D.kwh_remaining_start!=null?pair(D.kwh_remaining_start,D.kwh_remaining_end,' kWh'):null);
+  h('Battery');r('Battery',pair(l.soc_start,l.soc_end,'%'));r('Remaining',D.kwh_remaining_start!=null?pair(D.kwh_remaining_start,D.kwh_remaining_end,' kWh',1):null);   // tenths, like the energy counter below it
   r("Truck's range estimate",D.range_start_km!=null?pair(D.range_start_km*KM,D.range_end_km!=null?D.range_end_km*KM:null,' mi'):null);
   r('Pack temperature',D.t_pack_start_c!=null||D.t_pack_end_c!=null?pair(te(D.t_pack_start_c),te(D.t_pack_end_c),' '+DEG)+(D.t_pack_max_c!=null?` <span class="muted">(warmest ${fmt(F(D.t_pack_max_c),0)})</span>`:''):null);
   r('Outside',l.t_ext_start_c!=null?pair(te(l.t_ext_start_c),te(D.t_ext_end_c),' '+DEG)+(l.t_ext_avg_c!=null?` <span class="muted">(average ${fmt(F(l.t_ext_avg_c),0)})</span>`:''):null);
