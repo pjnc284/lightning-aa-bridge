@@ -158,7 +158,9 @@ from its own pages (they need a header another site's page cannot send).
 The bar along the top has three tabs: **Trips** (the list and each trip's page), **Screenshots** and **Charge predictor**, and the light/dark switch (remembered in the browser).
 
 **Screenshots** (the tab, with the count once there are some; `?shots`, which says how to take one while there are none): the pictures of the truck's screen, newest first and by day. Click one for full size;
-Download saves it, Delete removes the file from `<data>/screenshot/` (the dashboard's only change to what the receiver stored).
+Download saves it, Delete removes the file from `<data>/screenshot/` (the dashboard's only change to what the receiver stored). To handle several at once, tick
+their boxes (shift-click ticks a run; each day's heading has Select day, and the bar at the top has All): the bar then downloads them as one zip
+(`screenshots-<first day>-<last day>.zip`) or deletes them, after one confirmation.
 
 **Charge predictor** (`?predict`): how a DC fast charge goes on a 2022–23 Lightning ER, from the start and stop %, the outside and battery temperatures,
 the cable (liquid-cooled, uncooled, the NACS adapter) and an optional station kW or A limit: the time, the energy, power, battery % and temperatures over the charge,

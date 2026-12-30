@@ -7,12 +7,12 @@
 
 One page (dashboard.html): the totals and two graphs, then the trips (from home and back: legs and the charges on the way, grouped by journeys.py) and the
 charges not on a trip, by month; a trip opens its own view (?trip=<id>). It reads <data>/trip/*.json and <data>/charge/*.json (what receiver.py writes)
-and never changes them. Screenshots from the truck's screen (<data>/screenshot/*.png, what receiver.py stores) have their own view (?shots); deleting
-one there is the only change it makes to what the receiver stored. Otherwise it writes only <data>/journeys.json (a charge's cost or price set on the page, the base home; the old file kept as
+and never changes them. Screenshots from the truck's screen (<data>/screenshot/*.png, what receiver.py stores) have their own view (?shots), where any
+number of them can be downloaded together (one zip) or deleted; deleting them there is the only change it makes to what the receiver stored. Otherwise it writes only <data>/journeys.json (a charge's cost or price set on the page, the base home; the old file kept as
 journeys.json.bak) and the sample trip's folder. It listens on 127.0.0.1 by default: the documents are your driving history, so do not put this behind
 the public proxy. The list reloads the data every minute.
 """
-import argparse, glob, json, math, os, re, sys, threading, time
+import argparse, glob, io, json, math, os, re, sys, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote
 
@@ -105,6 +105,31 @@ def shots(data_dir):
     return out
 
 
+MAX_SHOTS = 1000   # the most screenshots one download or delete names
+
+
+def shot_names(v):
+    """The screenshot names a download or a delete asks for (a list, or a comma-separated string), each one the receiver could have stored, no
+    repeats; None when any is not such a name, there are none, or more than MAX_SHOTS."""
+    if isinstance(v, str):
+        v = v.split(",")
+    if not isinstance(v, list) or not 0 < len(v) <= MAX_SHOTS or not all(isinstance(n, str) and SHOT_NAME.match(n) for n in v):
+        return None
+    return list(dict.fromkeys(v))
+
+
+def shots_zip(data_dir, names):
+    """A zip of the named screenshots (stored, not compressed again: a PNG already is), and the names that were not there."""
+    buf, missing = io.BytesIO(), []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for n in names:
+            try:
+                z.write(os.path.join(data_dir, "screenshot", n), n)
+            except OSError:
+                missing.append(n)
+    return buf.getvalue(), missing
+
+
 OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
 
@@ -138,9 +163,11 @@ def make_handler(data_dir, places=None, tiles=None):
         def log_message(self, fmt, *args):
             pass
 
-        def _send(self, code, ctype, body):
+        def _send(self, code, ctype, body, filename=None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            if filename:                                 # a download: the browser saves it under this name
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -164,6 +191,17 @@ def make_handler(data_dir, places=None, tiles=None):
                     self._send(code, "text/plain; charset=utf-8", (res + "\n").encode())
             elif path == "/api/shots":
                 self._send(200, "application/json", json.dumps(shots(data_dir)).encode())
+            elif path == "/api/shots.zip":               # ?names=a.png,b.png: those screenshots in one zip
+                names = shot_names((parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}).get("names", [""])[0])
+                if names is None:
+                    self._send(400, "text/plain", b"names: screenshot file names, comma-separated\n")
+                    return
+                body, missing = shots_zip(data_dir, names)
+                if len(missing) == len(names):
+                    self._send(404, "text/plain", b"no such screenshots\n")
+                    return
+                days = sorted(n[5:13] for n in names if n not in missing)
+                self._send(200, "application/zip", body, "screenshots-%s%s.zip" % (days[0], "" if days[0] == days[-1] else "-" + days[-1]))
             elif path.startswith("/shots/") and SHOT_NAME.match(path[7:]):   # only names the receiver could have stored: no path tricks
                 try:
                     with open(os.path.join(data_dir, "screenshot", path[7:]), "rb") as f:
@@ -194,7 +232,7 @@ def make_handler(data_dir, places=None, tiles=None):
             # dashboard's own pages can do these.
             path = self.path.split("?", 1)[0]
             try:                                         # read the (small) body first, even to refuse: closing with it unread can reset the connection (Windows)
-                raw = self.rfile.read(max(0, min(int(self.headers.get("Content-Length") or 0), 1000)))
+                raw = self.rfile.read(max(0, min(int(self.headers.get("Content-Length") or 0), 64000)))   # room for a delete of many screenshots
             except ValueError:
                 raw = b""
             if path not in ("/api/sample", "/api/charge", "/api/settings", "/api/shot-delete") or self.headers.get("X-Dashboard") != "1":
@@ -206,17 +244,23 @@ def make_handler(data_dir, places=None, tiles=None):
                 body = {}
             if not isinstance(body, dict):
                 body = {}
-            if path == "/api/shot-delete":
-                name = body.get("name")
-                if not isinstance(name, str) or not SHOT_NAME.match(name):
-                    self._send(400, "text/plain", b"name: a screenshot's file name\n")
+            if path == "/api/shot-delete":               # {"name": one} or {"names": [several]}; nothing is deleted when any name is not a screenshot's
+                one = "names" not in body
+                names = shot_names([body.get("name")] if one else body.get("names"))
+                if names is None:
+                    self._send(400, "text/plain", b"name: a screenshot's file name, or names: a list of them\n")
                     return
-                try:
-                    os.remove(os.path.join(data_dir, "screenshot", name))
-                except OSError:
+                deleted, missing = [], []
+                for n in names:
+                    try:
+                        os.remove(os.path.join(data_dir, "screenshot", n))
+                        deleted.append(n)
+                    except OSError:
+                        missing.append(n)
+                if one and missing:
                     self._send(404, "text/plain", b"no such screenshot\n")
                     return
-                self._send(200, "application/json", b'{"ok": true}')
+                self._send(200, "application/json", json.dumps({"ok": True, "deleted": deleted, "missing": missing}).encode())
                 return
             if path != "/api/sample":
                 self._edit(path, body)

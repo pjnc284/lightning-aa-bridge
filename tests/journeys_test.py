@@ -385,6 +385,27 @@ class Sample(unittest.TestCase):
                 self.assertEqual(code("/api/shot-delete", {"name": "shot-20261227-161604.png"})[0], 404)
                 self.assertTrue(os.path.exists(os.path.join(d, "secret.txt")))
                 self.assertEqual(len(json.load(urllib.request.urlopen(url + "/api/shots", timeout=10))), 2)
+                # several at once: a zip to download, and a delete of a list
+                import io, zipfile
+                st, body, ct = code("/api/shots.zip?names=shot-20261228-090000.png,shot-20261228-090000-2.png,shot-20261227-161604.png")
+                self.assertEqual((st, ct), (200, "application/zip"))
+                z = zipfile.ZipFile(io.BytesIO(body))
+                self.assertEqual(sorted(z.namelist()), ["shot-20261228-090000-2.png", "shot-20261228-090000.png"])   # the deleted one is left out
+                self.assertEqual(z.read("shot-20261228-090000.png"), png)
+                with urllib.request.urlopen(url + "/api/shots.zip?names=shot-20261228-090000.png", timeout=10) as r:
+                    self.assertEqual(r.headers.get("Content-Disposition"), 'attachment; filename="screenshots-20261228.zip"')
+                self.assertEqual(code("/api/shots.zip?names=shot-20261228-090000.png,../secret.txt")[0], 400)
+                self.assertEqual(code("/api/shots.zip?names=")[0], 400)
+                self.assertEqual(code("/api/shots.zip?names=shot-20261227-161604.png")[0], 404)
+                both = ["shot-20261228-090000.png", "shot-20261228-090000-2.png"]
+                self.assertEqual(code("/api/shot-delete", {"names": both}, header=False)[0], 403)
+                self.assertEqual(code("/api/shot-delete", {"names": both + ["notes.txt"]})[0], 400)       # one bad name: none deleted
+                self.assertEqual(code("/api/shot-delete", {"names": []})[0], 400)
+                self.assertEqual(len(json.load(urllib.request.urlopen(url + "/api/shots", timeout=10))), 2)
+                st, body, _ = code("/api/shot-delete", {"names": both + ["shot-20261227-161604.png"]})
+                self.assertEqual((st, json.loads(body)), (200, {"ok": True, "deleted": both, "missing": ["shot-20261227-161604.png"]}))
+                self.assertEqual(json.load(urllib.request.urlopen(url + "/api/shots", timeout=10)), [])
+                self.assertTrue(os.path.exists(os.path.join(d, "screenshot", "notes.txt")))
             finally:
                 srv.shutdown()
 

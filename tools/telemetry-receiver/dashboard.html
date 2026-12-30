@@ -169,7 +169,18 @@ tr.detail td>.cin{max-width:1250px}
 .shot figcaption{display:flex;align-items:center;gap:8px;padding:6px 2px 0;font-size:13px;font-variant-numeric:tabular-nums}
 .shot figcaption .sp{flex:1}
 .shot button{font-size:12.5px;padding:2px 8px}
-h3.day{font-size:14px;font-weight:620;margin:4px 0 0}
+h3.day{font-size:14px;font-weight:620;margin:4px 0 0;display:flex;align-items:center;gap:10px}
+h3.day button{font-size:12px;font-weight:400;padding:1px 8px}
+.shot.sel{border-color:var(--series-1);box-shadow:0 0 0 2px var(--series-1)}
+.shot figcaption label{display:inline-flex;align-items:center;cursor:pointer}
+.shot figcaption input[type=checkbox],.selbar input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--series-1);cursor:pointer}
+.selbar{position:sticky;top:57px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 12px;margin:0 0 10px;
+  background:color-mix(in srgb,var(--surface-1) 92%,transparent);backdrop-filter:blur(8px);border:1px solid var(--border);border-radius:12px;font-size:13px}
+.selbar label{display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+.selbar .sp{flex:1}
+.selbar button{font-size:12.5px;padding:3px 10px}
+.selbar button.del:not(:disabled){color:var(--critical);border-color:color-mix(in srgb,var(--critical) 55%,var(--border))}
+.selbar button:disabled{opacity:.45;cursor:default}
 .pform{display:flex;flex-wrap:wrap;gap:14px 18px;align-items:flex-end}
 .fld{display:flex;flex-direction:column;gap:5px}
 .fld .fl{font-size:12px;font-weight:620;color:var(--text-secondary)}
@@ -799,17 +810,40 @@ function shotsView(L){
   if(!L.length){main.innerHTML='<div class="card empty">No screenshots yet. Tap the camera button on the menu at the right edge of the truck\'s screen; the picture is uploaded with the trips the next time the Pi is on your home Wi-Fi.</div>';return}
   const day=w=>new Date(w.slice(0,10)+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
   const time=w=>new Date(w.replace(' ','T')).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'});
-  let h='',cur='';
+  // pick any number (a box on each, a day's at its heading, shift-click for a run) to download together as one zip or to delete
+  let h=`<div class="selbar" role="toolbar" aria-label="Selected screenshots"><label><input type="checkbox" id="selall"> All</label><span id="selnum" class="muted" aria-live="polite"></span><span class="sp"></span>
+    <button type="button" id="selclr">Clear</button><button type="button" id="seldl">Download</button><button type="button" id="seldel" class="del">Delete</button></div>`,cur='';
   for(const x of L){const d=x.when.slice(0,10);
-    if(d!==cur){if(cur)h+='</div>';h+=`<h3 class="day">${esc(day(x.when))}</h3><div class="shots">`;cur=d}
+    if(d!==cur){if(cur)h+='</div>';h+=`<h3 class="day">${esc(day(x.when))}<button type="button" data-day="${esc(d)}">Select day</button></h3><div class="shots">`;cur=d}
     const u='shots/'+encodeURIComponent(x.name);
-    h+=`<figure class="shot"><a href="${u}" target="_blank" rel="noopener" title="Open full size"><img src="${u}" loading="lazy" alt="The truck's screen at ${esc(time(x.when))}"></a>
-      <figcaption><b>${esc(time(x.when))}</b><span class="muted">${x.bytes>=1048576?fmt(x.bytes/1048576,1)+' MB':fmt(x.bytes/1024,0)+' KB'}</span><span class="sp"></span><a href="${u}" download="${esc(x.name)}">Download</a><button type="button" data-del="${esc(x.name)}">Delete</button></figcaption></figure>`}
+    h+=`<figure class="shot" data-name="${esc(x.name)}"><a href="${u}" target="_blank" rel="noopener" title="Open full size"><img src="${u}" loading="lazy" alt="The truck's screen at ${esc(time(x.when))}"></a>
+      <figcaption><label title="Select"><input type="checkbox" data-pick="${esc(x.name)}" aria-label="Select the screenshot at ${esc(time(x.when))}"></label><b>${esc(time(x.when))}</b><span class="muted">${x.bytes>=1048576?fmt(x.bytes/1048576,1)+' MB':fmt(x.bytes/1024,0)+' KB'}</span><span class="sp"></span><a href="${u}" download="${esc(x.name)}">Download</a><button type="button" data-del="${esc(x.name)}">Delete</button></figcaption></figure>`}
   main.innerHTML=h+'</div>';
-  main.querySelectorAll('button[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this screenshot? It is removed from the data folder.'))return;
-    const r=await fetch('api/shot-delete',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({name:b.dataset.del})});
+  const sel=new Set(),boxes=[...main.querySelectorAll('input[data-pick]')],size=n=>L.filter(x=>n.has(x.name)).reduce((a,x)=>a+x.bytes,0);
+  const mb=b=>b>=1048576?fmt(b/1048576,1)+' MB':fmt(b/1024,0)+' KB';
+  const sync=()=>{for(const b of boxes){const on=sel.has(b.dataset.pick);b.checked=on;b.closest('.shot').classList.toggle('sel',on)}
+    const n=sel.size,all=$('#selall');all.checked=n===L.length;all.indeterminate=n>0&&n<L.length;
+    $('#selnum').textContent=n?`${plural(n,'screenshot')} selected · ${mb(size(sel))}`:'None selected';
+    for(const id of ['#selclr','#seldl','#seldel'])$(id).disabled=!n;
+    $('#seldl').textContent=n>1?`Download ${n} (zip)`:'Download';$('#seldel').textContent=n>1?`Delete ${n}`:'Delete';
+    main.querySelectorAll('button[data-day]').forEach(b=>{const ns=L.filter(x=>x.when.startsWith(b.dataset.day)).map(x=>x.name),every=ns.every(n=>sel.has(n));
+      b.textContent=every?'Clear day':'Select day';b.onclick=()=>{ns.forEach(n=>every?sel.delete(n):sel.add(n));sync()}})};
+  let last=-1;
+  boxes.forEach((b,i)=>b.onclick=e=>{const on=b.checked;
+    if(e.shiftKey&&last>=0){const [a,z]=i<last?[i,last]:[last,i];for(let k=a;k<=z;k++)on?sel.add(boxes[k].dataset.pick):sel.delete(boxes[k].dataset.pick)}
+    else on?sel.add(b.dataset.pick):sel.delete(b.dataset.pick);last=i;sync()});
+  $('#selall').onchange=e=>{if(e.target.checked)L.forEach(x=>sel.add(x.name));else sel.clear();sync()};
+  $('#selclr').onclick=()=>{sel.clear();sync()};
+  $('#seldl').onclick=()=>{const ns=L.filter(x=>sel.has(x.name)).map(x=>x.name);if(!ns.length)return;
+    const a=document.createElement('a');a.href=ns.length===1?'shots/'+encodeURIComponent(ns[0]):'api/shots.zip?names='+ns.map(encodeURIComponent).join(',');a.download=ns.length===1?ns[0]:'';
+    document.body.append(a);a.click();a.remove()};
+  const del=async ns=>{if(!confirm(ns.length===1?'Delete this screenshot? It is removed from the data folder.':`Delete ${ns.length} screenshots? They are removed from the data folder.`))return;
+    const r=await fetch('api/shot-delete',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({names:ns})});
     if(!r.ok){alert('Could not delete: '+(await r.text()));return}
-    shotsView(L.filter(x=>x.name!==b.dataset.del))})}
+    const gone=new Set(ns);shotsView(L.filter(x=>!gone.has(x.name)))};
+  $('#seldel').onclick=()=>{const ns=L.filter(x=>sel.has(x.name)).map(x=>x.name);if(ns.length)del(ns)};
+  main.querySelectorAll('button[data-del]').forEach(b=>b.onclick=()=>del([b.dataset.del]));
+  sync()}
 function showCount(n){const c=$('#shotn');c.hidden=!n;c.textContent=n}
 async function shotCount(){try{showCount((await (await fetch('api/shots',{cache:'no-store'})).json()).length)}catch(e){}}
 
