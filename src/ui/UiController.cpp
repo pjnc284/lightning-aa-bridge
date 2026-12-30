@@ -210,7 +210,12 @@ static std::string tripWhen(const trip::Record& r) {
     return r.seq > 0 ? "#" + std::to_string((long long)r.seq) : std::string("this drive");
 }
 static std::string fmtd(const char* f, double x) { char b[48]; snprintf(b, sizeof b, f, x); return b; }
-static std::string effText(const trip::Record& r) { const double e = r.mi_per_kwh(); return e > 0 ? fmtd("%.1f", e) + " mi/kWh" : std::string("\xe2\x80\x94 mi/kWh"); }
+// efficiency in the unit picked in Settings > Efficiency (Prefs::eff_unit): wh = Wh/mi, else mi/kWh. mpk is mi/kWh, > 0.
+static const char* effUnit(bool wh) { return wh ? "Wh/mi" : "mi/kWh"; }
+static std::string effNum(double mpk, bool wh) { return wh ? fmtd("%.0f", 1000.0 / mpk) : fmtd("%.1f", mpk); }
+static std::string effStr(double mpk, bool wh) { return effNum(mpk, wh) + " " + effUnit(wh); }
+static double tconv(double c, bool tc) { return tc ? c : c * 9 / 5 + 32; }   // a stored °C reading in the unit picked in Settings > Temperature
+static std::string effText(const trip::Record& r, bool wh) { const double e = r.mi_per_kwh(); return e > 0 ? effStr(e, wh) : "\xe2\x80\x94 " + std::string(effUnit(wh)); }
 static std::string flagsText(unsigned f) {
     std::string o; auto add = [&](const char* s) { o += (o.empty() ? "" : ", ") + std::string(s); };
     if (f & trip::F_SIGN_SUSPECT) add("energy sign unverified"); if (f & trip::F_DIST_MISMATCH) add("distance differs from the odometer");
@@ -234,8 +239,10 @@ void UiController::fillEnergyLocked(Model& m) const {
     auto f1 = [](double v) { char b[32]; snprintf(b, sizeof b, "%.1f", v); return std::string(b); };
     auto f0 = [](double v) { char b[32]; snprintf(b, sizeof b, "%.0f", v); return std::string(b); };
     auto f2 = [](double v) { char b[32]; snprintf(b, sizeof b, "%.2f", v); return std::string(b); };
-    auto degF = [](double c) { return c * 9.0 / 5.0 + 32.0; };
+    const bool tc = prefs_.temp_c; const char* degU = tc ? "\xc2\xb0" "C" : "\xc2\xb0" "F";   // Settings > Temperature
+    auto degF = [tc](double c) { return tc ? c : c * 9.0 / 5.0 + 32.0; };   // in the unit picked (the name is older than the setting)
     const bool pre = s.preconditioning();
+    const bool wh = prefs_.eff_unit == 1;                                // Settings > Efficiency
     auto row = [&](const char* label, const obd::Field& f, int max_age_ms, std::string val, const char* unit, int level = 0) {
         Model::EnergyRow r; r.label = label; r.unit = unit; r.level = f.fresh(now, max_age_ms) ? level : -1; r.value = val; m.energy_rows.push_back(r); };
     // Which content: the full page shows the selected tab; the compact window/split pane has no tabs and follows the plug (charging when plugged, else energy).
@@ -258,14 +265,14 @@ void UiController::fillEnergyLocked(Model& m) const {
         const bool kwh_ok = s.energy_kwh.fresh(now, 20000);
         if (kwh_ok) m.energy_sub_b = f1(s.energy_kwh.v) + " kWh remaining";
         bool live = false; const double mpk = tripAvgLocked(&live);
-        if (mpk > 0 && kwh_ok) { Model::EnergyRow r; r.label = live ? "Range at this trip's average" : "Range at last trip's average"; r.value = f0(s.energy_kwh.v * mpk); r.unit = "mi   " + f1(mpk) + " mi/kWh"; m.energy_rows.push_back(r); }
-        if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && kwh_ok) { Model::EnergyRow r; r.label = "Range at 15 mi average"; r.value = f0(s.energy_kwh.v * 1000.0 / cons_.avg15); r.unit = "mi   " + f1(1000.0 / cons_.avg15) + " mi/kWh"; m.energy_rows.push_back(r); }
+        if (mpk > 0 && kwh_ok) { Model::EnergyRow r; r.label = live ? "Range at this trip's average" : "Range at last trip's average"; r.value = f0(s.energy_kwh.v * mpk); r.unit = "mi   " + effStr(mpk, wh); m.energy_rows.push_back(r); }
+        if (!std::isnan(cons_.avg15) && cons_.avg15 > 50 && kwh_ok) { Model::EnergyRow r; r.label = "Range at 15 mi average"; r.value = f0(s.energy_kwh.v * 1000.0 / cons_.avg15); r.unit = "mi   " + effStr(1000.0 / cons_.avg15, wh); m.energy_rows.push_back(r); }
         for (const auto& c : trip_view_.recent) if (c.kind == trip::Record::CHARGE && c.session < 0.5) {   // the newest finished charge (not a plugged-in conditioning session)
             Model::EnergyRow r; r.label = "Last charge"; r.value = tripWhen(c); m.energy_rows.push_back(r);
             Model::EnergyRow r2; r2.label = "   added"; r2.value = "+" + f1(c.kwh_pack); r2.unit = "kWh   " + chargeKind(c) + f0(c.soc_start) + " \xe2\x86\x92 " + f0(c.soc_end) + "%"; m.energy_rows.push_back(r2);
             break;
         }
-        row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F");
+        row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), degU);
         row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v), "V", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
         row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
         m.energy_link = obdLinkLocked(s);                                  // the tile already says "Not plugged in" / "No data"
@@ -355,19 +362,19 @@ void UiController::fillEnergyLocked(Model& m) const {
         if (dc) row("Pack allows", s.chg_power_limit_kw, 30000, f1(s.chg_power_limit_kw.v), "kW");   // the pack's DC fast-charge limit: meaningless on AC (201 kW against a 19 kW charger)
         { bool live = false; double mpk = tripAvgLocked(&live); if (mpk <= 0 && !std::isnan(cons_.avg15) && cons_.avg15 > 50) mpk = 1000.0 / cons_.avg15;
           if (chg && kw > 0.5 && mpk > 0) { Model::EnergyRow r; r.label = "Range added"; r.value = "+" + f0(kw * mpk); r.unit = "mi per hour"; m.energy_rows.push_back(r); } }
-        row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
+        row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), degU);
         { const bool cells = s.mod_v_min.fresh(now, 40000) && s.mod_v_avg.fresh(now, 40000);
           row("Cells min / avg", s.mod_v_min, 40000, f2(s.mod_v_min.v) + " / " + f2(s.mod_v_avg.v), cells ? ("V   \xce\x94 " + f0((s.mod_v_avg.v - s.mod_v_min.v) * 1000.0) + " mV").c_str() : "V"); }
         row("Module SOC spread", s.soc_spread, 240000, f2(s.soc_spread.v), "%");
         if (dc) row("DC fast charge", s.dc_status, 30000, "status " + f0(s.dc_status.v), "", 1);
         else row("Charger max", s.chg_out_kw_max, 120000, f1(s.chg_out_kw_max.v), "kW");
-        row("Coupler temp", dc ? s.coupler_dc1_c : s.coupler_ac_c, 60000, f0(degF(dc ? s.coupler_dc1_c.v : s.coupler_ac_c.v)), "\xc2\xb0" "F");
-        row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
+        row("Coupler temp", dc ? s.coupler_dc1_c : s.coupler_ac_c, 60000, f0(degF(dc ? s.coupler_dc1_c.v : s.coupler_ac_c.v)), degU);
+        row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), degU, pre ? 1 : 0);
         thermalRowLocked(m, s, now, false);
-        row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
+        row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), degU);
         row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v) + " V  " + (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v) + " A", "", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
         row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
-        row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
+        row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), degU);
         m.energy_link = obdLinkLocked(s);
         return;
     }
@@ -379,8 +386,8 @@ void UiController::fillEnergyLocked(Model& m) const {
     bool trip_live = false; const double trip_mpk = tripAvgLocked(&trip_live);
     const bool have15 = !std::isnan(cons_.avg15) && cons_.avg15 > 50;
     m.energy_big_b_label = "Range";
-    if (have15 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) + " mi"; m.energy_sub_b = "at " + f1(1000.0 / cons_.avg15) + " mi/kWh, last 15 mi"; }
-    else if (trip_mpk > 0 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * trip_mpk) + " mi"; m.energy_sub_b = "at " + f1(trip_mpk) + " mi/kWh, " + (trip_live ? "this trip" : "last trip"); }
+    if (have15 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) + " mi"; m.energy_sub_b = "at " + effStr(1000.0 / cons_.avg15, wh) + ", last 15 mi"; }
+    else if (trip_mpk > 0 && kwh_ok) { m.energy_big_b = f0(s.energy_kwh.v * trip_mpk) + " mi"; m.energy_sub_b = "at " + effStr(trip_mpk, wh) + ", " + (trip_live ? "this trip" : "last trip"); }
     else { m.energy_big_b = dash; m.energy_sub_b = kwh_ok ? "after a few miles" : ""; }   // short: the tile is ~22 characters wide in the 15.5" screen's 1042-wide window
     const bool cells = s.mod_v_min.fresh(now, 40000) && s.mod_v_avg.fresh(now, 40000);
     const double dmv = (s.mod_v_avg.v - s.mod_v_min.v) * 1000.0;
@@ -396,6 +403,7 @@ void UiController::fillEnergyLocked(Model& m) const {
         const size_t from = cons_.bars.size() > 30 ? cons_.bars.size() - 30 : 0;
         for (size_t i = from; i < cons_.bars.size(); ++i) m.efficiency_bars.push_back(std::isfinite(cons_.bars[i]) ? cons_.bars[i] : 0.f);
         m.efficiency_avg = have15 ? cons_.avg15 : 0;
+        m.eff_whmi = wh;
         if (veh_have_ && veh_.gear.fresh(nowMs(), 60000)) { const int g = veh_.gear.v; m.energy_gear = g == 101 ? "P" : g == 102 ? "R" : g == 100 ? "D" : "N"; }
         m.energy_brake = veh_have_ && veh_.parking_brake.fresh(nowMs(), 60000) && veh_.parking_brake.v;
     }
@@ -407,12 +415,12 @@ void UiController::fillEnergyLocked(Model& m) const {
         if (heaterOn(s, now)) slotRow("Heater", Model::SLOT_HEATER, true, f1(std::max(0.0, s.heater_kw.v)), "kW", 4, true);
         if (acOn(s, now)) slotRow("A/C", Model::SLOT_AC, true, f1(s.ac_kw(now)), "kW", 1, true);
         const trip::Record& ct = trip_view_.cur_trip; const bool tp = s.t_pack.fresh(now, 40000), from = trip_view_.trip_open && ct.t_pack_start_c > -900;
-        slotRow("Pack temp, trip", Model::SLOT_PACK_TRIP, tp, from ? f0(degF(ct.t_pack_start_c)) + " \xe2\x86\x92 " + f0(degF(s.t_pack.v)) : f0(degF(s.t_pack.v)), "\xc2\xb0" "F", 0, true);
+        slotRow("Pack temp, trip", Model::SLOT_PACK_TRIP, tp, from ? f0(degF(ct.t_pack_start_c)) + " \xe2\x86\x92 " + f0(degF(s.t_pack.v)) : f0(degF(s.t_pack.v)), degU, 0, true);
     }
-    slotRow("mi/kWh, last 30 s", Model::SLOT_INST, cons_.have, std::isnan(cons_.inst) ? dash : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : f1(1000.0 / cons_.inst), "", std::isnan(cons_.inst) ? -1 : cons_.inst < 0 ? 1 : 0);   // a dash while stopped
+    slotRow(wh ? "Wh/mi, last 30 s" : "mi/kWh, last 30 s", Model::SLOT_INST, cons_.have, std::isnan(cons_.inst) ? dash : cons_.inst < 0 ? "regen" : cons_.inst == 0 ? "0" : effNum(1000.0 / cons_.inst, wh), "", std::isnan(cons_.inst) ? -1 : cons_.inst < 0 ? 1 : 0);   // a dash while stopped
     // the critical rows, most important first
-    slotRow("Range at 15 mi average", Model::SLOT_RANGE15, have15 && kwh_ok, have15 && kwh_ok ? f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) : "", have15 ? ("mi   " + f1(1000.0 / cons_.avg15) + " mi/kWh").c_str() : "mi", 0, true);   // the Range tile says it on the full page
-    slotRow(trip_live ? "Range at this trip's average" : "Range at last trip's average", Model::SLOT_RANGE_TRIP, trip_mpk > 0 && kwh_ok, f0(s.energy_kwh.v * trip_mpk), trip_mpk > 0 ? ("mi   " + f1(trip_mpk) + " mi/kWh").c_str() : "mi");
+    slotRow("Range at 15 mi average", Model::SLOT_RANGE15, have15 && kwh_ok, have15 && kwh_ok ? f0(s.energy_kwh.v * (1000.0 / cons_.avg15)) : "", have15 ? ("mi   " + effStr(1000.0 / cons_.avg15, wh)).c_str() : "mi", 0, true);   // the Range tile says it on the full page
+    slotRow(trip_live ? "Range at this trip's average" : "Range at last trip's average", Model::SLOT_RANGE_TRIP, trip_mpk > 0 && kwh_ok, f0(s.energy_kwh.v * trip_mpk), trip_mpk > 0 ? ("mi   " + effStr(trip_mpk, wh)).c_str() : "mi");
     slotRow("Energy remaining", Model::SLOT_KWH, kwh_ok, f1(s.energy_kwh.v), "kWh", 0, true);
     if (!pane) {                                                         // the full Drive tab: the graph, then this trip's range and the thermal mode; the battery's own readings are on the Battery tab
         thermalRowLocked(m, s, now, true);
@@ -429,7 +437,7 @@ void UiController::fillEnergyLocked(Model& m) const {
     slotRow("Cell avg", Model::SLOT_CELL_AVG, cells, f2(s.mod_v_avg.v), "V", 0, true);
     slotRow("Cells \xce\x94", Model::SLOT_CELL_DELTA, cells, f0(dmv), "mV", 0, true);
     slotRow("Module SOC spread", Model::SLOT_SPREAD, s.soc_spread.fresh(now, 240000), f2(s.soc_spread.v), "%");
-    auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = "mi/kWh"; r.value = std::isnan(a) ? "" : a > 0 ? f1(1000.0 / a) : a < 0 ? "regen" : "-"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
+    auto avgRow = [&](const char* label, double a, int slot) { Model::EnergyRow r; r.label = label; r.slot = slot; r.unit = effUnit(wh); r.value = std::isnan(a) ? "" : a > 0 ? effNum(1000.0 / a, wh) : a < 0 ? "regen" : "-"; r.level = std::isnan(a) ? -1 : 0; m.energy_rows.push_back(r); };
     avgRow("Average, last 5 mi", cons_.avg5, Model::SLOT_AVG5); avgRow("Average, last 15 mi", cons_.avg15, Model::SLOT_AVG15); avgRow("Average, last 30 mi", cons_.avg30, Model::SLOT_AVG30);
     // The truck itself (full page only: the compact pane has no room): what the Android Auto sensor channel reports. The Sync 4 sends no lamp, door or brake-pedal
     // data, so only gear, parking brake and the charge port are drawn. Stale values are left out, not shown as dashes: every row here is a bonus over the OBD rows.
@@ -447,23 +455,23 @@ void UiController::fillEnergyLocked(Model& m) const {
     }
     // rows
     row("Battery (actual)", s.soc_hvb, 20000, f1(s.soc_hvb.v), "%", 3);   // the pack's own SOC (4801): not the dash's scale
-    row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
+    row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), degU, pre ? 1 : 0);
     row("Preconditioning", s.chg_state, 20000, pre ? std::string("ON") : "off", "", pre ? 1 : 0);
     thermalRowLocked(m, s, now, false);
     row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v), "V", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
     row("12 V current", s.lv_a, 20000, (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v), "A");
     row("12 V charge", s.lv_soc, 20000, f0(s.lv_soc.v), "%", s.lv_soc.fresh(now, 20000) && s.lv_soc.v < 60 ? 2 : 0);
     row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
-    row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
-    row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
+    row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), degU);
+    row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), degU);
     row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", s.heater_kw.v > 0.05 ? 1 : 0);
     row("A/C compressor", s.comp_a, 15000, acOn(s, now) ? "about " + f1(s.ac_kw(now)) + " kW" : std::string("off"), "", acOn(s, now) ? 1 : 0);
     row("Pack current", s.pack_a, 5000, f0(s.pack_a.v), "A");
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
     row("Lifetime throughput", s.throughput_ah, 7200000, f0(s.throughput_ah.v), "Ah");
-    row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), "\xc2\xb0" "F");
+    row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), degU);
     row("12 V age", s.lv_age_h, 7200000, f0(s.lv_age_h.v / 24.0), "days");
-    row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
+    row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), degU);
     row("Odometer", s.odo_km, 40000, f0(s.odo_km.v * 0.621371), "mi");
     row("Speed source", s.speed_mps, 3000, s.speed_from_obd ? std::string("OBD") : "vehicle link", "");
     if (!pane && veh_have_) {                                                  // GPS from the truck, last: the least useful rows
@@ -483,7 +491,8 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     auto f0 = [](double v) { char b[32]; snprintf(b, sizeof b, "%.0f", v); return std::string(b); };
     auto f2 = [](double v) { char b[32]; snprintf(b, sizeof b, "%.2f", v); return std::string(b); };
     auto f3 = [](double v) { char b[32]; snprintf(b, sizeof b, "%.3f", v); return std::string(b); };
-    auto degF = [](double c) { return c * 9.0 / 5.0 + 32.0; };
+    const bool tc = prefs_.temp_c; const char* degU = tc ? "\xc2\xb0" "C" : "\xc2\xb0" "F";   // Settings > Temperature
+    auto degF = [tc](double c) { return tc ? c : c * 9.0 / 5.0 + 32.0; };   // in the unit picked (the name is older than the setting)
     auto row = [&](const char* label, const obd::Field& f, int max_age_ms, std::string val, const char* unit, int level = 0) {
         Model::EnergyRow r; r.label = label; r.unit = unit; r.level = f.fresh(now, max_age_ms) ? level : -1; r.value = val; m.energy_rows.push_back(r); };
     const std::string dash = "\xe2\x80\x94";
@@ -498,18 +507,18 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     if (cells) m.energy_sub_b2 = "cell avg " + f2(s.mod_v_avg.v) + " V  \xce\x94 " + f0((s.mod_v_avg.v - s.mod_v_min.v) * 1000.0) + " mV";
     row("Cells min / avg", s.mod_v_min, 40000, f3(s.mod_v_min.v) + " / " + f3(s.mod_v_avg.v), cells ? ("V   \xce\x94 " + f0((s.mod_v_avg.v - s.mod_v_min.v) * 1000.0) + " mV").c_str() : "V");
     row("Module SOC spread", s.soc_spread, 240000, f2(s.soc_spread.v), "%", s.soc_spread.fresh(now, 240000) && s.soc_spread.v > 2.0 ? 2 : 0);
-    row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), "\xc2\xb0" "F", pre ? 1 : 0);
-    row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), "\xc2\xb0" "F");
+    row("Pack temperature", s.t_pack, 40000, f0(degF(s.t_pack.v)), degU, pre ? 1 : 0);
+    row("Pack min / max", s.t_min, 40000, f0(degF(s.t_min.v)) + " / " + f0(degF(s.t_max.v)), degU);
     thermalRowLocked(m, s, now, false);
     row("Heater", s.heater_kw, 20000, obd::heaterModeName((int)s.heater_mode.v) + std::string(s.heater_kw.v > 0.05 ? "  " + f1(s.heater_kw.v) + " kW" : ""), "", heaterOn(s, now) ? 4 : 0);   // red while it runs (battery or cabin heat)
     row("A/C compressor", s.comp_a, 15000, acOn(s, now) ? "about " + f1(s.ac_kw(now)) + " kW" : std::string("off"), "", acOn(s, now) ? 1 : 0);
-    row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), "\xc2\xb0" "F");
+    row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), degU);
     row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
     row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v) + " V  " + (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v) + " A", "", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
     row("12 V charge", s.lv_soc, 20000, f0(s.lv_soc.v), "%", s.lv_soc.fresh(now, 20000) && s.lv_soc.v < 60 ? 2 : 0);
-    row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), "\xc2\xb0" "F");
-    row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), "\xc2\xb0" "F");
+    row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), degU);
+    row("Outside / cabin", s.t_ext, 120000, f0(degF(s.t_ext.v)) + " / " + f0(degF(s.t_int.v)), degU);
     row("Lifetime throughput", s.throughput_ah, 7200000, f0(s.throughput_ah.v), "Ah");
     row("12 V age", s.lv_age_h, 7200000, f0(s.lv_age_h.v / 24.0), "days");
     row("Odometer", s.odo_km, 40000, f0(s.odo_km.v * 0.621371), "mi");
@@ -754,11 +763,13 @@ std::vector<trip::Record> UiController::tripItemsLocked() const {
 void UiController::fillTripsLocked(Model& m) const {
     const auto items = tripItemsLocked();
     const char* dash = "\xe2\x80\x94";
+    const bool wh = prefs_.eff_unit == 1;                                        // Settings > Efficiency: the tile in that unit, the other one under it
+    const bool tc = prefs_.temp_c; const char* degU = tc ? "\xc2\xb0" "C" : "\xc2\xb0" "F";   // Settings > Temperature
     // tiles: the live (or latest) trip's distance and efficiency
     const trip::Record* t = nullptr; for (const auto& r : items) if (r.kind == trip::Record::TRIP && !isCounter(r)) { t = &r; break; }
     // the two tiles say the same in the list and in a trip's detail: Distance (mi) and Efficiency (mi/kWh); only what trip they are about differs
     m.energy_big_a_label = std::string("Distance") + (t ? (t->end_reason == "in progress" ? "  (this trip)" : "  (last trip)") : ""); m.energy_big_a = t ? fmtd("%.1f", t->dist_km * 0.621371) + " mi" : dash;
-    m.energy_big_b_label = "Efficiency"; m.energy_big_b = (t && t->mi_per_kwh() > 0) ? fmtd("%.1f", t->mi_per_kwh()) + " mi/kWh" : std::string(dash);
+    m.energy_big_b_label = "Efficiency"; m.energy_big_b = (t && t->mi_per_kwh() > 0) ? effStr(t->mi_per_kwh(), wh) : std::string(dash);
     const size_t ncounters = trip_view_.counters ? 2 : 0;
     m.energy_link = !trip_view_.have ? "Trip log: starting" : std::to_string(items.size() - ncounters) + " records";
     { const std::string wf = wifiStatusLocked(); if (!wf.empty()) m.energy_link += "   \xc2\xb7   " + wf; }
@@ -777,9 +788,9 @@ void UiController::fillTripsLocked(Model& m) const {
             const trip::Record& r = *sel; const int ci = r.id == "@B" ? 1 : 0;
             m.trip_detail = true; m.trip_counter = ci;
             m.energy_big_a_label = std::string(ci == 0 ? "Trip A" : "Trip B") + "  distance"; m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi";
-            m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? fmtd("%.1f", r.mi_per_kwh()) + " mi/kWh" : std::string(dash);
+            m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? effStr(r.mi_per_kwh(), wh) : std::string(dash);
             if (r.start_wall_s > 1735689600) row("Since reset", sinceText(r)); else row("Reset", "never");
-            if (r.mi_per_kwh() > 0) m.energy_sub_b = fmtd("%.0f", 1000.0 / r.mi_per_kwh()) + " Wh/mi";
+            if (r.mi_per_kwh() > 0) m.energy_sub_b = effStr(r.mi_per_kwh(), !wh);
             row("Trips", std::to_string(trip_view_.counter_trips[ci]));
             row("Driving time", durText(r.duration_s()));
             row("Avg speed", r.duration_s() > 0 ? fmtd("%.0f", r.dist_km * 0.621371 / (r.duration_s() / 3600.0)) : std::string(dash), "mph");
@@ -796,27 +807,27 @@ void UiController::fillTripsLocked(Model& m) const {
             row("Started", tripWhen(r));
             { const std::string f = flagsText(r.flags); if (!f.empty()) row("Notes", f, "", 2); }      // right under the date: the last rows are the ones that go when the screen is short
             if (r.kind == trip::Record::TRIP) {
-                m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi"; m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? fmtd("%.1f", r.mi_per_kwh()) + " mi/kWh" : std::string(dash);
-                if (r.mi_per_kwh() > 0) m.energy_sub_b = fmtd("%.0f", 1000.0 / r.mi_per_kwh()) + " Wh/mi";
+                m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi"; m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? effStr(r.mi_per_kwh(), wh) : std::string(dash);
+                if (r.mi_per_kwh() > 0) m.energy_sub_b = effStr(r.mi_per_kwh(), !wh);
                 row("Driving time", durText(r.duration_s()));                               // the sum of the drives: a merged trip does not count the time parked in between
                 row("Avg / top speed", (r.duration_s() > 0 ? fmtd("%.0f", r.dist_km * 0.621371 / (r.duration_s() / 3600.0)) : std::string("-")) + " / " + fmtd("%.0f", r.max_kph * 0.621371), "mph");
                 row("Used / regen", fmtd("%.2f", r.kwh_out) + " / " + fmtd("%.2f", r.kwh_regen), "kWh");
                 row("Battery", fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end), "%");
                 if (r.kwh_rem_start >= 0) row("Remaining", fmtd("%.1f", r.kwh_rem_start) + " \xe2\x86\x92 " + fmtd("%.1f", r.kwh_rem_end), "kWh");
-                if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", r.t_ext_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_ext_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
-                if (r.t_max_start_c > -900) row("Pack max", fmtd("%.0f", r.t_max_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", (r.t_max_end_c > -900 ? r.t_max_end_c : r.t_max_start_c) * 9 / 5 + 32), "\xc2\xb0" "F");   // the warmest module, start and end
-                else if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", r.t_pack_max_c * 9 / 5 + 32), "\xc2\xb0" "F");                  // records from before: the highest pack reading
+                if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", tconv(r.t_ext_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_ext_end_c, tc)), degU);
+                if (r.t_max_start_c > -900) row("Pack max", fmtd("%.0f", tconv(r.t_max_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_max_end_c > -900 ? r.t_max_end_c : r.t_max_start_c, tc)), degU);   // the warmest module, start and end
+                else if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", tconv(r.t_pack_max_c, tc)), degU);                  // records from before: the highest pack reading
                 climateRows(r);                                                                                                            // only what ran
             } else if (cond) {
                 m.energy_big_a = r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) + " kWh" : std::string(dash); m.energy_big_b_label = "Pack temp";
-                m.energy_big_b = r.t_pack_start_c > -900 ? fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32) + "\xc2\xb0" "F" : std::string(dash);
+                m.energy_big_b = r.t_pack_start_c > -900 ? fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)) + degU : std::string(dash);
                 row("Duration", durText(r.duration_s()));
                 climateRows(r);
                 if (r.heat_s > 30) row("Battery heating", durText(r.heat_s));
                 if (r.cool_s > 30) row("Battery cooling", durText(r.cool_s));
                 row("Into the pack", fmtd("%.2f", r.kwh_pack), "kWh");
                 row("Battery", fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end), "%");
-                if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", r.t_ext_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_ext_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
+                if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", tconv(r.t_ext_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_ext_end_c, tc)), degU);
             } else {
                 m.energy_big_a = "+" + fmtd("%.1f", r.kwh_pack) + " kWh"; m.energy_big_b_label = "Battery"; m.energy_big_b = fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
                 row("Duration", durText(r.charge_s));
@@ -824,7 +835,7 @@ void UiController::fillTripsLocked(Model& m) const {
                 if (r.soc_target > 0) row("Target", fmtd("%.0f", r.soc_target), "%");
                 row("By pack counter", fmtd("%.1f", r.kwh_by_soc), "kWh");
                 if (r.evse_v_avg > 0) row("Charger", fmtd("%.0f", r.evse_v_avg) + " V, up to " + fmtd("%.0f", r.evse_a_max) + " A");
-                if (r.t_pack_start_c > -900) row("Pack temp", fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32), "\xc2\xb0" "F");
+                if (r.t_pack_start_c > -900) row("Pack temp", fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)), degU);
                 if (r.precond_s > 30) row("Preconditioning", durText(r.precond_s));
                 climateRows(r);
             }
@@ -860,13 +871,13 @@ void UiController::fillTripsLocked(Model& m) const {
         const trip::Record& r = items[i]; Model::TripRow tr; tr.kind = r.kind == trip::Record::CHARGE ? 1 : 0; const bool live = r.end_reason == "in progress";
         if (isCounter(r)) {
             tr.title = r.id == "@B" ? "Trip B" : "Trip A";
-            tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + (r.start_wall_s > 1735689600 ? "since " + sinceText(r) : std::string("never reset"));
+            tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r, wh) + "     " + (r.start_wall_s > 1735689600 ? "since " + sinceText(r) : std::string("never reset"));
             m.trip_rows.push_back(std::move(tr)); continue;
         }
         const bool cond = r.kind == trip::Record::CHARGE && r.session > 0.5;
         tr.title = std::string(r.kind == trip::Record::TRIP ? "Trip  " : cond ? "Conditioning  " : "Charge  ") + tripWhen(r);
-        if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
-        else if (cond) tr.summary = (r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) : std::string("-")) + " kWh from the station     " + durText(r.duration_s()) + (r.t_pack_start_c > -900 ? "     pack " + fmtd("%.0f", r.t_pack_start_c * 9 / 5 + 32) + " \xe2\x86\x92 " + fmtd("%.0f", r.t_pack_end_c * 9 / 5 + 32) + "\xc2\xb0" "F" : std::string());
+        if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r, wh) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
+        else if (cond) tr.summary = (r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) : std::string("-")) + " kWh from the station     " + durText(r.duration_s()) + (r.t_pack_start_c > -900 ? "     pack " + fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)) + degU : std::string());
         else tr.summary = "+" + fmtd("%.1f", r.kwh_pack) + " kWh     " + chargeKind(r) + "peak " + fmtd("%.0f", r.peak_kw) + " kW     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
         tr.level = live ? 1 : (r.flags & (trip::F_SIGN_SUSPECT | trip::F_DIST_MISMATCH)) ? 2 : 0;
         m.trip_rows.push_back(std::move(tr));
@@ -1697,6 +1708,8 @@ void UiController::applyIntentLocked(const Intent& it) {
     case Intent::SetCorner: prefs_.pip_corner = (Corner)it.i; cornerPos(prefs_.pip_corner, prefs_.pip_px, prefs_.pip_py); save = true; break;
     case Intent::SetSize: prefs_.pip_size = (PipSize)it.i; prefs_.pip_frac = pipWidthFraction(prefs_.pip_size); save = true; break;
     case Intent::SetSplitDrag: prefs_.split_drag = it.i == 1; save = true; std::cout << "[Ui] USER SET: split divider drag " << (it.i == 1 ? "ON" : "OFF") << " (Debug)" << std::endl; if (split_drag_ && !prefs_.split_drag) { split_drag_ = false; split_hold_ = false; } break;
+    case Intent::SetTempUnit: prefs_.temp_c = it.i == 1; save = true; std::cout << "[Ui] temperature unit: " << (it.i == 1 ? "C" : "F") << std::endl; break;
+    case Intent::SetEffUnit: prefs_.eff_unit = std::clamp(it.i, 0, 1); save = true; std::cout << "[Ui] efficiency unit: " << (it.i == 1 ? "Wh/mi" : "mi/kWh") << std::endl; break;
     case Intent::SetTheme: prefs_.theme = std::clamp(it.i, 0, 2); save = true; std::cout << "[Ui] appearance: " << (it.i == 0 ? "auto" : it.i == 1 ? "dark" : "light") << std::endl; break;
     case Intent::SetAutoCam: prefs_.auto_cam_reverse = it.i != 0; save = true; break;
     case Intent::ResetRoi: prefs_.roi = Roi(); zone_edit_ = false; save = true; break;
@@ -1894,6 +1907,8 @@ void UiController::commandLocked(const std::string& line, bool& save, bool& ok) 
                             else { try { double f = std::stod(a); prefs_.pip_frac = finiteOr(f, kPipMinFrac, kPipMaxFrac, prefs_.pip_frac); prefs_.pip_size = nearestPipSize(prefs_.pip_frac); ok = true; save = true; } catch (...) {} } }
     else if (c == "split") { try { double x = std::stod(a); prefs_.split_ratio = (std::isfinite(x) && x <= 0.0) ? 0.0 : finiteOr(x, kSplitMin, kSplitMax, prefs_.split_ratio); save = true; } catch (...) { ok = false; } }
     else if (c == "autocam") { prefs_.auto_cam_reverse = (a == "1"); save = true; }
+    else if (c == "temp") { if (a == "f") prefs_.temp_c = false; else if (a == "c") prefs_.temp_c = true; else ok = false; save = ok; }
+    else if (c == "eff") { if (a == "mpk") prefs_.eff_unit = 0; else if (a == "wh") prefs_.eff_unit = 1; else ok = false; save = ok; }
     else if (c == "theme") { if (a == "auto") prefs_.theme = 0; else if (a == "dark") prefs_.theme = 1; else if (a == "light") prefs_.theme = 2; else ok = false; save = ok; }
     else if (c == "roi") {
         if (a == "reset") prefs_.roi = Roi();
@@ -2074,6 +2089,8 @@ bool UiController::loadPrefs(const std::string& path, Prefs& p) {
             else if (k == "dbg_night") p.dbg_night = std::clamp(std::stoi(v), 0, 2);
             else if (k == "start_settings") p.start_settings = (v == "1");
             else if (k == "theme") p.theme = std::clamp(std::stoi(v), 0, 2);
+            else if (k == "temp_c") p.temp_c = v == "1";
+            else if (k == "eff_unit") p.eff_unit = std::clamp(std::stoi(v), 0, 1);
             else if (k == "split_drag") p.split_drag = v == "1";
             else if (k == "start_last") p.start_last = (v == "1");
             else if (k == "last_mode") parseMode(v, p.last_mode);
@@ -2100,7 +2117,7 @@ bool UiController::savePrefs(const std::string& path, const Prefs& p) {
         << "\npip_px=" << p.pip_px << "\npip_py=" << p.pip_py << "\npip_size=" << sizeName(p.pip_size) << "\npip_frac=" << p.pip_frac << "\nsplit_h=" << p.split_ratio << "\nauto_cam_reverse=" << (p.auto_cam_reverse ? 1 : 0)
         << "\nroi=" << p.roi.x << " " << p.roi.y << " " << p.roi.w << " " << p.roi.h
         << "\ndbg_gear=" << p.dbg_gear << "\ndbg_driving=" << p.dbg_driving << "\ndbg_night=" << p.dbg_night << "\nstart_settings=" << (p.start_settings ? 1 : 0) << "\nstart_last=" << (p.start_last ? 1 : 0) << "\nlast_mode=" << modeName(p.last_mode) << "\ncam_fill=" << (p.cam_fill ? 1 : 0) << "\ncam_mirror=" << (p.cam_mirror ? 1 : 0) << "\ncam_flip=" << (p.cam_flip ? 1 : 0)
-        << "\ncam_zoom=" << p.cam_zoom << "\ncam_center=" << p.cam_cx << " " << p.cam_cy << "\ntheme=" << p.theme << "\nsplit_drag=" << (p.split_drag ? 1 : 0) << "\n";
+        << "\ncam_zoom=" << p.cam_zoom << "\ncam_center=" << p.cam_cx << " " << p.cam_cy << "\ntheme=" << p.theme << "\neff_unit=" << p.eff_unit << "\ntemp_c=" << (p.temp_c ? 1 : 0) << "\nsplit_drag=" << (p.split_drag ? 1 : 0) << "\n";
       if (!p.obd_addr.empty()) f << "obd_addr=" << p.obd_addr << "\n";
       if (!p.cam_inset) f << "cam_inset=0\n";
       if (p.pane_content >= 0) f << "pane_content=" << p.pane_content << "\n";

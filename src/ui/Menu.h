@@ -40,6 +40,8 @@ enum Id : int {
     ID_DBG_RESTART = 130, ID_DBG_REBOOT, ID_DBG_SHUTDOWN,
     ID_DBG_SPLITDRAG_OFF = 135, ID_DBG_SPLITDRAG_ON,                   // Debug: experiment toggle for the draggable Split divider                                // restart the bridge service / reboot the Pi (two taps within 3 s)
     ID_THEME_AUTO = 140, ID_THEME_DARK, ID_THEME_LIGHT,                 // Settings: Appearance
+    ID_EFF_MPK = 144, ID_EFF_WHMI,                                      // Settings: efficiency units (mi/kWh, Wh/mi)
+    ID_TEMP_F = 146, ID_TEMP_C,                                         // Settings: temperature units
     ID_OBD_OPEN = 160, ID_OBD_SCAN, ID_OBD_FORGET,                      // Settings: OBD adapter page (Bluetooth pairing)
     ID_TRIP_ROW0 = 210, ID_TRIP_ROW5 = 215, ID_TRIP_PREV = 217, ID_TRIP_NEXT = 218, ID_TRIP_BACK = 219, ID_TRIP_RESET = 220, ID_TRIP_END = 221,   // Energy page > Trips tab: six list rows, paging, back from a detail, reset Trip A / B (two taps), End drive (two taps)
     ID_EROW_PREV = 222, ID_EROW_NEXT = 223,                             // Energy page (Drive / Charging): paging when its rows do not all fit (a narrow or short window)
@@ -107,6 +109,7 @@ struct Model {
     int truck_port = -1;                  // charge port: 0 empty, 1 plugged, 2 charging
     std::vector<float> efficiency_bars;           // Energy tab graph: Wh per mile, one value per half mile, the last 15 mi, oldest first (empty = no graph)
     double efficiency_avg = 0;                    // the graph's average line (Wh/mi, last 15 mi), 0 = none
+    bool eff_whmi = false;                        // Settings > Efficiency: the graph in Wh/mi (else mi/kWh); the values come in Wh/mi either way
     // Energy page > Trips tab. List mode: trip_rows (this page of the list, newest first, the live trip/charge on top) + paging. Detail mode: trip_detail with the stats
     // in energy_rows and, if the record has a GPS track, trip_track (lat, lon pairs, at most ~300) for the mini-map.
     struct TripRow { std::string title, summary; int kind = 0; int level = 0; };   // kind 0 trip, 1 charge; level 0 normal, 1 live (accent), 2 flagged (warm)
@@ -191,7 +194,7 @@ struct Model {
 
 struct Intent {
     enum Kind { None, SetMode, SetStart, SetStartSettings, SetStartLast, SetMain, SetCorner, SetSize, SetAutoCam, ResetRoi, SaveRoi, BeginZoneEdit, EndZoneEdit,
-                SetCamFill, SetCamMirror, SetCamFlip, ResetCamView, OpenDebug, SetDbgGear, SetDbgDriving, SetDbgNight, SetPrecond, SysRestart, SysReboot, SysShutdown, SetTheme, SetSplitDrag,
+                SetCamFill, SetCamMirror, SetCamFlip, ResetCamView, OpenDebug, SetDbgGear, SetDbgDriving, SetDbgNight, SetPrecond, SysRestart, SysReboot, SysShutdown, SetTheme, SetEffUnit, SetTempUnit, SetSplitDrag,
                 ForgetPhones, Screenshot, SetPane, PaneMin, DoorCancel, DoorToggle, DoorSkip, DoorDismiss, SetCamInset, CamMain, OpenRadio, MediaKey, RadioStep, PhoneSwitch, RadioToggle, RadioNearby, RadioPlayRow, RadioPage, SetEnergyTab, SetTripPage, OpenTrip, TripBack, ResetTripCounter, EndTrip, OpenObdPair, CloseObdPair, ObdScan, ObdPick, ObdForget,
                 OpenWifi, CloseWifi, WifiScan, WifiPick, WifiForget, WifiKeyCancel, WifiType, WifiBksp, WifiShift, WifiSym, WifiShow, WifiGo } kind = None;
     int i = 0;                            // mode / corner / size enum value, or bool; WifiType: the character

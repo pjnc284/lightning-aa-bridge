@@ -65,6 +65,8 @@ struct Prefs {
     Mode last_mode = Mode::FullCam;      // updated on every mode change
     bool start_settings = false;         // "Always start on: Settings" (start_mode is then ignored at boot; no longer offered in the UI, kept for old prefs files / the FIFO)
     int theme = 0;                       // 0 Auto (follows the night mode the phone is told), 1 Dark, 2 Light
+    bool temp_c = false;                 // temperatures in °C (else °F) on the Energy page's tabs
+    int eff_unit = 0;                    // efficiency on the Drive graph, the range / average rows and the Trips tab: 0 mi/kWh, 1 Wh/mi
     bool split_drag = false;             // Debug: the Split divider can be dragged (experiment; config split_drag also turns it on)
     // camera view (the full-screen camera bar; applies in every layout, persisted)
     bool cam_fill = false;               // full-screen camera: Fit (whole picture, letterboxed) or Fill (crop to the window)

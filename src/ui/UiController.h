@@ -17,6 +17,8 @@
 //   camfill 0|1 | mirror 0|1 | flip 0|1 | zoom 1..4 | zoomreset   camera view (saved)
 //   start settings             "always start on Settings"
 //   theme auto|dark|light      appearance (saved)
+//   temp f|c                   temperatures in °F or °C on the Energy page's tabs (saved)
+//   eff mpk|wh                 efficiency in mi/kWh or Wh/mi: the Drive graph, the range / average rows, the Trips tab (saved)
 //   save                       persist prefs now
 #include <atomic>
 #include <chrono>

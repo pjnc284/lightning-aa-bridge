@@ -340,6 +340,8 @@ void Menu::buildRows(const Model& m, bool settings) {
             if (!a.empty()) row("Setup", m.phones_msg, a);          // the hint is only the outcome of the last phone reset
         }
         row("Appearance", "", {{ID_THEME_AUTO, "Auto", p.theme == 0, true}, {ID_THEME_DARK, "Dark", p.theme == 1, true}, {ID_THEME_LIGHT, "Light", p.theme == 2, true}});
+        if (m.energy_shown) row("Efficiency", "", {{ID_EFF_MPK, "mi/kWh", p.eff_unit == 0, true}, {ID_EFF_WHMI, "Wh/mi", p.eff_unit == 1, true}});   // the Drive graph, the range and average rows, the Trips tab
+        if (m.energy_shown) row("Temperature", "", {{ID_TEMP_F, "\xc2\xb0" "F", !p.temp_c, true}, {ID_TEMP_C, "\xc2\xb0" "C", p.temp_c, true}});
         foot_left_ = m.status; foot_right_ = m.build;
     } else if (screen_ == Screen::Radio) {
         const bool busy = m.radio_phase != 0;
@@ -786,12 +788,16 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
         c.fillRoundRect({(int)s0.first - S(9), (int)s0.second - S(9), S(18), S(18)}, S(9), kText);
         c.fillRoundRect({(int)s1.first - S(9), (int)s1.second - S(9), S(18), S(18)}, S(9), kWarm);
     }
-    // Energy tab graph: Wh per mile, one point per half mile (newest on the right).
+    // Energy tab graph: Wh per mile or mi/kWh (Settings > Efficiency), one point per half mile (newest on the right).
     bool graph = false;
    if (m.energy_tab == 0 && H_ - y > S(400)) {                                        // drawn empty (with a note) before the first half mile, so the page does not jump
        // Consumption over the last 15 miles, Tesla style: Wh per mile for each half mile driven, a filled line (amber above zero, green below for net
-       // regen), the 15 mi average dashed in yellow. Wh/mi and not mi/kWh: mi/kWh runs to infinity as consumption nears zero (coasting made the
-       // tallest bars) and has no sensible negative (a little regen drew a full-height bar, a lot of regen a short one).
+       // regen), the 15 mi average dashed in yellow. In mi/kWh (Settings > Efficiency) higher is better and the scale is 0..6: mi/kWh runs to infinity as
+       // consumption nears zero and has no sensible negative, so a half mile above 6 is drawn at the top and a net-regen one goes to the top in green.
+       const bool mpk = !m.eff_whmi; const double kCap = 6.0;
+       std::vector<float> vals; std::vector<char> rg;                                   // what is drawn, and which half miles were net regen
+       for (float b : m.efficiency_bars) { rg.push_back(b <= 0); vals.push_back(!mpk ? b : b > 0 ? (float)std::min(kCap, 1000.0 / b) : (float)kCap); }
+       const double avgv = m.efficiency_avg > 0 ? (mpk ? std::min(kCap, 1000.0 / m.efficiency_avg) : m.efficiency_avg) : 0;
        const Color kUse{240, 168, 48, 255}, kRegen{60, 196, 106, 255};
        // the Drive tab keeps two rows under the graph (this trip's range, the thermal mode); the graph takes the rest of the height
        int keep = 0; for (const auto& r : m.energy_rows) if (!r.grid_only && r.slot != Model::SLOT_POWER && r.slot != Model::SLOT_INST) ++keep;
@@ -805,7 +811,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
        {   // header: power now and the last 30 s on the left, then the legend and the gear on the right; under it what the chart is and the average
            const int ly = box.y + S(26); int hx = box.x + S(20);
            for (const auto& r : m.energy_rows) if (r.slot == Model::SLOT_POWER || r.slot == Model::SLOT_INST) {
-               const std::string v = r.level < 0 ? std::string("\xe2\x80\x94") : r.value; const char* u = r.slot == Model::SLOT_POWER ? " kW now" : " mi/kWh, last 30 s";
+               const std::string v = r.level < 0 ? std::string("\xe2\x80\x94") : r.value; const std::string u = r.slot == Model::SLOT_POWER ? std::string(" kW now") : " " + r.label;   // "mi/kWh, last 30 s" or "Wh/mi, ..."
                const Color vc = r.level < 0 ? kOff : r.level == 1 ? kAccent : kText;
                c.text(hx, ly, v, S(22), vc); hx += c.textWidth(v, S(22));
                c.text(hx, ly, u, S(18), kDim, Font::Regular); hx += c.textWidth(u, S(18), Font::Regular) + S(26);
@@ -824,27 +830,31 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
                c.fillRoundRect({lx - tw - S(24), ly - S(6), S(16), S(12)}, S(3), l.second);
                lx -= tw + S(24) + S(18);
            }
-           const int sy = ly + S(26); std::string a = "Wh per mile, each half mile";
+           const int sy = ly + S(26); std::string a = mpk ? "mi/kWh, each half mile" : "Wh per mile, each half mile";
            c.text(box.x + S(20), sy, a, S(16), kDim, Font::Regular);
            if (m.efficiency_avg > 0) {
-               const std::string t = "   - - 15 mi avg " + fmt0(m.efficiency_avg) + " Wh/mi = " + [&] { char b[16]; snprintf(b, sizeof b, "%.1f", 1000.0 / m.efficiency_avg); return std::string(b); }() + " mi/kWh";
+               const std::string w = fmt0(m.efficiency_avg) + " Wh/mi", k = [&] { char b[16]; snprintf(b, sizeof b, "%.1f", 1000.0 / m.efficiency_avg); return std::string(b); }() + " mi/kWh";
+               const std::string t = "   - - 15 mi avg " + (mpk ? k + " = " + w : w + " = " + k);
                c.text(box.x + S(20) + c.textWidth(a, S(16), Font::Regular), sy, clipText(c, t, S(16), box.w - S(40) - c.textWidth(a, S(16), Font::Regular), Font::Regular), S(16), kWarm, Font::Regular);
            }
        }
 
-       // scale: -300..900 Wh/mi, widened (in 300s) only for a half mile outside it
+       // scale: Wh/mi -300..900, widened (in 300s) only for a half mile outside it; mi/kWh 0..6
        double hi = 900, lo = -300;
-       for (float b : m.efficiency_bars) { hi = std::max<double>(hi, std::ceil(b / 300.0) * 300); lo = std::min<double>(lo, std::floor(b / 300.0) * 300); }
-       hi = std::min(hi, 1800.0); lo = std::max(lo, -900.0);
+       if (mpk) { hi = kCap; lo = 0; }
+       else {
+           for (float b : vals) { hi = std::max<double>(hi, std::ceil(b / 300.0) * 300); lo = std::min<double>(lo, std::floor(b / 300.0) * 300); }
+           hi = std::min(hi, 1800.0); lo = std::max(lo, -900.0);
+       }
        const int gut = S(56), tagw = S(58);
        const Rect g{box.x + S(14) + gut, box.y + S(76), box.w - S(28) - gut - tagw, box.h - S(76) - S(32)};
        auto Y = [&](double v) { v = std::clamp(v, lo, hi); return g.y + (int)std::lround((hi - v) / (hi - lo) * g.h); };
        const int y0 = Y(0);
-       const double step = (hi - lo) / 300 > 5 || g.h < S(90) ? 600 : 300;              // at most about six lines
-       for (double v = std::ceil(lo / step) * step; v <= hi + 1; v += step) {           // grid and labels (zero is always one)
+       const double step = mpk ? 2 : (hi - lo) / 300 > 5 || g.h < S(90) ? 600 : 300;    // at most about six lines
+       for (double v = std::ceil(lo / step) * step; v <= hi + 1e-6; v += step) {        // grid and labels (zero is always one)
            const int yy = Y(v);
            c.fillRoundRect({g.x, yy, g.w, std::max(1, S(1))}, 0, v == 0 ? kDim : mixc(pbg, kPillBorder, 0.6));
-           const std::string t = fmt0(v); c.text(g.x - S(10) - c.textWidth(t, S(16), Font::Regular), yy, t, S(16), kDim, Font::Regular);
+           const std::string t = fmt0(v) + (mpk && v >= hi - 1e-6 ? "+" : ""); c.text(g.x - S(10) - c.textWidth(t, S(16), Font::Regular), yy, t, S(16), kDim, Font::Regular);
        }
        {   // distance axis: the window is 15 miles (30 half miles), now at the right
            const int ay = g.y + g.h + S(22);
@@ -854,8 +864,9 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
            c.text(g.x + g.w - c.textWidth("now", S(16), Font::Regular), ay, "now", S(16), kDim, Font::Regular);
        }
        const int n = 30; const double slot = (double)g.w / n;
-       const int nb = std::min<int>(n, (int)m.efficiency_bars.size());
-       const float* vb = m.efficiency_bars.data() + (m.efficiency_bars.size() - nb);
+       const int nb = std::min<int>(n, (int)vals.size());
+       const float* vb = vals.data() + (vals.size() - nb); const char* rb = rg.data() + (rg.size() - nb);
+       auto regenAt = [&](int x) { if (!mpk) return false; const int i = std::clamp((int)std::lround((x - g.x) / slot - (n - nb) - 0.5), 0, nb - 1); return rb[i] != 0; };   // mi/kWh: the nearest half mile was net regen
        auto px = [&](int i) { return g.x + (int)std::lround((n - nb + i + 0.5) * slot); };   // the newest half mile sits at the right
        if (nb == 0) { const std::string t = "Drive half a mile to start the graph"; c.text(g.x + (g.w - c.textWidth(t, S(20), Font::Regular)) / 2, g.y + g.h / 3, t, S(20), kDim, Font::Regular); }
        if (nb >= 1) {
@@ -866,26 +877,27 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
            int yprev = Y(valAt(xa));
            for (int x = xa; x <= xb; ++x) {
                const double v = valAt(x); const int yv = Y(v);
+               const bool rx = regenAt(x);
                if (yv < y0) for (int k = 0; k < bands; ++k) {                          // above zero: bands from the top of the chart down to zero
                    const int b0 = ytop + (y0 - ytop) * k / bands, b1 = ytop + (y0 - ytop) * (k + 1) / bands; const int s0 = std::max(b0, yv), s1 = b1;
-                   if (s1 > s0) c.fillRoundRect({x, s0, 1, s1 - s0}, 0, mixc(pbg, kUse, 0.75 - 0.6 * k / (bands - 1)));
+                   if (s1 > s0) c.fillRoundRect({x, s0, 1, s1 - s0}, 0, mixc(pbg, rx ? kRegen : kUse, rx ? 0.55 : 0.75 - 0.6 * k / (bands - 1)));
                }
                else if (yv > y0) for (int k = 0; k < bands; ++k) {                     // below: from zero down to the bottom
                    const int b0 = y0 + (ybot - y0) * k / bands, b1 = y0 + (ybot - y0) * (k + 1) / bands; const int s0 = b0, s1 = std::min(b1, yv);
                    if (s1 > s0) c.fillRoundRect({x, s0, 1, s1 - s0}, 0, mixc(pbg, kRegen, 0.15 + 0.6 * k / (bands - 1)));
                }
                const int a = std::min(yprev, yv), b = std::max(yprev, yv);             // the line on top
-               c.fillRoundRect({x, a - lw / 2, 1, b - a + lw}, 0, v < 0 ? kRegen : kUse);
+               c.fillRoundRect({x, a - lw / 2, 1, b - a + lw}, 0, v < 0 || rx ? kRegen : kUse);
                yprev = yv;
            }
            c.fillRoundRect({g.x, y0, g.w, std::max(1, S(1))}, 0, kDim);
            const int lx = xb, ly = Y(vb[nb - 1]);                                      // where it is now
            c.fillRoundRect({lx - S(6), ly - S(6), S(12), S(12)}, S(6), kText);
        }
-       if (m.efficiency_avg > 0) {                                                     // the 15 mi average: dashed, its value in a tag at the right
-           const int ly = Y(m.efficiency_avg), dash = S(12), gap = S(8), th = std::max(2, S(3));
+       if (avgv > 0) {                                                                 // the 15 mi average: dashed, its value in a tag at the right
+           const int ly = Y(avgv), dash = S(12), gap = S(8), th = std::max(2, S(3));
            for (int x = g.x; x < g.x + g.w; x += dash + gap) c.fillRoundRect({x, ly - th / 2, std::min(dash, g.x + g.w - x), th}, 0, kWarm);
-           const std::string t = fmt0(m.efficiency_avg); const int tw = c.textWidth(t, S(18), Font::Regular);
+           const std::string t = mpk ? [&] { char b[16]; snprintf(b, sizeof b, "%.1f", 1000.0 / m.efficiency_avg); return std::string(b); }() : fmt0(m.efficiency_avg); const int tw = c.textWidth(t, S(18), Font::Regular);
            const Rect lb{g.x + g.w + S(8), ly - S(15), std::max(tw + S(14), tagw - S(8)), S(30)};
            c.fillRoundRect(lb, S(8), kPaneBg); c.strokeRoundRect(lb, S(8), std::max(1, S(2)), kWarm);
            c.text(lb.x + (lb.w - tw) / 2, ly, t, S(18), kWarm, Font::Regular);
@@ -1723,6 +1735,8 @@ Intent Menu::activate(int id, const Model& m) {
     case ID_DBG_DRV_T: case ID_DBG_DRV_PARKED: case ID_DBG_DRV_MOVING: it.kind = Intent::SetDbgDriving; it.i = id - ID_DBG_DRV_T; break;
     case ID_DBG_NIGHT_T: case ID_DBG_NIGHT_DAY: case ID_DBG_NIGHT_NIGHT: it.kind = Intent::SetDbgNight; it.i = id - ID_DBG_NIGHT_T; break;
     case ID_THEME_AUTO: case ID_THEME_DARK: case ID_THEME_LIGHT: it.kind = Intent::SetTheme; it.i = id - ID_THEME_AUTO; break;
+    case ID_EFF_MPK: case ID_EFF_WHMI: it.kind = Intent::SetEffUnit; it.i = id - ID_EFF_MPK; break;
+    case ID_TEMP_F: case ID_TEMP_C: it.kind = Intent::SetTempUnit; it.i = id - ID_TEMP_F; break;
     case ID_DBG_SPLITDRAG_OFF: case ID_DBG_SPLITDRAG_ON: it.kind = Intent::SetSplitDrag; it.i = id - ID_DBG_SPLITDRAG_OFF; break;
     case ID_TRIP_RESET:
         if (armed(id)) { it.kind = Intent::ResetTripCounter; it.i = m.trip_counter; arm_id_ = 0; }

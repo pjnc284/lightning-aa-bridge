@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <gst/gst.h>
@@ -20,6 +21,7 @@ static int fails = 0;
 static void wait(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 static int64_t steadyMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void put(const std::string& p, const std::string& s) { std::ofstream f(p, std::ios::binary); f << s; }
+static std::string slurp(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream ss; ss << f.rdbuf(); return ss.str(); }
 static void tap(UiController& ui, int id) { const Rect r = ui.buttonRect(id); if (r.w <= 0) return; const int x = r.x + r.w / 2, y = r.y + r.h / 2; ui.onTouch(x, y, 0); wait(20); ui.onTouch(x, y, 1); wait(40); }
 static void dump(const std::string& path, Canvas& c) { FILE* f = fopen(path.c_str(), "wb"); if (!f) return; fprintf(f, "P6\n%d %d\n255\n", c.w(), c.h()); for (int i = 0; i < c.w() * c.h(); ++i) fwrite(c.data() + i * 4, 1, 3, f); fclose(f); }
 static const Model::EnergyRow* row(const Model& m, const std::string& label) { for (const auto& r : m.energy_rows) if (r.label == label) return &r; return nullptr; }
@@ -135,6 +137,19 @@ int main(int argc, char** argv) {
         tap(*ui, ID_ETAB0 + 3); CHECK(ui->energyTab() == 3);
         Model b = ui->modelSnapshot();                                                        // the Battery tab: the pack's and the 12 V battery's readings
         CHECK(b.energy_big_a_label == "Battery" && b.energy_big_b_label == "Pack" && row(b, "Cells min / avg") && row(b, "12 V battery") && row(b, "Battery health") && !row(b, "Speed"));
+        {   // Settings > Temperature and Efficiency: the units follow the choice and are saved
+            const Model::EnergyRow* pt = row(b, "Pack temperature");
+            CHECK(pt && pt->unit == "\xc2\xb0" "F");
+            ui->command("temp c"); ui->command("eff wh"); ui->setEnergy(snap(false)); wait(300);
+            Model bc = ui->modelSnapshot(); const Model::EnergyRow* pc = row(bc, "Pack temperature");
+            CHECK(pc && pc->unit == "\xc2\xb0" "C" && pt && pc->value != pt->value);
+            const std::string pr = slurp(pf); CHECK(pr.find("temp_c=1") != std::string::npos && pr.find("eff_unit=1") != std::string::npos);
+            tap(*ui, ID_ETAB0); Model dw = ui->modelSnapshot();
+            CHECK(row(dw, "Wh/mi, last 30 s") && !row(dw, "mi/kWh, last 30 s") && dw.eff_whmi);
+            ui->command("temp f"); ui->command("eff mpk"); ui->setEnergy(snap(false)); wait(300);
+            Model dm = ui->modelSnapshot(); CHECK(row(dm, "mi/kWh, last 30 s") && !dm.eff_whmi);
+            tap(*ui, ID_ETAB0 + 3);
+        }
         tap(*ui, ID_ETAB0); CHECK(ui->energyTab() == 0);
         vehicle::Snapshot old = v; old.now_ms = steadyMs();
         old.speed_mps.at_ms -= 30000; old.sats_in_use.at_ms -= 30000; old.gear.at_ms -= 90000;
