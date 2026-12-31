@@ -94,7 +94,8 @@ HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc
           "t_max_start_c", "t_max_end_c", "kwh_heater", "heat_s", "cool_s", "kwh_cool"]   # added later: older rows hold null; kwh_cool: the A/C compressor (estimated)
 FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points",
                             "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
-                            "range_start_km", "range_end_km", "climb_m", "descent_m", "precond_s"] + HEALTH,
+                            "range_start_km", "range_end_km", "climb_m", "descent_m", "precond_s",
+                            "session", "kwh_warmup", "warmup_s", "warmup_heater_kwh", "warmup_cool_kwh"] + HEALTH,   # session: 0 a drive, 1 parked with the truck on (never driven); warmup: the truck on and parked just before the drive
           "charge": COMMON + ["kwh_pack", "kwh_by_counter", "peak_kw", "avg_kw", "charge_s", "precond_s", "soc_target", "evse_v_avg", "evse_a_max", "t_pack_start_c", "t_pack_end_c",
                               "t_pack_max_c", "is_dc", "chargers", "kwh_wall", "evse_a_avg", "evse_offer_a", "target_reached_s", "taper_soc", "place", "place_n", "session", "lat", "lon",
                               "kwh_req", "kwh_dcdc", "pin_max_c"] + HEALTH}   # session: 0 charging, 1 plugged-in conditioning

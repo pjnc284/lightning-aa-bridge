@@ -66,7 +66,52 @@ void TripLog::startTrip(const obd::Snapshot& s, int64_t wall_s) {
     o.last_tick_ms = now; o.last_point_ms = now - 1000LL * cfg_.track_interval_s;
     o.curve_at_ms = now; o.curve_every_s = cfg_.trip_curve_interval_s;
     o.dist_m = 3.0 * (s.speed_mps.fresh(now, 5000) ? s.speed_mps.v : 0.0);
+    if (idle_.active) {                                                  // the truck was on and parked before it moved: that is this drive's warm-up, not a record of its own
+        const Record w = live(idle_, false);
+        r.kwh_warmup = std::max(0.0, w.net_kwh()); r.warmup_s = std::max<int64_t>(0, r.start_mono_ms - w.start_mono_ms) / 1000.0;
+        r.warmup_heater_kwh = w.kwh_heater; r.warmup_cool_kwh = w.kwh_cool;   // -1 when never read
+        idle_.active = false; idle_off_since_ = idle_plug_since_ = idle_asleep_since_ = 0;
+    }
     trip_ = o; asleep_since_ = plug_since_ = 0;
+}
+
+bool TripLog::truckOn(const obd::Snapshot& s) { return s.vehicle_awake && s.lv_v.fresh(s.now_ms, 15000) && s.lv_v.v >= 13.5; }
+
+// Parked with the truck on (no trip, charge or conditioning open): a remote start, or a warm-up before leaving
+void TripLog::startIdle(const obd::Snapshot& s, int64_t wall_s) {
+    const int64_t now = s.now_ms; Open o; o.active = true; o.standing = true; Record& r = o.r;
+    r.kind = Record::TRIP; r.session = 1; r.boot_id = cfg_.boot_id;
+    r.start_mono_ms = r.end_mono_ms = now;
+    r.id = newId('w', now);
+    r.start_wall_s = r.end_wall_s = wall_s;
+    r.soc_start = r.soc_end = valOr(s.soc, now, 10000, -1);
+    r.kwh_rem_start = r.kwh_rem_end = valOr(s.energy_kwh, now, 60000, -1);
+    r.odo_start_km = r.odo_end_km = valOr(s.odo_km, now, 60000, -1);
+    r.t_ext_start_c = r.t_ext_end_c = valOr(s.t_ext, now, 300000, -999);
+    r.t_pack_start_c = r.t_pack_end_c = r.t_pack_max_c = r.t_pack_min_c = valOr(s.t_pack, now, 60000, -999);
+    r.t_max_start_c = r.t_max_end_c = valOr(s.t_max, now, 60000, -999);
+    o.last_tick_ms = now; o.curve_at_ms = now; o.curve_every_s = cfg_.trip_curve_interval_s;
+    idle_ = o; idle_off_since_ = idle_plug_since_ = idle_asleep_since_ = 0;
+}
+
+void TripLog::idleTick(const obd::Snapshot& s, const vehicle::Snapshot* v, int64_t wall_s, int64_t dt, bool awake, bool plugged) {
+    const int64_t now = s.now_ms;
+    if (!idle_.active) {
+        if (wall_s > 0 && !plugged && truckOn(s)) startIdle(s, wall_s);   // (movement starts a trip, which takes this as its warm-up)
+        return;
+    }
+    Open& o = idle_; o.standing = true;
+    feed(o, s, false, dt);
+    if (dt > 0 && dt <= cfg_.max_gap_ms && s.preconditioning()) o.pre_ms += dt;
+    curveTick(o, s, v);
+    o.r.end_mono_ms = now; if (wall_s > 0) o.r.end_wall_s = wall_s;
+    const bool off = awake && s.lv_v.fresh(now, 15000) && s.lv_v.v < 13.5;   // switched off: the DC/DC stopped (the 12 V falls to ~12 V at once)
+    idle_off_since_ = off ? (idle_off_since_ ? idle_off_since_ : now) : 0;
+    idle_plug_since_ = plugged ? (idle_plug_since_ ? idle_plug_since_ : now) : 0;
+    idle_asleep_since_ = awake ? 0 : (idle_asleep_since_ ? idle_asleep_since_ : now);
+    if (idle_plug_since_ && now - idle_plug_since_ >= 5000) finish(o, &s, wall_s, "plugged", idle_plug_since_);
+    else if (idle_off_since_ && now - idle_off_since_ >= 30000) finish(o, &s, wall_s, "off", idle_off_since_);
+    else if (idle_asleep_since_ && now - idle_asleep_since_ >= 60000) finish(o, nullptr, wall_s, "asleep", idle_asleep_since_);
 }
 
 void TripLog::startCharge(const obd::Snapshot& s, int64_t wall_s) {
@@ -191,10 +236,15 @@ void TripLog::finish(Open& o, const obd::Snapshot*, int64_t wall_s, const char* 
     o.active = false;
     if (r.start_wall_s == 0 && r.end_wall_s > 0) { r.start_wall_s = r.end_wall_s - (int64_t)r.duration_s(); r.wall_est = true; }
     if (r.kind == Record::TRIP) {
-        if (r.dist_km * 1000.0 < cfg_.min_trip_m) return;                // a move of the truck, not a trip
-        if (r.odo_start_km >= 0 && r.odo_end_km >= 0 && r.dist_km > 5.0) {
-            const double diff = r.odo_end_km - r.odo_start_km;
-            if (diff > 0 && std::fabs(diff - r.dist_km) / std::max(diff, r.dist_km) > 0.15) r.flags |= F_DIST_MISMATCH;
+        if (r.session > 0.5) {                                           // parked with the truck on and never driven: a record from 2 min on
+            if (r.duration_s() < 120) return;
+            r.dist_km = 0;
+        } else {
+            if (r.dist_km * 1000.0 < cfg_.min_trip_m) return;            // a move of the truck, not a trip
+            if (r.odo_start_km >= 0 && r.odo_end_km >= 0 && r.dist_km > 5.0) {
+                const double diff = r.odo_end_km - r.odo_start_km;
+                if (diff > 0 && std::fabs(diff - r.dist_km) / std::max(diff, r.dist_km) > 0.15) r.flags |= F_DIST_MISMATCH;
+            }
         }
         if (r.kwh_regen > r.kwh_out && r.kwh_regen > 0.1) r.flags |= F_SIGN_SUSPECT;              // "net energy gained while driving": the sign is probably backwards
         if (r.coverage < 0.1 && r.kwh_rem_start >= 0 && r.kwh_rem_end >= 0) {                       // no pack power (no OBD adapter): the net energy is the change of the truck's own energy reading
@@ -470,6 +520,10 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
     }
     if (cond_.active) condTick(s, v, wall_s, dt, awake, plugged, charging);
 
+    // ---- parked with the truck on (no trip, charge or conditioning open)
+    if (!trip_.active && !charge_.active && !cond_.active) idleTick(s, v, wall_s, dt, awake, plugged);
+    else if (idle_.active && !trip_.active) finish(idle_, &s, wall_s, "plugged", now);   // a charge or conditioning took over (plugged in)
+
     // ---- an open trip
     if (trip_.active) {
         Open& o = trip_;
@@ -562,7 +616,8 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
 // ---- merging consecutive records -----------------------------------------------------------------------------------------------------------------------
 bool canMerge(const Record& a, const Record& b, int gap_s) {
     if (gap_s <= 0 || a.kind != b.kind || a.start_wall_s <= 0 || a.end_wall_s <= 0 || b.start_wall_s <= 0) return false;
-    if (std::lround(a.session) != std::lround(b.session)) return false;      // charging and plugged-in conditioning are separate records
+    if (std::lround(a.session) != std::lround(b.session)) return false;      // charging and plugged-in conditioning are separate records; so are drives and parked-with-the-truck-on
+    if (a.kind == Record::TRIP && a.session > 0.5) return false;             // two times parked with the truck on stay two records
     const int64_t gap = b.start_wall_s - a.end_wall_s;
     if (gap < 0 || gap > gap_s) return false;
     // Charges: one session only if the truck was not driven in between. A recorded drive already sits between them (only the newest record merges); the odometer
@@ -604,6 +659,8 @@ Record mergeRecords(const Record& a, const Record& b) {
         m.moving_s = a.moving_s + b.moving_s; m.fast_s = a.fast_s + b.fast_s; m.kwh_stopped = a.kwh_stopped + b.kwh_stopped;
         m.climb_m = sum(a.climb_m, b.climb_m); m.descent_m = sum(a.descent_m, b.descent_m);
         m.precond_s = a.precond_s + b.precond_s;
+        m.kwh_warmup = sum(a.kwh_warmup, b.kwh_warmup); m.warmup_s = sum(a.warmup_s, b.warmup_s);
+        m.warmup_heater_kwh = sum(a.warmup_heater_kwh, b.warmup_heater_kwh); m.warmup_cool_kwh = sum(a.warmup_cool_kwh, b.warmup_cool_kwh);
         const int shift = (int)(b.start_wall_s - a.start_wall_s);
         for (Point p : b.track) { p.t_s += shift; m.track.push_back(p); }
         for (CurvePoint p : b.curve) { p.t_s += shift; p.kwh += a.net_kwh(); m.curve.push_back(p); }   // the profile: b's after a's, its energy counted on
@@ -649,6 +706,7 @@ static const XField XFIELDS[] = {
     {"t_max_start_c", &Record::t_max_start_c}, {"t_max_end_c", &Record::t_max_end_c}, {"kwh_heater", &Record::kwh_heater},
     {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session}, {"lat", &Record::lat}, {"lon", &Record::lon},
     {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc}, {"kwh_cool", &Record::kwh_cool}, {"pin_max_c", &Record::pin_max_c},
+    {"kwh_warmup", &Record::kwh_warmup}, {"warmup_s", &Record::warmup_s}, {"warmup_heater_kwh", &Record::warmup_heater_kwh}, {"warmup_cool_kwh", &Record::warmup_cool_kwh},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 
@@ -713,6 +771,7 @@ std::string TripLog::checkpoint() const {
     if (trip_.active) o += "[record]\n" + serializeRecord(live(trip_, true)) + (trip_.standing ? "stopped=1\n" : "") + "[end]\n";   // stopped: read by restore() only
     if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + (charge_.held ? "held=" + std::to_string(charge_.held_other_boot ? 0 : charge_.held_mark_ms) + "\nheld_kw=" + g(charge_.last_kw) + "\nheld_wall_kw=" + g(charge_.last_wall_kw) + "\nheld_pv_hi=" + std::to_string(charge_.pv_hi_ms) + "\n" : "") + "[end]\n";   // held: read by restore() only
     if (cond_.active) o += "[record]\n" + serializeRecord(live(cond_, true)) + "[end]\n";
+    if (idle_.active) o += "[record]\n" + serializeRecord(live(idle_, true)) + "[end]\n";
     if (park_lat_ > -900) { char b[96]; std::snprintf(b, sizeof b, "lastpos=%.6f,%.6f,%.2f\n", park_lat_, park_lon_, park_odo_); o += b; }   // read by restore(): outside the records
     return o;
 }
@@ -732,7 +791,7 @@ TripLog::Open TripLog::reopen(const Record& r, int64_t now_ms) const {
         std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
         while (o.curve_every_s * 2 <= d[d.size() / 2] * 5 / 4 && o.curve_every_s * 2 <= d[d.size() / 2] + 5) o.curve_every_s *= 2;
     }
-    if (r.kind == Record::TRIP) o.dist_m = r.dist_km * 1000.0;
+    if (r.kind == Record::TRIP) { o.dist_m = r.dist_km * 1000.0; o.standing = r.session > 0.5; }
     else {
         o.net_kwh_in = r.kwh_pack; o.chg_ms = (int64_t)std::llround(r.charge_s * 1000.0);
         if (r.evse_v_avg > 0) { o.evse_v_n = std::max<int64_t>(1, (int64_t)std::llround(elapsed / 1000.0)); o.evse_v_sum = r.evse_v_avg * (double)o.evse_v_n; }   // one reading a second
@@ -753,8 +812,8 @@ bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms
         pos += 9; const size_t end = text.find("[end]\n", pos); if (end == std::string::npos) break;
         const std::string block = text.substr(pos, end - pos);
         Record r; if (parseRecord(block, r)) {
-            const bool cond = r.kind == Record::CHARGE && r.session > 0.5;
-            Open& slot = r.kind == Record::TRIP ? trip_ : cond ? cond_ : charge_;
+            const bool cond = r.kind == Record::CHARGE && r.session > 0.5, idle = r.kind == Record::TRIP && r.session > 0.5;
+            Open& slot = idle ? idle_ : r.kind == Record::TRIP ? trip_ : cond ? cond_ : charge_;
             const size_t hp = ("\n" + block).find("\nheld=");
             const bool resumable = resume_ms > 0 && now_ms > 0 && r.boot_id == cfg_.boot_id && now_ms >= r.end_mono_ms && now_ms - r.end_mono_ms <= resume_ms;
             if (r.kind == Record::CHARGE && !cond && !charge_.active && (hp != std::string::npos || !resumable)) {
@@ -769,15 +828,15 @@ bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms
                 if (resumed) ++*resumed;
                 pos = end + 6; continue;
             }
-            if (resumable && (cond ? !cond_.active : !trip_.active && !charge_.active)) {
+            if (resumable && (cond ? !cond_.active : idle ? !idle_.active && !trip_.active : !trip_.active && !charge_.active)) {
                 slot = reopen(r, now_ms); last_now_ = 0;                // a service restart a moment ago: carry on with it
                 if (resumed) ++*resumed;
                 pos = end + 6; continue;
             }
-            const bool stopped = r.kind == Record::TRIP && ("\n" + block).find("\nstopped=1\n") != std::string::npos;
-            if (stopped) r.end_reason = "power-off";                    // switched off at the end of a drive: the Pi's power goes with the truck's
+            const bool stopped = idle || (r.kind == Record::TRIP && ("\n" + block).find("\nstopped=1\n") != std::string::npos);
+            if (stopped) r.end_reason = "power-off";                    // switched off at the end of a drive (or of a warm-up never driven): the Pi's power goes with the truck's
             else { r.end_reason = "power-loss"; r.flags |= F_POWER_LOSS; }
-            if (r.kind == Record::TRIP ? r.dist_km * 1000.0 >= cfg_.min_trip_m : cond ? r.duration_s() >= 120 : r.charge_s >= 60) { done_.push_back(std::move(r)); any = true; }
+            if (r.kind == Record::TRIP ? (idle ? r.duration_s() >= 120 : r.dist_km * 1000.0 >= cfg_.min_trip_m) : cond ? r.duration_s() >= 120 : r.charge_s >= 60) { done_.push_back(std::move(r)); any = true; }
         }
         pos = end + 6;
     }

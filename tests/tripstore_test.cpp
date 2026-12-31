@@ -87,12 +87,14 @@ int main(int argc, char** argv) {
             CHECK(q(d + "/trips.db", "SELECT count(*) FROM pragma_table_info('records') WHERE name IN ('moving_s','cell_v_min','kwh_wall','place','t_pack_start_c')") == "5");
             CHECK(q(d + "/trips.db", "SELECT cell_v_min FROM records WHERE id='old-1'") == "NULL");
             Record t = mkTrip(1); t.moving_s = 540; t.climb_m = 42; t.cell_v_min = 3.61; t.lv_v_min = 12.4; t.range_start_km = 300; t.range_end_km = 280; t.peak_regen_kw = 61;
+            t.kwh_warmup = 1.25; t.warmup_s = 720; t.warmup_heater_kwh = 0.9;                                                       // a warm-up; its A/C unknown
             Record c = mkCharge(1); c.is_dc = 0; c.chargers = 2; c.kwh_wall = 34.5; c.place = 2; c.target_reached_s = 3500; c.taper_soc = -1;
             CHECK(s.append(t) && s.append(c));
         }
         TripStore s(d, conf, 40); CHECK(s.init());                                                                           // reopened: migrated once, read back
         auto v = s.recent(10); CHECK(v.size() == 3);
         CHECK(near(v[1].moving_s, 540, 1e-9) && near(v[1].climb_m, 42, 1e-9) && near(v[1].cell_v_min, 3.61, 1e-9) && near(v[1].range_end_km, 280, 1e-9) && near(v[1].peak_regen_kw, 61, 1e-9));
+        CHECK(near(v[1].kwh_warmup, 1.25, 1e-9) && near(v[1].warmup_s, 720, 1e-9) && near(v[1].warmup_heater_kwh, 0.9, 1e-9) && v[1].warmup_cool_kwh == -1 && v[0].kwh_warmup == -1);
         CHECK(v[0].is_dc == 0 && v[0].chargers == 2 && near(v[0].kwh_wall, 34.5, 1e-9) && v[0].place == 2 && v[0].taper_soc == -1);
         CHECK(q(d + "/trips.db", "SELECT is_dc FROM records WHERE id='abcd1234-c1'") == "0.0" && q(d + "/trips.db", "SELECT taper_soc FROM records WHERE id='abcd1234-c1'") == "NULL");
     }

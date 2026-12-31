@@ -31,6 +31,7 @@ const DCol DCOLS[] = {
     {"t_max_start_c", &Record::t_max_start_c, -900}, {"t_max_end_c", &Record::t_max_end_c, -900}, {"kwh_heater", &Record::kwh_heater, -0.5},
     {"heat_s", &Record::heat_s, -0.5}, {"cool_s", &Record::cool_s, -0.5}, {"session", &Record::session, -0.5}, {"lat", &Record::lat, -900}, {"lon", &Record::lon, -900},   // thermal mode time; a charge: 0 charging, 1 plugged-in conditioning
     {"kwh_req", &Record::kwh_req, -0.5}, {"kwh_dcdc", &Record::kwh_dcdc, -0.5}, {"kwh_cool", &Record::kwh_cool, -0.5}, {"pin_max_c", &Record::pin_max_c, -900},   // a charge: energy asked of the charger, the DC/DC's 12 V output
+    {"kwh_warmup", &Record::kwh_warmup, -0.5}, {"warmup_s", &Record::warmup_s, -0.5}, {"warmup_heater_kwh", &Record::warmup_heater_kwh, -0.5}, {"warmup_cool_kwh", &Record::warmup_cool_kwh, -0.5},   // a drive's warm-up (parked with the truck on just before)
 };
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
 const char* const CURVE_EXTRA[] = {"kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "pin_c", "lim_kw", "ac_kw", "lv_v"};   // NULL = not measured (and in every row from before them)

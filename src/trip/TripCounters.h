@@ -38,7 +38,7 @@ public:
 
     // A finished trip (charges are ignored). Returns false if it was already counted.
     bool add(const Record& r) {
-        if (r.kind != Record::TRIP || r.id.empty()) return false;
+        if (r.kind != Record::TRIP || r.session > 0.5 || r.id.empty()) return false;   // parked with the truck on is no drive (a drive's warm-up is not counted either)
         if (std::find(ids_.begin(), ids_.end(), r.id) != ids_.end()) return false;
         ids_.push_back(r.id); if (ids_.size() > kKeepIds) ids_.erase(ids_.begin());
         const Totals t = of(r);

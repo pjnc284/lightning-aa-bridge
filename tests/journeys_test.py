@@ -66,6 +66,29 @@ class Grouping(unittest.TestCase):
         self.assertEqual(([l["id"] for l in T[0]["legs"]], T[0]["charges"], T[0]["long"]), (["t5"], [], False))
         self.assertEqual(singles(J), ["c6"])                         # the charge at home is not part of a trip
 
+    def test_warm_ups_and_parked_with_the_truck_on(self):
+        """A drive's warm-up stays on its leg; parked with the truck on mid-trip joins the trip; on its own, with no trip open, it is a record of its own."""
+        r = road()
+        r[0]["data"].update({"kwh_warmup": 1.2, "warmup_s": 720, "warmup_heater_kwh": 0.9, "warmup_cool_kwh": -1})
+        idle = trip(9, r[2]["wall_end"] + 300, 1200, 0)
+        idle["data"].update({"session": 1, "kwh_out": 1.5, "kwh_regen": 0, "kwh_cool": 1.1})
+        lone = trip(10, r[5]["wall_end"] + 3 * 86400, 900, 0)
+        lone["data"].update({"session": 1, "kwh_out": 0.8, "kwh_regen": 0})
+        J = self.build(r + [idle, lone])
+        T = trips(J)
+        j = T[1]
+        self.assertEqual([l["id"] for l in j["legs"]], ["t1", "t3", "t4"])          # parked: not a leg, not counted in km or the drive's energy
+        self.assertEqual(j["legs"][0]["warmup"], {"s": 720, "kwh": 1.2, "heater": 0.9, "ac": None})
+        self.assertIsNone(j["legs"][1]["warmup"])
+        self.assertEqual([i["id"] for i in j["idles"]], ["t9"])
+        self.assertEqual((j["parked_n"], j["kwh_parked"]), (2, 2.7))                   # the warm-up and the parked record
+        self.assertAlmostEqual(j["km"], 408)
+        self.assertEqual([k for k, _ in j["order"]], ["leg", "charge", "leg", "idle", "leg"])
+        self.assertEqual(j["idles"][0]["kwh_net"], 1.5)
+        lone_items = [x for x in J if x["kind"] == "idle"]
+        self.assertEqual([(x["id"], x["idle"]["kwh_net"]) for x in lone_items], [("t10", 0.8)])
+        self.assertNotIn("t10", [l["id"] for t in T for l in t["legs"]])
+
     def test_a_charge_away_keeps_the_trip_going_overnight(self):
         r = road()
         hotel = charge(7, r[3]["wall_end"] + 600, 30000, dc=0, place=0)

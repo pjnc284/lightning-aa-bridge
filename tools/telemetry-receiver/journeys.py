@@ -175,7 +175,13 @@ def end_of(d):
 
 
 def is_trip(d):
-    return d.get("kind") == "trip"
+    """A drive (a trip record that is not parked-with-the-truck-on)."""
+    return d.get("kind") == "trip" and num((d.get("data") or {}).get("session")) != 1
+
+
+def is_idle(d):
+    """Parked with the truck on and never driven (a trip record with session 1): a warm-up, pre-cooling or remote start on its own."""
+    return d.get("kind") == "trip" and num((d.get("data") or {}).get("session")) == 1
 
 
 def is_cond(d):
@@ -319,7 +325,24 @@ def leg_of(d, x, places, tr):
             "climb_m": known(x.get("climb_m"), -0.5), "max_kph": num(x.get("max_kph")),
             "from": places.name(start) or (x.get("from_name") if d.get("sample") else None),
             "to": places.name(end) or (x.get("to_name") if d.get("sample") else None), "eff": thin(efficiency_series(d), 240),
-            "flags": d.get("flags") or 0, "truncated": bool(d.get("truncated")), "detail": leg_detail(d, x)}
+            "flags": d.get("flags") or 0, "truncated": bool(d.get("truncated")), "warmup": warmup_of(x), "detail": leg_detail(d, x)}
+
+
+def warmup_of(x):
+    """A drive's warm-up (the truck on and parked just before it moved): seconds, net kWh, heater and A/C kWh; None when there was none."""
+    kwh = known(x.get("kwh_warmup"), -0.5)
+    if kwh is None:
+        return None
+    return {"s": known(x.get("warmup_s"), -0.5) or 0, "kwh": round(kwh, 3), "heater": known(x.get("warmup_heater_kwh"), -0.5), "ac": known(x.get("warmup_cool_kwh"), -0.5)}
+
+
+def idle_of(d, x):
+    """Parked with the truck on, never driven: its energy (net kWh drawn, the heater's and the A/C's) and the readings over time (leg_detail's series)."""
+    net = (num(x.get("kwh_out")) or 0) - (num(x.get("kwh_regen")) or 0)
+    return {"id": d["id"], "start": d["wall_start"], "end": end_of(d), "duration_s": d.get("duration_s"), "kwh_net": round(net, 3),
+            "kwh_heater": known(x.get("kwh_heater"), -0.5), "kwh_cool": known(x.get("kwh_cool"), -0.5), "soc_start": known(x.get("soc_start"), -0.5),
+            "soc_end": known(x.get("soc_end"), -0.5), "t_ext_start_c": known(x.get("t_ext_start_c"), -900), "end_reason": d.get("end_reason"),
+            "flags": d.get("flags") or 0, "truncated": bool(d.get("truncated")), "sample": bool(d.get("sample")), "detail": leg_detail(d, x)}
 
 
 DCDC_EFF = 0.92               # the DC/DC converter: its 12 V output over what it draws from the HV bus (a typical figure, not measured)
@@ -432,11 +455,12 @@ def group(records, ov):
     charges on the way. It ends at a charge at home, at a drive whose GPS track ends at home, or (when where the truck stopped is not known) at a stop of
     more than MAX_GAP_S without charging away from home. A charge at another home (Home 2) is part of the trip, and from then on the truck is away until
     it is back home: a weekend there, with its drives and charges, is one trip.
-    singles: the charges that are not part of a trip (at home, plugged-in conditioning, the charge log's sessions)."""
+    singles: the charges that are not part of a trip (at home, plugged-in conditioning, the charge log's sessions), and the times parked with the truck on that
+    are not part of one (a warm-up never driven at home). Parked with the truck on while a trip is open (away) is part of that trip."""
     excl, split, join = set(ov.get("exclude") or []), set(ov.get("split_before") or []), set(ov.get("join_before") or [])
     recs = sorted([d for d in records if d.get("wall_start") and d.get("id") not in excl], key=lambda d: d["wall_start"])
     singles = [d for d in recs if d.get("kind") == "charge" and (is_cond(d) or d.get("source") == "log")]
-    recs = [d for d in recs if d.get("kind") in ("trip", "charge") and not (is_cond(d) or d.get("source") == "log")]
+    recs = [d for d in recs if d.get("kind") in ("trip", "charge") and not (is_cond(d) or d.get("source") == "log")]   # (parked with the truck on stays: see below)
     base = num(ov.get("base_home")) or 1
     spots = home_spots(recs, base)
     trips, cur, cur_end, away, ended_home = [], None, 0, False, False   # away: this stop is known to be away from home (a charge away during it, or the drive before ended away)
@@ -456,6 +480,13 @@ def group(records, ov):
         if d["id"] in split or (ended_home and d["id"] not in join):
             close()
         ended_home = False
+        if is_idle(d):                                   # parked with the truck on: part of the open trip (away), else on its own; it never opens or ends a trip
+            if cur is not None and any(is_trip(e) for e in cur):
+                cur.append(d)
+                cur_end = max(cur_end, end_of(d))
+            else:
+                singles.append(d)
+            continue
         if is_trip(d):
             tr = track_of(d)
             starts_home = at_home((tr[0][1], tr[0][2]) if tr else None, spots)
@@ -504,7 +535,7 @@ def is_long(g):
 
 
 def trip_of(g, ov, places):
-    legs, charges, timeline, spans, route = [], [], [], [], []
+    legs, charges, timeline, spans, route, idles = [], [], [], [], [], []
     last_pos = None
     for d in g:
         x = d.get("data") or {}
@@ -518,7 +549,9 @@ def trip_of(g, ov, places):
             pts.append([t0, known(x.get("soc_start"), -0.5), known(x.get("t_pack_start_c"), -900)])
             pts.append([end_of(d), known(x.get("soc_end"), -0.5), known(x.get("t_pack_end_c"), -900)])
         timeline += [q for q in pts if q[1] is not None or q[2] is not None]
-        if is_trip(d):
+        if is_idle(d):
+            idles.append(idle_of(d, x))
+        elif is_trip(d):
             tr = track_of(d)
             if tr:
                 last_pos = (tr[-1][1], tr[-1][2])
@@ -535,6 +568,7 @@ def trip_of(g, ov, places):
     dcs = [c for c in charges if c["dc"] == 1]
     tw = [(l["km"], l["t_ext_avg_c"] if l["t_ext_avg_c"] is not None else l["t_ext_start_c"]) for l in legs]
     tw = [(k, t) for k, t in tw if t is not None and k > 0]
+    parked = sum((l["warmup"] or {}).get("kwh") or 0 for l in legs) + sum(p["kwh_net"] for p in idles)   # the truck on and parked: the legs' warm-ups and the times never driven
     return {
         "kind": "trip", "id": jid, "open": bool(g[0].get("_open")), "name": (ov.get("names") or {}).get(jid) or ((g[0].get("data") or {}).get("trip_name") if g[0].get("sample") else None), "sample": bool(g[0].get("sample")), "start": g[0]["wall_start"],
         "end": max(end_of(d) for d in g), "from": legs[0]["from"], "to": legs[-1]["to"],
@@ -546,8 +580,9 @@ def trip_of(g, ov, places):
         "soc_start": legs[0]["soc_start"], "soc_end": legs[-1]["soc_end"], "climb_m": sum(l["climb_m"] or 0 for l in legs) if any(l["climb_m"] is not None for l in legs) else None,
         "long": is_long(g), "fast_charges": len(dcs), "fast_s": sum(c["duration_s"] or 0 for c in dcs),
         "cost": round(sum(c["cost"] or 0 for c in charges), 2) if any(c["cost"] for c in charges) else None,
-        "legs": legs, "charges": charges, "flags": [l["flags"] for l in legs], "truncated": any(l["truncated"] for l in legs),
-        "order": [("leg" if is_trip(d) else "charge", d["id"]) for d in g],
+        "legs": legs, "charges": charges, "idles": idles, "flags": [l["flags"] for l in legs], "truncated": any(l["truncated"] for l in legs),
+        "kwh_parked": round(parked, 3), "parked_n": sum(1 for l in legs if l["warmup"]) + len(idles),
+        "order": [("idle" if is_idle(d) else "leg" if is_trip(d) else "charge", d["id"]) for d in g],
         "timeline": thin(timeline, 1500), "charging": spans, "route": route,
     }
 
@@ -561,6 +596,10 @@ def build(records, ov, places):
         trips, singles = group(part, ov)
         out += [trip_of(g, ov, places) for g in trips]
         for d in singles:
+            if is_idle(d):
+                p = idle_of(d, d.get("data") or {})
+                out.append({"kind": "idle", "id": d["id"], "start": p["start"], "end": p["end"], "sample": p["sample"], "idle": p})
+                continue
             c = charge_of(d, d.get("data") or {}, ov, places, None)
             out.append({"kind": "charge", "id": d["id"], "start": c["start"], "end": c["end"], "sample": c["sample"], "charge": c})
     out.sort(key=lambda j: j["start"], reverse=True)
@@ -577,7 +616,7 @@ def summary(j):
     """The list's view of a trip: no series; a single charge whole (its panel opens in the list)."""
     if j["kind"] != "trip":
         return j
-    return dict({k: v for k, v in j.items() if k not in ("legs", "charges", "timeline", "route", "order")}, legs_n=len(j["legs"]),
+    return dict({k: v for k, v in j.items() if k not in ("legs", "charges", "idles", "timeline", "route", "order")}, legs_n=len(j["legs"]),
                 charges_n=len(j["charges"]), stops=[lite(c) for c in j["charges"]])
 
 
@@ -604,7 +643,7 @@ SAMPLE_PLAN = [
     ("go", 3, 10.0), ("drive", "kw_loop", "start", "end"),
     ("go", 4, 9.5), ("drive", "kw_bahia", "start", "end"), ("go", 4, 15.5), ("drive", "-kw_bahia", "start", "end"), ("ac", "rental", 80, None, None),
     ("go", 5, 11.0), ("drive", "kw_sugar", "start", "end"), ("go", 5, 14.0), ("drive", "-kw_sugar", "start", "end"),
-    ("go", 6, 9.0), ("drive", "kw_bigpine", "start", "end"), ("go", 6, 13.5), ("drive", "-kw_bigpine", "start", "end"), ("ac", "rental", 80, None, None),
+    ("go", 6, 9.0), ("drive", "kw_bigpine", "start", "end"), ("idle", 6, 12.75, 26), ("go", 6, 13.5), ("drive", "-kw_bigpine", "start", "end"), ("ac", "rental", 80, None, None),
     ("go", 7, 10.5), ("drive", "kw_old", "start", "end"), ("ac", "rental", 100, 7, 18.5),
     ("go", 8, 7.0), ("drive", "-jax_kw", "start", "hollywood"), ("dc", "hollywood"), ("drive", "-jax_kw", "hollywood", "melbourne"), ("dc", "melbourne"),
     ("drive", "-jax_kw", "melbourne", "end"), ("ac", "hotel", 100, None, None),
@@ -799,6 +838,12 @@ def make_sample(now_s):
             _, route, a, b = step
             G = _sample_geom(D, route, a, b)
             settle(t)
+            warm = None
+            if i > 0 and plan[i - 1][0] == "go" and plan[i - 1][1] in (1, 2):   # cold mornings up north: the truck warmed up in the driveway first
+                ws = 720 if plan[i - 1][1] == 1 else 540
+                warm = {"kwh_warmup": round(ws / 3600.0 * 6.1, 3), "warmup_s": ws, "warmup_heater_kwh": round(ws / 3600.0 * 4.6, 3), "warmup_cool_kwh": 0.0}
+                soc -= warm["kwh_warmup"] / SAMPLE_USABLE * 100
+                tp += 0.4
             nxt = plan[i + 1] if i + 1 < len(plan) else None
             r = _sample_drive(G, t, soc, tp, rnd, precond=bool(nxt and nxt[0] == "dc"))
             t_ext0, t_ext1 = sample_weather(G[0][0], t), sample_weather(G[-1][0], t + r["t"])
@@ -812,8 +857,28 @@ def make_sample(now_s):
                 "descent_m": round(r["desc"]), "from_name": name_of(a, route), "to_name": name_of(b, route),
                 "track": {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"], "points": r["pts"]},
                 "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw"], "points": r["cur"]}})))
+            if warm:
+                out[-1]["data"].update(warm)
             soc, tp, t = r["soc"], r["tp"], t + r["t"]
             last_end, last_pos = t, (G[-1][0], G[-1][1])
+        elif step[0] == "idle":                                      # parked with the truck on and the A/C running, never driven (a session-1 record)
+            t = max(t, at_local(step[1], step[2]))
+            settle(t)
+            dur, out_c = step[3] * 60, sample_weather(last_pos[0], t)
+            cur, e, s0 = [], 0.0, soc
+            for k in range(0, dur + 1, 60):
+                ac_kw = round(2.6 + 0.5 * math.sin(k / 400.0), 2) if k else 0.0
+                kw = round(ac_kw + 0.55, 2) if k else 0.0
+                e += kw / 60.0
+                cur.append([k, kw, round(soc - e / SAMPLE_USABLE * 100, 1), round(e, 3), 0, 0.0, 2.0, round(out_c, 1), 0.0, 0, 0, round(tp, 1), ac_kw])
+            soc -= e / SAMPLE_USABLE * 100
+            out.append(doc("trip", t, dur, "off", {"session": 1, "distance_km": 0.0, "kwh_out": round(e, 3), "kwh_regen": 0.0, "soc_start": round(s0, 1),
+                "soc_end": round(soc, 1), "moving_s": 0, "t_ext_start_c": round(out_c, 1), "t_ext_end_c": round(out_c, 1), "t_ext_avg_c": round(out_c, 1),
+                "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(tp, 1), "kwh_heater": 0.0, "kwh_cool": round(sum(p[12] for p in cur) / 60.0, 3),
+                "heat_s": 0, "cool_s": 0, "lat": last_pos[0], "lon": last_pos[1],
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw"], "points": cur}}))
+            t += dur
+            last_end = t
         elif step[0] == "dc":
             st = D["stations"][step[1]]
             nxt = next(s for s in plan[i + 1:] if s[0] == "drive")

@@ -322,7 +322,7 @@ function stopsCell(S){if(!S.length)return '<span class="muted">none</span>';cons
 function list(){
   document.title='F-150 Lightning: trips and charges';$('#title').textContent='Trips and charges';nav('trips',false);
   const days=+$('#range').value,since=days?Date.now()/1000-days*86400:0,I=DATA.filter(i=>!days||(i.start||0)>=since);
-  const T=I.filter(i=>i.kind==='trip'),S=I.filter(i=>i.kind==='charge').map(i=>i.charge),C=[...S.filter(c=>!c.cond),...T.flatMap(j=>j.stops)];
+  const T=I.filter(i=>i.kind==='trip'),S=I.filter(i=>i.kind==='charge').map(i=>i.charge),C=[...S.filter(c=>!c.cond),...T.flatMap(j=>j.stops)],PK=I.filter(i=>i.kind==='idle').map(i=>i.idle);
   const main=$('#main');if(!I.length){main.innerHTML='<div class="card empty">No trips or charges in this range yet.</div>';return}
   const TS=T.map(tripStat).reverse(),miles=TS.reduce((a,t)=>a+t.mi,0),net=T.reduce((a,j)=>a+(j.kwh_net>0?j.kwh_net:0),0),regen=T.reduce((a,j)=>a+(j.kwh_regen||0),0),out=T.reduce((a,j)=>a+(j.kwh_out||0),0);
   const drive=T.reduce((a,j)=>a+(j.drive_s||0),0),avg=net>0?miles/net:null,added=C.reduce((a,c)=>a+(c.kwh_pack||0),0),k=sumCost(C);
@@ -331,12 +331,18 @@ function list(){
     ['Energy used',fmt(net,1),'kWh',`net of ${fmt(regen,1)} kWh regen`],['Regen recovered',out>0?fmt(regen/out*100,0):'\u2014','%','of the energy the motors drew'],
     ['Charged',fmt(added,1),'kWh',`${plural(C.length,'session')} (into the pack)`],['Charging cost',k?approx(k)+'$'+fmt(k.v,2):'\u2014','',k?`${k.n} of ${C.length} sessions priced`:'set the rates at the top'],
     ['Cost per mile',perMile!=null?'$'+fmt(perMile,3):'\u2014','',perMile!=null?(costKwh>0?'from what charging cost':'at the home rate'):'set the rates at the top']];
+  const parked=T.reduce((a,j)=>a+(j.kwh_parked||0),0)+PK.reduce((a,p)=>a+(p.kwh_net>0?p.kwh_net:0),0);   // the truck on and parked: drives' warm-ups and times never driven
+  if(parked>0.05)tiles.splice(3,0,['Truck on, parked',fmt(parked,1),'kWh',`warm-ups and idling${net>0?' \u00b7 '+efs(miles/(net+parked))+' '+EU+' counting it':''}`]);
   let h='<div class="tiles">'+tiles.map(([k,v,u,n])=>`<div class="tile"><div class="k">${k}</div><div class="v">${v}<span class="u">${u}</span></div><div class="n">${n}</div></div>`).join('')+'</div>';
   h+=`<div class="grid2"><div class="card"><h2>Efficiency per trip</h2><div class="sub">${EU}, oldest left${TS.length>60?`; the newest 60 of ${TS.length} trips`:''}; dashed line is the average over all ${TS.length>60?'the':'these'} miles</div><div id="bars"></div></div>
     <div class="card"><h2>Consumption vs outside temperature</h2><div class="sub">${EU} against the trip's average outside temperature; bigger dot, longer trip</div><div id="scat"></div></div></div>`;
   h+=`<div class="card"><h2>Trips and charges</h2><div class="sub">Newest first. A trip leaves home and comes back: its legs and the charges on the way. Click a trip for its legs, charge stops and graphs; click a charge (at home, or one not on a trip) to open it here.</div><div class="scroll"><table class="list"><thead><tr>
     <th>Start</th><th style="text-align:left">Trip</th><th>Distance</th><th>Driving</th><th>${EU}</th><th>Used</th><th>Charging</th><th>Battery</th><th>Cost</th><th>Data</th></tr></thead><tbody>`;
   h+=grouped('list',I,i=>i.start,listSum,10,i=>{
+    if(i.kind==='idle'){const p=i.idle,open=OPEN.has(p.id);
+      return `<tr class="row${open?' open':''}" data-id="${esc(p.id)}"><td>${tstr(p.start)}</td><td class="nm">Truck on, parked<div class="sub" style="margin:0">${hm(p.duration_s)}, not driven</div></td><td class="muted">\u2014</td><td class="muted">\u2014</td><td class="muted">\u2014</td>
+        <td>${fmt(p.kwh_net,1)} kWh</td><td class="muted">\u2014</td><td>${p.soc_start!=null&&p.soc_end!=null?`${fmt(p.soc_start,0)} \u2192 ${fmt(p.soc_end,0)}%`:'\u2014'}</td><td class="muted">\u2014</td><td>${flagCell(flagList(p.flags,p.truncated,false),p.sample)}</td></tr>
+        <tr class="detail" data-for="${esc(p.id)}"${open?'':' hidden'}><td colspan="10"><div class="cin"></div></td></tr>`}
     if(i.kind==='trip'){const t=tripStat(i),f=flagList(i.flags.reduce((a,b)=>a|b,0),i.truncated,false);
       return `<tr class="row trip" data-trip="${esc(i.id)}"><td>${tstr(i.start)}</td><td class="nm"><a href="?trip=${encodeURIComponent(i.id)}">${esc(jname(i))}</a>${i.long?'<span class="badge long" title="150 mi or more of driving, or 50 mi with a DC fast charge">long trip</span>':''}${i.open?'<span class="badge" title="The records end with the truck away from home: this trip goes on until it is back">not back home yet</span>':''}<div class="sub" style="margin:0">${plural(i.legs_n,'leg')}${i.charges_n?' \u00b7 '+plural(i.charges_n,'charge'):''}</div></td>
         <td>${fmt(t.mi,t.mi<10?1:0)} mi</td><td>${hm(i.drive_s)}</td><td><b>${efs(t.mpk)}</b></td><td>${fmt(i.kwh_net,1)} kWh</td><td>${stopsCell(i.stops)}</td>
@@ -349,8 +355,8 @@ function list(){
       <tr class="detail" data-for="${esc(c.id)}"${open?'':' hidden'}><td colspan="10"><div class="cin"></div></td></tr>`});
   h+='</tbody></table></div></div>';
   main.innerHTML=h;
-  const byId=Object.fromEntries(S.map(c=>[c.id,c]));
-  const fill=tr=>{const c=byId[tr.dataset.for],el=tr.querySelector('.cin');if(c&&!el.innerHTML)(c.log?logPanel:chargePanel)(el,c,null)};
+  const byId=Object.fromEntries([...S.map(c=>[c.id,c]),...PK.map(p=>[p.id,p])]),idle=new Set(PK.map(p=>p.id));
+  const fill=tr=>{const c=byId[tr.dataset.for],el=tr.querySelector('.cin');if(c&&!el.innerHTML)(idle.has(c.id)?idlePanel:c.log?logPanel:chargePanel)(el,c,null)};
   const rowShown=x=>!(x.classList.contains('detail')&&!OPEN.has(x.dataset.for))&&(!x.dataset.mg||main.querySelector(`tr.mrow[data-m="${x.dataset.mg}"]`).classList.contains('open'));
   main.querySelectorAll('tr.mrow').forEach(r=>r.onclick=()=>{const key=r.dataset.m,open=!r.classList.contains('open');MSTATE[key]=open;localStorage.setItem('months',JSON.stringify(MSTATE));
     r.classList.toggle('open',open);
@@ -430,10 +436,11 @@ function detail(j){
   document.title=jname(j);$('#title').textContent=jname(j);const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),same=dstr(j.start)===dstr(j.end);
   $('#subtitle').textContent=(same?`${dstr(j.start)} \u00b7 ${tm(j.start)} to ${tm(j.end)}`:`${tstr(j.start)} to ${tstr(j.end)}`)+(j.open?' \u00b7 not back home yet':'');
   nav('trips',true);
-  const dcs=j.charges.filter(c=>c.dc===1),legs=j.legs,byId=Object.fromEntries([...legs.map((l,i)=>[l.id,['leg',l,i]]),...j.charges.map((c,i)=>[c.id,['charge',c,i]])]);
+  const dcs=j.charges.filter(c=>c.dc===1),legs=j.legs,idles=j.idles||[],byId=Object.fromEntries([...legs.map((l,i)=>[l.id,['leg',l,i]]),...j.charges.map((c,i)=>[c.id,['charge',c,i]]),...idles.map((p,i)=>[p.id,['idle',p,i]])]);
   const tiles=[[fmt(j.km*KM,0),'mi','Distance'],[hm(j.drive_s),'','Driving'],[efs(eff(j.km_legs,j.kwh_legs)),EU,'Efficiency'],[fmt(j.kwh_net,0),'kWh','Used while driving'],
     [String(j.fast_charges),'',`Fast charge${j.fast_charges===1?'':'s'}${j.fast_charges?', '+hm(j.fast_s):''}`]];
   const ck=j.charges.filter(c=>!c.cond).reduce((a,c)=>a+(c.kwh_pack||0),0),k=sumCost(j.charges);
+  if(j.kwh_parked>0.05)tiles.splice(4,0,[fmt(j.kwh_parked,1),'kWh',`Truck on, parked \u00b7 ${efs(eff(j.km_legs,j.kwh_legs+j.kwh_parked))} ${EU} counting it`]);   // warm-ups, pre-cooling, idling: not in the efficiency
   if(j.charges.length)tiles.push([fmt(ck,0),'kWh',`Charged, ${plural(j.charges.length,'session')}`]);
   if(k)tiles.push([approx(k)+'$'+fmt(k.v,2),'',k.n<j.charges.length?`Charging cost, ${k.n} of ${j.charges.length} priced`:'Charging cost']);
   let rows='';
@@ -444,6 +451,9 @@ function detail(j){
         <div class="spark" data-leg="${i}"></div>${stat(efs(e2),'',EU)}${stat(fmt(mph,0),'mph','Average')}
         ${stat(l.soc_start!=null&&l.soc_end!=null?`${fmt(l.soc_start,0)} \u2192 ${fmt(l.soc_end,0)}`:'\u2014','%','Battery')}
         ${stat(fmt(clim,0),'%','Heater','The coolant heater\'s share of the energy used')}${stat(fmt(l.kwh_regen,1),'kWh','Regen')}${stat(t!=null?fmt(F(t),0):'\u2014',DEG,'Outside')}</div><div class="cpanel" data-key="L${i}" hidden></div>`}
+    else if(e[0]==='idle'){const p=e[1];
+      rows+=`<button type="button" class="stop" data-key="P${e[2]}" aria-expanded="false" title="Show this time parked with the truck on"><span class="caret">\u25b6</span><span class="dot" style="background:var(--heater)"></span><span class="who">Truck on, parked <span class="muted">not driven</span></span>
+        <span class="nums"><span class="muted">${tstr(p.start)}</span><span>${hm(p.duration_s)}</span><span>${fmt(p.kwh_net,1)} kWh</span>${p.soc_start!=null&&p.soc_end!=null?`<span>${fmt(p.soc_start,0)} \u2192 ${fmt(p.soc_end,0)}%</span>`:''}</span></button><div class="cpanel" data-key="P${e[2]}" hidden></div>`}
     else{const c=e[1],kwh=c.dc===1?c.kwh_pack:(c.kwh_wall??c.kwh_pack);
       rows+=`<button type="button" class="stop" data-key="C${e[2]}" aria-expanded="false" title="Show this charge's curve and details"><span class="caret">\u25b6</span><span class="dot" style="background:${c.dc===1?'var(--series-2)':'var(--text-secondary)'}"></span><span class="who">${esc(chargeName(c))}
         <span class="muted">${c.dc===1?'DC':c.dc===0?'AC':''}</span></span><span class="nums">${c.start?`<span class="muted">${tstr(c.start)}</span>`:''}<span>${c.soc_start!=null?fmt(c.soc_start,0):'?'} \u2192 ${c.soc_end!=null?fmt(c.soc_end,0):'?'}%</span>
@@ -460,17 +470,17 @@ function detail(j){
   document.querySelectorAll('.spark').forEach(el=>spark(el,legs[+el.dataset.leg]));
   driveCompare($('.tcmp'),legs,'drive',j);drawMap($('.map'),j);timeline($('.tl'),j);if(dcs.length)chargeCurves($('.cc'),dcs);
   // one leg or stop open at a time; a click on the open one closes it; a fast-charge card below always opens its stop (and scrolls to it). The page's address names it.
-  const item=key=>key[0]==='L'?legs[+key.slice(1)]:j.charges[+key.slice(1)];
+  const item=key=>key[0]==='L'?legs[+key.slice(1)]:key[0]==='P'?idles[+key.slice(1)]:j.charges[+key.slice(1)],par={L:'leg',C:'charge',P:'parked'};
   const open=(key,scroll)=>{const was=document.querySelector(`[data-key="${key}"][aria-expanded]`)?.getAttribute('aria-expanded')==='true',want=scroll||!was;
     document.querySelectorAll('[data-key][aria-expanded]').forEach(b=>{const k=b.dataset.key,on=want&&k===key,p=document.querySelector(`.cpanel[data-key="${k}"]`);
       if(on===(b.getAttribute('aria-expanded')==='true')&&!(on&&!p.innerHTML))return;
-      b.setAttribute('aria-expanded',on);p.hidden=!on;if(on){if(k[0]==='L')legPanel(p,item(k),+k.slice(1),j);else chargePanel(p,item(k),j)}else p.innerHTML=''});
+      b.setAttribute('aria-expanded',on);p.hidden=!on;if(on){if(k[0]==='L')legPanel(p,item(k),+k.slice(1),j);else if(k[0]==='P')idlePanel(p,item(k));else chargePanel(p,item(k),j)}else p.innerHTML=''});
     if(want&&scroll)document.querySelector(`[data-key="${key}"][aria-expanded]`)?.scrollIntoView({behavior:'smooth',block:'start'});
-    const u=new URL(location.href);u.searchParams.delete('charge');u.searchParams.delete('leg');if(want)u.searchParams.set(key[0]==='L'?'leg':'charge',item(key).id);history.replaceState(null,'',u)};
+    const u=new URL(location.href);Object.values(par).forEach(n=>u.searchParams.delete(n));if(want)u.searchParams.set(par[key[0]],item(key).id);history.replaceState(null,'',u)};
   document.querySelectorAll('[data-key][aria-expanded]').forEach(b=>{b.onclick=()=>open(b.dataset.key,false);if(b.tagName!=='BUTTON')b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(b.dataset.key,false)}}});
   document.querySelectorAll('.ccard[data-open]').forEach(cd=>cd.onclick=()=>open(cd.dataset.open,true));
-  const q=new URLSearchParams(location.search),wl=legs.findIndex(l=>l.id===q.get('leg')),wc=j.charges.findIndex(c=>c.id===q.get('charge'));
-  if(wl>=0)open('L'+wl,false);else if(wc>=0)open('C'+wc,false);
+  const q=new URLSearchParams(location.search),wl=legs.findIndex(l=>l.id===q.get('leg')),wc=j.charges.findIndex(c=>c.id===q.get('charge')),wp=idles.findIndex(p=>p.id===q.get('parked'));
+  if(wl>=0)open('L'+wl,false);else if(wc>=0)open('C'+wc,false);else if(wp>=0)open('P'+wp,false);
 }
 
 // ---- one charge stop, opened: what happened over the session (power, battery %, pack temperature on one time axis) and its other readings ----------------
@@ -518,6 +528,28 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
       {get:q=>q[3]==null?null:F(q[3]),name:'Pack temperature',u:DEG,c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[3]),0)+' '+DEG},...tc],q=>q[4]);else el.querySelector('.cser').innerHTML='<div class="sub">No curve for this charge.</div>';
   if(dc&&c.curve.length>2)chargeCurves(el.querySelector('.c1'),PR?[c,{curve:PR.series.map(q=>[q[2],q[1]]),name:'Predicted at plug-in',col:'var(--text-secondary)',dash:true}]:[c],230,'var(--series-2)');
   chargeCompare(el.querySelector('.cmp'),c);wireCost(el,c)}
+// ---- parked with the truck on (never driven), opened: the energy it drew and the readings over time (leg_detail's series)
+function idlePanel(el,p){const D=p.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u,d=0)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,d)} \u2192 ${b==null?'?':fmt(b,d)}${u}`;
+  const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),F_=[],h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
+  h('Parked with the truck on');r('What','a warm-up, pre-cooling or the truck left on, not driven afterwards');r('Date',p.start?dspan(p.start,p.end):null);r('Time',`${tm(p.start)} to ${tm(p.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);
+  r('Truck on',hm(p.duration_s));r('Ended',{off:'switched off',asleep:'went to sleep',plugged:'plugged in','power-off':'switched off (the Pi\'s power went with the truck\'s)'}[p.end_reason]||esc(p.end_reason||''));
+  h('Energy');r('Used, net',fmt(p.kwh_net,2)+' kWh');
+  r('Coolant heater',p.kwh_heater!=null?(p.kwh_heater<0.005?'off':`${fmt(p.kwh_heater,2)} kWh`+(p.kwh_net>0.05?` <span class="muted">(${fmt(p.kwh_heater/p.kwh_net*100,0)}% of it)</span>`:'')):null);
+  r('A/C compressor',p.kwh_cool!=null?(p.kwh_cool<0.005?'off':`\u2248 ${fmt(p.kwh_cool,2)} kWh`+(p.kwh_net>0.05?` <span class="muted">(${fmt(p.kwh_cool/p.kwh_net*100,0)}% of it; estimated from its current)</span>`:'')):null);
+  r('Battery mode',D.heat_s>0||D.cool_s>0?[D.heat_s>0?'heating '+hm(D.heat_s):'',D.cool_s>0?'cooling '+hm(D.cool_s):''].filter(Boolean).join(', '):null);
+  h('Battery');r('Battery',pair(p.soc_start,p.soc_end,'%'));r('Remaining',D.kwh_remaining_start!=null?pair(D.kwh_remaining_start,D.kwh_remaining_end,' kWh',1):null);
+  r('Pack temperature',D.t_pack_start_c!=null||D.t_pack_end_c!=null?pair(te(D.t_pack_start_c),te(D.t_pack_end_c),' '+DEG):null);
+  r('Outside',p.t_ext_start_c!=null?pair(te(p.t_ext_start_c),te(D.t_ext_end_c),' '+DEG):null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
+  {const f=flagList(p.flags,p.truncated,D.wall_est);r('Data',p.sample?'<span class="muted">simulated (sample)</span>':f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(power readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
+  const has=k=>S.filter(q=>q[k]!=null).length>1,P=[{get:q=>q[1],name:'Power',u:'kW drawn',c:'var(--series-1)',zero:true,area:true,tip:q=>fmt(q[1],1)+' kW drawn'}];
+  {const hH=S.some(q=>q[5]>0.05),hA=S.some(q=>q[12]>0.05);
+   if(hH||hA){const both=hH&&hA,ac=hA&&!hH;P.push({get:q=>ac?q[12]:q[5],name:both?'Heating and cooling':ac?'A/C compressor':'Coolant heater',u:ac?'kW, estimated from its current':'kW',c:ac?'var(--cool)':'var(--heater)',zero:true,area:true,min:1,
+     extra:both?[{get:q=>q[12],c:'var(--cool)'}]:[],key:both?[['var(--heater)','coolant heater'],['var(--cool)','A/C compressor (est.)']]:[],
+     tip:q=>[q[5]!=null&&(hH||q[5]>0)?'heater '+fmt(q[5],1)+' kW':'',q[12]!=null&&(hA||q[12]>0)?'A/C \u2248 '+fmt(q[12],1)+' kW':''].filter(Boolean).join(' \u00b7 ')})}}
+  if(has(8))P.push({get:q=>q[8],name:'Battery',u:'%',c:'var(--series-1)',pct:true,tip:q=>'battery '+fmt(q[8],0)+'%'});
+  if(has(9))P.push({get:q=>q[9]==null?null:F(q[9]),name:'Pack temperature',u:DEG,c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[9]),0)+' '+DEG});
+  el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>While parked</h3><div class="sub">${S.length>2?'One time axis for all the readings; hover for the values at a moment.':''}</div><div class="cser"></div></div></div>`;
+  if(S.length>2)timeChart(el.querySelector('.cser'),S,p.start,P,q=>q[10]);else el.querySelector('.cser').innerHTML='<div class="sub">Too short for a profile.</div>'}
 // ---- one leg, opened: the drive over time (power, speed, elevation, heater with the battery's mode shaded, battery %, pack and outside temperature) and its readings
 function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u,d=0)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,d)} \u2192 ${b==null?'?':fmt(b,d)}${u}`;
   const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),mi=l.km*KM,e2=eff(l.km,l.kwh_net),F_=[];
@@ -526,7 +558,10 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
   r('Moving / total',`${hm(D.moving_s??l.drive_s)} / ${hm(l.duration_s)}`);r('Average speed',l.drive_s>0?fmt(mi/(l.drive_s/3600),0)+' mph <span class="muted">while moving</span>':null);
   r('Top speed',l.max_kph!=null?fmt(l.max_kph*KM,0)+' mph':null);r('Over 65 mph',D.fast_s>0?hm(D.fast_s):null);
   r('Climb / descent',l.climb_m!=null?`${fmt(l.climb_m*3.28084,0)} / ${D.descent_m!=null?fmt(D.descent_m*3.28084,0):'\u2014'} ft`:null);
-  h('Energy');r('Efficiency',e2!=null?`${efs(e2)} ${EU} <span class="muted">(${eother(e2)})</span>`:null);
+  h('Energy');r('Efficiency',e2!=null?`${efs(e2)} ${EU} <span class="muted">(${eother(e2)}; moving only)</span>`:null);
+  {const W=l.warmup;if(W&&W.kwh>0.005){const ac=[W.heater>0.005?'heater '+fmt(W.heater,2):'',W.ac>0.005?'A/C \u2248 '+fmt(W.ac,2):''].filter(Boolean).join(', ');
+    r('Warm-up',`${fmt(W.kwh,2)} kWh in ${hm(W.s)} <span class="muted">(the truck on and parked before it moved${ac?': '+ac+' kWh':''})</span>`);
+    r('With the warm-up',`${efs(eff(l.km,l.kwh_net+W.kwh))} ${EU} <span class="muted">(${fmt(l.kwh_net+W.kwh,1)} kWh in all)</span>`)}}
   r('Used, net',fmt(l.kwh_net,1)+' kWh'+(D.kwh_out!=null?` <span class="muted">(${fmt(D.kwh_out,1)} drawn, ${fmt(l.kwh_regen,1)} back from regen)</span>`:''));
   r('Regen',l.kwh_regen!=null&&D.kwh_out>0?`${fmt(l.kwh_regen,1)} kWh <span class="muted">(${fmt(l.kwh_regen/D.kwh_out*100,0)}% of what the motors drew)</span>`:null);
   r('Coolant heater',l.kwh_heater!=null?(l.kwh_heater<0.005?'off':`${fmt(l.kwh_heater,2)} kWh`+(l.kwh_net>0.1?` <span class="muted">(${fmt(l.kwh_heater/l.kwh_net*100,0)}% of the energy used)</span>`:'')):null);

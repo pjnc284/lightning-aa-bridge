@@ -1443,6 +1443,75 @@ int main() {
         CHECK(near(s.log.currentTrip().precond_s, r.precond_s, 1e-9));
     }
 
+    {
+        // ---- Warm-up: the truck on and parked (12 V over 13.5 V) before it moves is the drive's warm-up, not a record of its own
+        Sim s; In on; on.lv = 14.6; on.kw = 6.0; on.heater = 4.0;
+        s.go(In(), 5); CHECK(!s.log.idleOpen());                                   // awake, 12 V unknown: not on
+        s.go(on, 600);
+        CHECK(s.log.idleOpen() && s.log.tripStanding() && !s.log.tripOpen() && s.done.empty());
+        CHECK(s.log.checkpoint().find("session=1") != std::string::npos);
+        In d = driving(72, 18.0); d.lv = 14.6; s.go(d, 600);
+        CHECK(s.log.tripOpen() && !s.log.idleOpen());
+        In off = In(); off.lv = 12.1; s.go(off, 30); s.go(sleeping(), 61);
+        CHECK(s.done.size() == 1);
+        if (s.done.size() == 1) {
+            const Record& r = s.done[0];
+            CHECK(r.kind == Record::TRIP && r.session == 0 && near(r.warmup_s, 600, 4) && near(r.kwh_warmup, 6.0 * 600 / 3600, 0.05) && near(r.warmup_heater_kwh, 4.0 * 600 / 3600, 0.05));
+            CHECK(r.warmup_cool_kwh < 0);                                          // the compressor never read: unknown
+            CHECK(near(r.kwh_out, 18.0 * 600 / 3600, 0.1));                         // the drive's own energy leaves the warm-up out
+            Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.kwh_warmup, r.kwh_warmup, 1e-3) && near(back.warmup_s, r.warmup_s, 1e-3) && near(back.warmup_heater_kwh, r.warmup_heater_kwh, 1e-3));
+            Record b2 = r; b2.start_wall_s = r.end_wall_s + 60; b2.kwh_warmup = 0.5; b2.warmup_s = 100;
+            const Record m = mergeRecords(r, b2); CHECK(near(m.kwh_warmup, r.kwh_warmup + 0.5, 1e-9) && near(m.warmup_s, r.warmup_s + 100, 1e-9));
+            Record none = r; none.kwh_warmup = -1; none.warmup_s = -1; Record b3 = none; b3.start_wall_s = r.end_wall_s + 60;
+            CHECK(mergeRecords(none, b3).kwh_warmup < 0);                          // neither had one: still unknown
+        }
+    }
+    {
+        // ---- Parked with the truck on, never driven: a record of its own (session 1), ended by switching off, sleep or a plug
+        Sim s; In on; on.lv = 14.6; on.kw = 3.0; on.comp = 8.0;
+        s.go(on, 900);
+        In off = In(); off.lv = 12.1; s.go(off, 29); CHECK(s.done.empty() && s.log.idleOpen());
+        s.go(off, 2);
+        CHECK(s.done.size() == 1 && !s.log.idleOpen());
+        if (s.done.size() == 1) {
+            const Record& r = s.done[0];
+            CHECK(r.kind == Record::TRIP && r.session == 1 && r.end_reason == "off" && r.id.find("-w") != std::string::npos);
+            CHECK(near(r.duration_s(), 900, 3) && r.dist_km == 0 && near(r.kwh_out, 3.0 * 900 / 3600, 0.05) && r.kwh_warmup < 0);
+            CHECK(!r.curve.empty());
+            TripCounters c; CHECK(!c.add(r));                                     // Trip A / B count drives only
+            Record b = r; b.start_wall_s = r.end_wall_s + 60; CHECK(!canMerge(r, b, 14400));   // never merged into a neighbour
+            Record d = r; d.session = 0; d.start_wall_s = r.end_wall_s + 60; CHECK(!canMerge(r, d, 14400));
+        }
+        s.go(off, 300); CHECK(s.done.size() == 1 && !s.log.idleOpen());            // off: nothing more
+    }
+    {
+        // A short one (a minute on) is dropped; sleep ends one
+        Sim s; In on; on.lv = 14.6; on.kw = 2.0;
+        s.go(on, 60); In off = In(); off.lv = 12.1; s.go(off, 40);
+        CHECK(s.done.empty() && !s.log.idleOpen());
+        s.go(on, 300); s.go(sleeping(), 61);
+        CHECK(s.done.size() == 1 && s.done[0].session == 1 && s.done[0].end_reason == "asleep");
+    }
+    {
+        // Plugged in while on: the parked record ends and the charge takes over
+        Sim s; In on; on.lv = 14.6; on.kw = 2.0;
+        s.go(on, 300);
+        In ch = on; ch.chg = obd::CHG_CHARGING; ch.kw = -7.0; ch.cable = true; s.go(ch, 30);
+        CHECK(!s.log.idleOpen() && s.done.size() == 1 && s.done[0].session == 1 && s.done[0].end_reason == "plugged");
+    }
+    {
+        // A power cut while parked on: restored as a finished parked record ("power-off", not a power loss); a service restart carries on with it
+        Sim s; In on; on.lv = 14.6; on.kw = 3.0;
+        s.go(on, 400);
+        const std::string ck = s.log.checkpoint();
+        TripLog::Cfg c2; c2.boot_id = "feedface00000000"; TripLog r(c2);
+        CHECK(r.restore(ck));
+        auto rec = r.drain();
+        CHECK(rec.size() == 1 && rec[0].session == 1 && rec[0].end_reason == "power-off" && !(rec[0].flags & F_POWER_LOSS) && !r.idleOpen());
+        TripLog::Cfg c3; c3.boot_id = "abcdef0123456789"; TripLog q(c3);
+        int res = 0; q.restore(ck, s.t + 2000, 60000, &res); CHECK(res == 1 && q.drain().empty() && q.idleOpen());
+    }
+
     std::printf(fails ? "TRIP TEST FAILED (%d)\n" :
                         "TRIP TEST PASSED (ALL PASSED)\n", fails);
 

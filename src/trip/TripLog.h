@@ -8,6 +8,10 @@
 // Trip: starts after a few seconds of movement while not plugged in, ends when plugged in or after the truck goes to sleep.
 // Charge: starts when charging has held for 10 s, ends when unplugged, done, at its target (the battery % reached the charge target and charging stopped, for 60 s),
 // faulted, or stopped (plugged in, not charging, for 5 min). The two never overlap.
+// Parked with the truck on (a trip record with session = 1): unplugged, not moving, and the truck on (the 12 V above 13.5 V: the DC/DC only runs while the truck
+// is on or charging). A remote start or a warm-up before leaving. When the truck then drives, it is no record of its own: the trip that starts gets its
+// energy, time, heater and A/C as its warm-up (kwh_warmup ...), and the trip's efficiency stays the driving alone. When it never drives, it is a record of its own
+// (at least 2 min long): ends when switched off (30 s), plugged in (5 s), asleep (60 s), or when the relay cuts the Pi's power (finished at the next start).
 // Conditioning (a charge record with session = 1, kept apart from charging): plugged in, not charging, and power coming from the station (or the truck in its
 // PRE_COND charge state) for 30 s - keeping a cold pack warm, or departure-time warming of the battery and cabin. Ends when unplugged, when charging starts, after
 // 5 min with no power drawn, or when the truck goes to sleep. Never merged with a charge.
@@ -86,7 +90,10 @@ struct Record {
     double kwh_req = -1;                               // a charge: pack volts x the amps the pack asked the charger for (4842), while charging: the most a DC station can have sent. -1 = never read
     double kwh_dcdc = -1;                              // a charge: the DC/DC converter's 12 V output (4836 x 402A) while charging, -1 = never read. On DC the station feeds it too
     double heat_s = -1, cool_s = -1;                   // time the battery's thermal mode was HEAT / a coolant (cooling) mode, -1 = never read
-    double session = 0;                                // a charge record: 0 charging, 1 conditioning while plugged in (not charging: keeping the pack warm, departure warming)
+    double session = 0;                                // a charge record: 0 charging, 1 conditioning while plugged in (not charging: keeping the pack warm, departure warming);
+                                                       // a trip record: 0 a drive, 1 parked with the truck on and never driven (a warm-up or remote start on its own)
+    // A drive's warm-up: the truck on and parked (unplugged) just before it moved. Not part of the trip's energy or efficiency. -1 = none, or not read.
+    double kwh_warmup = -1, warmup_s = -1, warmup_heater_kwh = -1, warmup_cool_kwh = -1;   // net kWh drawn, seconds, the coolant heater's and the A/C compressor's kWh
     double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
     double coverage = 0;                          // fraction of the time with fresh pack power (a charge: of the time until it last charged)
     unsigned flags = 0;
@@ -135,7 +142,8 @@ public:
     void flush(int64_t wall_s);                 // clean shutdown: finish an open trip; an open charge stays open (in the checkpoint) for the next start
     bool endTrip(int64_t wall_s);               // the driver's "End drive": finish the open trip now ("ended"); false if none was open
     bool endCharge(int64_t wall_s);             // the "close" command (aa-bridge-close): finish the open charge now ("closed", or "complete" at its target), held or not; false if none was open
-    bool tripStanding() const { return trip_.active && trip_.standing; }   // a trip is open and the truck is stopped: checkpoint more often
+    bool tripStanding() const { return (trip_.active && trip_.standing) || idle_.active; }   // a trip is open and the truck is stopped, or parked with the truck on: checkpoint more often (the relay cuts the Pi's power at switch-off)
+    bool idleOpen() const { return idle_.active; }   // parked with the truck on (a warm-up that may still become a drive's)
     bool chargeHeld() const { return charge_.active && charge_.held; }      // a charge waits for the truck's next answer (it went quiet, or the Pi rebooted or lost power)
 
 private:
@@ -159,7 +167,11 @@ private:
         int64_t draw_ms = 0;                                                      // conditioning: the last tick power came from the station
     };
     Cfg cfg_;
-    Open trip_, charge_, cond_;
+    Open trip_, charge_, cond_, idle_;
+    int64_t idle_off_since_ = 0, idle_plug_since_ = 0, idle_asleep_since_ = 0;   // parked with the truck on: switched off, plugged in, asleep
+    static bool truckOn(const obd::Snapshot& s);                 // the 12 V says the DC/DC runs (above 13.5 V): the truck is on (or charging)
+    void startIdle(const obd::Snapshot& s, int64_t wall_s);
+    void idleTick(const obd::Snapshot& s, const vehicle::Snapshot* v, int64_t wall_s, int64_t dt, bool awake, bool plugged);
     std::vector<Record> done_;
     int64_t last_now_ = 0, wall_valid_start_ = 0;
     // start candidates (debounce)

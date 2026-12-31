@@ -301,7 +301,7 @@ int main(int argc, char* argv[]) {
         int resumed = 0;
         if (tlog->restore(tstore->readCheckpoint(), mono_now, (int64_t)config.trip_resume_s * 1000, &resumed)) {   // a trip or charge was open when the power went: keep what we know of it
             bool counted = false;
-            for (const trip::Record& r : tlog->drain()) { std::cout << "[Trip] recovered after a power loss: " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << std::endl; tstore->append(r); counted |= counters.add(r); }
+            for (const trip::Record& r : tlog->drain()) { std::cout << "[Trip] recovered after a power loss: " << (r.kind == trip::Record::TRIP ? (r.session > 0.5 ? "parked (truck on) " : "trip ") : "charge ") << r.id << std::endl; tstore->append(r); counted |= counters.add(r); }
             if (counted) tstore->writeCounters(counters.serialize());   // before the checkpoint goes: never counted twice, never lost
         }
         if (resumed && tlog->chargeHeld()) {
@@ -430,7 +430,10 @@ int main(int argc, char* argv[]) {
                 const std::vector<trip::Record> fin = tlog->drain();
                 bool counters_changed = false;
                 for (const trip::Record& r : fin) {
-                    std::cout << "[Trip] finished " << (r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << " (" << r.end_reason << ") " << (r.kind == trip::Record::TRIP ? std::to_string(r.dist_km) + " km " : std::to_string(r.kwh_pack) + " kWh ") << "flags " << r.flags << std::endl;
+                    const bool parked = r.kind == trip::Record::TRIP && r.session > 0.5;   // parked with the truck on, never driven
+                    std::cout << "[Trip] finished " << (parked ? "parked (truck on) " : r.kind == trip::Record::TRIP ? "trip " : "charge ") << r.id << " (" << r.end_reason << ") "
+                              << (parked ? std::to_string(r.net_kwh()) + " kWh used in " + std::to_string((int)r.duration_s()) + " s " : r.kind == trip::Record::TRIP ? std::to_string(r.dist_km) + " km " : std::to_string(r.kwh_pack) + " kWh ")
+                              << (r.kind == trip::Record::TRIP && r.kwh_warmup >= 0 ? "warm-up " + std::to_string(r.kwh_warmup) + " kWh in " + std::to_string((int)r.warmup_s) + " s " : std::string()) << "flags " << r.flags << std::endl;
                     trip::TripStore* st = tstore.get(); writer.post([st, r] { st->append(r); });
                     counters_changed |= counters.add(r);
                 }

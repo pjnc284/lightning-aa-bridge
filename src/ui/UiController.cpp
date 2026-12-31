@@ -766,7 +766,7 @@ void UiController::fillTripsLocked(Model& m) const {
     const bool wh = prefs_.eff_unit == 1;                                        // Settings > Efficiency: the tile in that unit, the other one under it
     const bool tc = prefs_.temp_c; const char* degU = tc ? "\xc2\xb0" "C" : "\xc2\xb0" "F";   // Settings > Temperature
     // tiles: the live (or latest) trip's distance and efficiency
-    const trip::Record* t = nullptr; for (const auto& r : items) if (r.kind == trip::Record::TRIP && !isCounter(r)) { t = &r; break; }
+    const trip::Record* t = nullptr; for (const auto& r : items) if (r.kind == trip::Record::TRIP && r.session < 0.5 && !isCounter(r)) { t = &r; break; }   // a drive (not parked with the truck on)
     // the two tiles say the same in the list and in a trip's detail: Distance (mi) and Efficiency (mi/kWh); only what trip they are about differs
     m.energy_big_a_label = std::string("Distance") + (t ? (t->end_reason == "in progress" ? "  (this trip)" : "  (last trip)") : ""); m.energy_big_a = t ? fmtd("%.1f", t->dist_km * 0.621371) + " mi" : dash;
     m.energy_big_b_label = "Efficiency"; m.energy_big_b = (t && t->mi_per_kwh() > 0) ? effStr(t->mi_per_kwh(), wh) : std::string(dash);
@@ -803,10 +803,20 @@ void UiController::fillTripsLocked(Model& m) const {
             const bool live = r.end_reason == "in progress";
             m.trip_live_drive = live && r.kind == trip::Record::TRIP;
             const bool cond = r.kind == trip::Record::CHARGE && r.session > 0.5;                       // plugged-in conditioning: power from the station, not charging
-            m.energy_big_a_label = r.kind == trip::Record::TRIP ? "Distance" : cond ? "From the station" : "Energy added";      // the date is a row below, not squeezed into the tile
+            const bool parked = r.kind == trip::Record::TRIP && r.session > 0.5;                       // parked with the truck on, never driven (a warm-up or remote start)
+            m.energy_big_a_label = parked ? "Energy used" : r.kind == trip::Record::TRIP ? "Distance" : cond ? "From the station" : "Energy added";      // the date is a row below, not squeezed into the tile
             row("Started", tripWhen(r));
             { const std::string f = flagsText(r.flags); if (!f.empty()) row("Notes", f, "", 2); }      // right under the date: the last rows are the ones that go when the screen is short
-            if (r.kind == trip::Record::TRIP) {
+            if (parked) {
+                m.energy_big_a = fmtd("%.2f", r.net_kwh()) + " kWh"; m.energy_big_b_label = "Truck on"; m.energy_big_b = durText(r.duration_s());
+                row("What", "Parked with the truck on, not driven");
+                climateRows(r);
+                if (r.heat_s > 30) row("Battery heating", durText(r.heat_s));
+                if (r.cool_s > 30) row("Battery cooling", durText(r.cool_s));
+                row("Battery", fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end), "%");
+                if (r.t_ext_start_c > -900) row("Outside", fmtd("%.0f", tconv(r.t_ext_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_ext_end_c, tc)), degU);
+                if (r.t_pack_start_c > -900) row("Pack temp", fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)), degU);
+            } else if (r.kind == trip::Record::TRIP) {
                 m.energy_big_a = fmtd("%.1f", r.dist_km * 0.621371) + " mi"; m.energy_big_b_label = "Efficiency"; m.energy_big_b = r.mi_per_kwh() > 0 ? effStr(r.mi_per_kwh(), wh) : std::string(dash);
                 if (r.mi_per_kwh() > 0) m.energy_sub_b = effStr(r.mi_per_kwh(), !wh);
                 row("Driving time", durText(r.duration_s()));                               // the sum of the drives: a merged trip does not count the time parked in between
@@ -818,6 +828,10 @@ void UiController::fillTripsLocked(Model& m) const {
                 if (r.t_max_start_c > -900) row("Pack max", fmtd("%.0f", tconv(r.t_max_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_max_end_c > -900 ? r.t_max_end_c : r.t_max_start_c, tc)), degU);   // the warmest module, start and end
                 else if (r.t_pack_max_c > -900) row("Pack max", fmtd("%.0f", tconv(r.t_pack_max_c, tc)), degU);                  // records from before: the highest pack reading
                 climateRows(r);                                                                                                            // only what ran
+                if (r.kwh_warmup >= 0.005) {                                                                                               // parked with the truck on before it moved: not in the efficiency
+                    row("Warm-up", durText(r.warmup_s) + "  \xc2\xb7  " + fmtd("%.2f", r.kwh_warmup), "kWh");
+                    if (r.dist_km > 0 && r.net_kwh() + r.kwh_warmup > 0.05) row("With warm-up", effStr(r.dist_km * 0.621371 / (r.net_kwh() + r.kwh_warmup), wh));
+                }
             } else if (cond) {
                 m.energy_big_a = r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) + " kWh" : std::string(dash); m.energy_big_b_label = "Pack temp";
                 m.energy_big_b = r.t_pack_start_c > -900 ? fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)) + degU : std::string(dash);
@@ -840,7 +854,8 @@ void UiController::fillTripsLocked(Model& m) const {
                 climateRows(r);
             }
             row("Ended", (live ? std::string("in progress") : r.end_reason.empty() ? std::string(dash) : r.end_reason) + "  \xc2\xb7  data " + fmtd("%.0f", r.coverage * 100) + "%", "", r.coverage < 0.5 ? 2 : 0);
-            if (r.kind == trip::Record::TRIP) {
+            if (parked) m.trip_map_note = "Parked with the truck on: no drive to map";
+            else if (r.kind == trip::Record::TRIP) {
                 std::vector<trip::Point> pts; if (track_lookup_ && track_lookup_(r.id, pts) && pts.size() >= 2) {
                     const size_t step = std::max<size_t>(1, (pts.size() + 299) / 300);          // at most ~300 points for the mini-map
                     for (size_t i = 0; i < pts.size(); i += step) m.trip_track.push_back({pts[i].lat, pts[i].lon});
@@ -875,8 +890,10 @@ void UiController::fillTripsLocked(Model& m) const {
             m.trip_rows.push_back(std::move(tr)); continue;
         }
         const bool cond = r.kind == trip::Record::CHARGE && r.session > 0.5;
-        tr.title = std::string(r.kind == trip::Record::TRIP ? "Trip  " : cond ? "Conditioning  " : "Charge  ") + tripWhen(r);
-        if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r, wh) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
+        const bool parked = r.kind == trip::Record::TRIP && r.session > 0.5;
+        tr.title = std::string(parked ? "Truck on  " : r.kind == trip::Record::TRIP ? "Trip  " : cond ? "Conditioning  " : "Charge  ") + tripWhen(r);
+        if (parked) tr.summary = fmtd("%.2f", r.net_kwh()) + " kWh used     " + durText(r.duration_s()) + " parked     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
+        else if (r.kind == trip::Record::TRIP) tr.summary = fmtd("%.1f", r.dist_km * 0.621371) + " mi     " + effText(r, wh) + "     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
         else if (cond) tr.summary = (r.kwh_wall >= 0 ? fmtd("%.2f", r.kwh_wall) : std::string("-")) + " kWh from the station     " + durText(r.duration_s()) + (r.t_pack_start_c > -900 ? "     pack " + fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)) + degU : std::string());
         else tr.summary = "+" + fmtd("%.1f", r.kwh_pack) + " kWh     " + chargeKind(r) + "peak " + fmtd("%.0f", r.peak_kw) + " kW     " + fmtd("%.0f", r.soc_start) + " \xe2\x86\x92 " + fmtd("%.0f", r.soc_end) + "%";
         tr.level = live ? 1 : (r.flags & (trip::F_SIGN_SUSPECT | trip::F_DIST_MISMATCH)) ? 2 : 0;
