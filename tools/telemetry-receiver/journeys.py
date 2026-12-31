@@ -798,6 +798,7 @@ def make_sample(now_s):
     with open(SAMPLE_FILE, encoding="utf-8") as f:
         D = json.load(f)
     rnd = random.Random(7)
+    odo = [41873.0]   # the truck's odometer, km: it moves with each sample drive
     day0 = int(now_s // 86400) * 86400 - 11 * 86400 + SAMPLE_TZ_S        # local midnight, eleven days back
 
     def at_local(day, hour):
@@ -848,7 +849,7 @@ def make_sample(now_s):
             r = _sample_drive(G, t, soc, tp, rnd, precond=bool(nxt and nxt[0] == "dc"))
             t_ext0, t_ext1 = sample_weather(G[0][0], t), sample_weather(G[-1][0], t + r["t"])
             out.append(doc("trip", t, r["t"], "parked", dict({"trip_name": "Wilmington to Key West and back"} if not any(o["kind"] == "trip" for o in out) else {}, **{
-                "distance_km": round(r["km"], 3), "kwh_out": round(r["used"], 3), "kwh_regen": round(r["regen"], 3), "soc_start": round(soc, 1), "soc_end": round(r["soc"], 1),
+                "distance_km": round(r["km"], 3), "odo_start_km": round(odo[0]), "odo_end_km": round(odo[0] + r["km"]), "kwh_out": round(r["used"], 3), "kwh_regen": round(r["regen"], 3), "soc_start": round(soc, 1), "soc_end": round(r["soc"], 1),
                 "moving_s": r["moving"], "t_ext_start_c": round(t_ext0, 1), "t_ext_end_c": round(t_ext1, 1),
                 "t_ext_avg_c": round(sum(p[7] for p in r["cur"]) / max(1, len(r["cur"])), 1),
                 "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(r["tp"], 1), "t_pack_max_c": round(max([tp] + [p[11] for p in r["cur"]]), 1),
@@ -861,6 +862,7 @@ def make_sample(now_s):
                 out[-1]["data"].update(warm)
             soc, tp, t = r["soc"], r["tp"], t + r["t"]
             last_end, last_pos = t, (G[-1][0], G[-1][1])
+            odo[0] += r["km"]
         elif step[0] == "idle":                                      # parked with the truck on and the A/C running, never driven (a session-1 record)
             t = max(t, at_local(step[1], step[2]))
             settle(t)
@@ -872,7 +874,7 @@ def make_sample(now_s):
                 e += kw / 60.0
                 cur.append([k, kw, round(soc - e / SAMPLE_USABLE * 100, 1), round(e, 3), 0, 0.0, 2.0, round(out_c, 1), 0.0, 0, 0, round(tp, 1), ac_kw, round(15.02 - 0.04 * (ac_kw > 1) + 0.01 * (k % 7 - 3), 2)])
             soc -= e / SAMPLE_USABLE * 100
-            out.append(doc("trip", t, dur, "off", {"session": 1, "distance_km": 0.0, "kwh_out": round(e, 3), "kwh_regen": 0.0, "soc_start": round(s0, 1),
+            out.append(doc("trip", t, dur, "off", {"session": 1, "distance_km": 0.0, "odo_start_km": round(odo[0]), "odo_end_km": round(odo[0]), "kwh_out": round(e, 3), "kwh_regen": 0.0, "soc_start": round(s0, 1),
                 "soc_end": round(soc, 1), "moving_s": 0, "t_ext_start_c": round(out_c, 1), "t_ext_end_c": round(out_c, 1), "t_ext_avg_c": round(out_c, 1),
                 "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(tp, 1), "kwh_heater": 0.0, "kwh_cool": round(sum(p[12] for p in cur) / 60.0, 3),
                 "heat_s": 0, "cool_s": 0, "lat": last_pos[0], "lon": last_pos[1],
@@ -899,7 +901,7 @@ def make_sample(now_s):
             e, ch_s = R[-1]["e"], int(round(R[-1]["t"] * 60))
             dcdc = 0.35 * ch_s / 3600.0
             out.append(doc("charge", t0, ch_s + 60, "unplugged", {
-                "is_dc": 1, "session": 0, "place": 0, "soc_start": round(soc, 1), "soc_end": round(R[-1]["s"], 1), "kwh_pack": round(e, 2), "kwh_by_counter": round(e * 0.985, 2),
+                "is_dc": 1, "session": 0, "place": 0, "odo_start_km": round(odo[0]), "odo_end_km": round(odo[0]), "soc_start": round(soc, 1), "soc_end": round(R[-1]["s"], 1), "kwh_pack": round(e, 2), "kwh_by_counter": round(e * 0.985, 2),
                 "kwh_dcdc": round(dcdc, 3), "kwh_heater": round(kwh_htr, 3), "kwh_cool": round(kwh_ac, 3), "peak_kw": round(max(q["kw"] for q in R), 1), "avg_kw": round(e / (ch_s / 3600.0), 1), "charge_s": ch_s,
                 "soc_target": 100, "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(R[-1]["pack"], 1), "t_pack_max_c": round(max(q["pack"] for q in R), 1),
                 "pin_max_c": round(max(q["pin"] for q in R), 1), "t_ext_start_c": round(out_c, 1), "t_ext_end_c": round(out_c, 1), "lat": st["lat"], "lon": st["lon"],
@@ -928,7 +930,7 @@ def make_sample(now_s):
                 cur.append([sec, round(pk, 2), round(min(s, target), 1), round(e, 2), 0, round(tp, 1), round(13.95 + 0.25 * min(1.0, sec / 900.0), 2)])
             reached = sec
             at_home = where == "home"
-            data = {"is_dc": 0, "session": 0, "place": 1 if at_home else 0, "soc_start": round(soc, 1), "soc_end": round(min(s, target), 1), "kwh_pack": round(e, 2),
+            data = {"is_dc": 0, "session": 0, "place": 1 if at_home else 0, "odo_start_km": round(odo[0]), "odo_end_km": round(odo[0]), "soc_start": round(soc, 1), "soc_end": round(min(s, target), 1), "kwh_pack": round(e, 2),
                     "kwh_by_counter": round(e * 0.985, 2), "kwh_wall": round(ew, 2), "peak_kw": round(max(q[1] for q in cur), 1), "avg_kw": round(e / (sec / 3600.0), 1),
                     "charge_s": sec, "evse_v_avg": volts, "evse_a_avg": amps, "evse_a_max": amps, "evse_offer_a": offer, "soc_target": target,
                     "target_reached_s": reached, "t_pack_start_c": cur[0][5], "t_pack_end_c": cur[-1][5], "lat": pos[0], "lon": pos[1],

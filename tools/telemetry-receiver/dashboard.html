@@ -435,7 +435,8 @@ function logPanel(el,c){const D=c.detail||{},k=costOf(c),F_=[],h=t=>F_.push(`<di
 // ---- one trip: its legs and the charges on the way, the readings to compare, the route, the battery ------------------------------------------------------
 function detail(j){
   document.title=jname(j);$('#title').textContent=jname(j);const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),same=dstr(j.start)===dstr(j.end);
-  $('#subtitle').textContent=(same?`${dstr(j.start)} \u00b7 ${tm(j.start)} to ${tm(j.end)}`:`${tstr(j.start)} to ${tstr(j.end)}`)+(j.open?' \u00b7 not back home yet':'');
+  const odo0=j.legs.map(l=>(l.detail||{}).odo_start_km).find(v=>v!=null),odo1=j.legs.map(l=>(l.detail||{}).odo_end_km).filter(v=>v!=null).pop();   // the odometer when the trip began and ended
+  $('#subtitle').textContent=(same?`${dstr(j.start)} \u00b7 ${tm(j.start)} to ${tm(j.end)}`:`${tstr(j.start)} to ${tstr(j.end)}`)+(odo0!=null?` \u00b7 odometer ${fmt(odo0*KM,0)}${odo1!=null&&odo1>odo0?' \u2192 '+fmt(odo1*KM,0):''} mi`:'')+(j.open?' \u00b7 not back home yet':'');
   nav('trips',true);
   const dcs=j.charges.filter(c=>c.dc===1),legs=j.legs,idles=j.idles||[],byId=Object.fromEntries([...legs.map((l,i)=>[l.id,['leg',l,i]]),...j.charges.map((c,i)=>[c.id,['charge',c,i]]),...idles.map((p,i)=>[p.id,['idle',p,i]])]);
   const tiles=[[fmt(j.km*KM,0),'mi','Distance'],[hm(j.drive_s),'','Driving'],[efs(eff(j.km_legs,j.kwh_legs)),EU,'Efficiency'],[fmt(j.kwh_net,0),'kWh','Used while driving'],
@@ -490,7 +491,7 @@ function detail(j){
 function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=t=>t==null?null:F(t),pair=(a,b,u)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,0)} \u2192 ${b==null?'?':fmt(b,0)}${u}`;
   const jeff=j?eff(j.km_legs,j.kwh_legs):null,kwh=c.kwh_pack,ck=costOf(c),per=ck&&kwh>0?ck.v/kwh:null,tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
   const F_=[];const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
-  h(c.cond?'Plugged in, not charging':'Session');if(c.cond)r('What',"keeping the battery warm, or warming it and the cabin for a departure time");r('Date',c.start?dspan(c.start,c.end):null);r('Time',`${tm(c.start)} to ${tm(c.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Plugged in',hm(c.duration_s));
+  h(c.cond?'Plugged in, not charging':'Session');if(c.cond)r('What',"keeping the battery warm, or warming it and the cabin for a departure time");r('Date',c.start?dspan(c.start,c.end):null);r('Time',`${tm(c.start)} to ${tm(c.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Plugged in',hm(c.duration_s));r('Odometer',D.odo_start_km?fmt(D.odo_start_km*KM,0)+' mi':null);
   if(c.charge_s>0&&Math.abs(c.charge_s-(c.duration_s||0))>90)r('Charging',hm(c.charge_s));if(D.precond_s>0)r('Preconditioning',hm(D.precond_s));
   r('Ended',{target:'at the target',unplugged:'unplugged',ended:'ended',shutdown:'the Pi switched off',held:'went quiet (truck asleep)'}[c.end_reason]||esc(c.end_reason||''));
   h('Battery');r('Battery',`${pair(c.soc_start,c.soc_end,'%')}${D.soc_target?` <span class="muted">(target ${fmt(D.soc_target,0)}%)</span>`:''}`);
@@ -535,7 +536,7 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
 function idlePanel(el,p){const D=p.detail||{},S=D.series||[],te=t=>t==null?null:F(t),pair=(a,b,u,d=0)=>a==null&&b==null?'\u2014':`${a==null?'?':fmt(a,d)} \u2192 ${b==null?'?':fmt(b,d)}${u}`;
   const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),F_=[],h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
   h('Parked with the truck on');r('What','a warm-up, pre-cooling or the truck left on, not driven afterwards');r('Date',p.start?dspan(p.start,p.end):null);r('Time',`${tm(p.start)} to ${tm(p.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);
-  r('Truck on',hm(p.duration_s));r('Ended',{off:'switched off',asleep:'went to sleep',plugged:'plugged in','power-off':'switched off (the Pi\'s power went with the truck\'s)'}[p.end_reason]||esc(p.end_reason||''));
+  r('Truck on',hm(p.duration_s));r('Odometer',D.odo_start_km?fmt(D.odo_start_km*KM,0)+' mi':null);r('Ended',{off:'switched off',asleep:'went to sleep',plugged:'plugged in','power-off':'switched off (the Pi\'s power went with the truck\'s)'}[p.end_reason]||esc(p.end_reason||''));
   h('Energy');r('Used, net',fmt(p.kwh_net,2)+' kWh');
   r('Coolant heater',p.kwh_heater!=null?(p.kwh_heater<0.005?'off':`${fmt(p.kwh_heater,2)} kWh`+(p.kwh_net>0.05?` <span class="muted">(${fmt(p.kwh_heater/p.kwh_net*100,0)}% of it)</span>`:'')):null);
   r('A/C compressor',p.kwh_cool!=null?(p.kwh_cool<0.005?'off':`\u2248 ${fmt(p.kwh_cool,2)} kWh`+(p.kwh_net>0.05?` <span class="muted">(${fmt(p.kwh_cool/p.kwh_net*100,0)}% of it; estimated from its current)</span>`:'')):null);
@@ -559,6 +560,7 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
   const tm=s=>new Date(s*1000).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}),mi=l.km*KM,e2=eff(l.km,l.kwh_net),F_=[];
   const h=t=>F_.push(`<div class="h">${t}</div>`),r=(k,v)=>{if(v!=null&&v!=='')F_.push(`<div class="k">${k}</div><div>${v}</div>`)};
   h('Drive');r('Date',l.start?dspan(l.start,l.end):null);r('Time',`${tm(l.start)} to ${tm(l.end)}${D.wall_est?' <span class="muted">(estimated clock)</span>':''}`);r('Distance',fmt(mi,1)+' mi');
+  r('Odometer',D.odo_start_km!=null||D.odo_end_km!=null?pair(D.odo_start_km!=null?D.odo_start_km*KM:null,D.odo_end_km!=null?D.odo_end_km*KM:null,' mi'):null);   // the truck's own reading, start and end
   r('Moving / total',`${hm(D.moving_s??l.drive_s)} / ${hm(l.duration_s)}`);r('Average speed',l.drive_s>0?fmt(mi/(l.drive_s/3600),0)+' mph <span class="muted">while moving</span>':null);
   r('Top speed',l.max_kph!=null?fmt(l.max_kph*KM,0)+' mph':null);r('Over 65 mph',D.fast_s>0?hm(D.fast_s):null);
   r('Climb / descent',l.climb_m!=null?`${fmt(l.climb_m*3.28084,0)} / ${D.descent_m!=null?fmt(D.descent_m*3.28084,0):'\u2014'} ft`:null);

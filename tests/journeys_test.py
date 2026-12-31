@@ -283,6 +283,11 @@ class Sample(unittest.TestCase):
         self.assertAlmostEqual(D["series"][-1][11], L["kwh_net"], delta=0.5)
         self.assertTrue(any(p[1] < 0 for p in D["series"]) and any((p[5] or 0) > 0 for p in D["series"]))   # regen, and the heater on a December morning in NC
         self.assertTrue(105 < max(p[2] for p in D["series"]) < 130)        # 65-80 mph on I-95
+        # the odometer: each leg starts where the last ended, moves by its distance, and the charges read the reading they were plugged in at
+        legs = j["legs"]
+        self.assertAlmostEqual(D["odo_end_km"] - D["odo_start_km"], L["km"], delta=1)
+        self.assertTrue(all(abs(b["detail"]["odo_start_km"] - a["detail"]["odo_end_km"]) <= 1 for a, b in zip(legs, legs[1:])))
+        self.assertTrue(all(c["detail"]["odo_start_km"] > 0 for c in j["charges"]))
         self.assertIsNotNone(D["t_pack_end_c"]); self.assertGreater(D["kwh_out"], L["kwh_net"])
         keys = [l for l in j["legs"] if l["km"] < 70]                         # the Key West days: 30-60 min out and back
         warm = [p for l in keys for p in l["detail"]["series"]]                # ... where the A/C runs: its kW over the drive adds up to the leg's kwh_cool
