@@ -82,6 +82,9 @@ EOT
 # A network camera on this AP (config camera_mac=<mac>, camera_ip=<ip>) always gets the same address, so camera_rtsp stays valid across boots
 CAMMAC=$(conf camera_mac); CAMIP=$(conf camera_ip)
 [ -n "$CAMMAC" ] && [ -n "$CAMIP" ] && echo "dhcp-host=$CAMMAC,$CAMIP" >> /tmp/aa-bridge-dnsmasq.conf
+# The comma 3X of the comma link (config comma_mac=<its Wi-Fi MAC>) always gets comma_host, the address the bridge connects to
+COMMAMAC=$(conf comma_mac); COMMAIP=$(conf comma_host)
+[ -n "$COMMAMAC" ] && [ -n "$COMMAIP" ] && echo "dhcp-host=$COMMAMAC,$COMMAIP" >> /tmp/aa-bridge-dnsmasq.conf
 # Experiment (config ap_dns=1, default off): answer DNS ourselves (every name -> the Pi) so the phone's connectivity probes resolve and fail FAST instead of timing out
 # (hypothesis for the phone leaving the AP ~1.3 s after joining). Off unless asked: unproven.
 if [ "$(conf ap_dns)" = "1" ]; then
