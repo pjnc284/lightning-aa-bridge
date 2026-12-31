@@ -444,7 +444,8 @@ void TripLog::curveTick(Open& o, const obd::Snapshot& s, const vehicle::Snapshot
         }
         p.t_ext_c = valOr(s.t_ext, now, 300000, -999);
         p.t_pack_c = valOr(s.t_pack, now, 60000, -999);
-        if (!trip) { p.pin_c = pinTemp(s, r.is_dc); p.lim_kw = valOr(s.chg_power_limit_kw, now, 15000, -1); p.lv_v = valOr(s.lv_v, now, 15000, -1); if (p.lv_v <= 5) p.lv_v = -1; }
+        if (!trip) { p.pin_c = pinTemp(s, r.is_dc); p.lim_kw = valOr(s.chg_power_limit_kw, now, 15000, -1); }
+        p.lv_v = valOr(s.lv_v, now, 15000, -1); if (p.lv_v <= 5) p.lv_v = -1;   // the 12 V battery: charges, drives and parked with the truck on
         if (o.curve_htr_ms * 3 >= span) p.heater_kw = o.curve_htr_kwh / ((double)o.curve_htr_ms / 3600000.0);
         if (o.curve_ac_ms * 3 >= span) p.ac_kw = o.curve_ac_kwh / ((double)o.curve_ac_ms / 3600000.0);
         if (o.curve_thm_ms * 3 >= span) { p.heat_f = (double)o.curve_heat_ms / (double)o.curve_thm_ms; p.cool_f = (double)o.curve_cool_ms / (double)o.curve_thm_ms; }

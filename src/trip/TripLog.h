@@ -43,7 +43,7 @@ struct Point { int t_s = 0; double lat = 0, lon = 0, alt_m = 0, kph = 0, hdg = 0
 constexpr double ALT_NONE = -1e8;
 struct CurvePoint { int t_s = 0; double kw = 0, soc = -1, kwh = 0; int est = 0; double kph = -1, alt_m = ALT_NONE, t_ext_c = -999, heater_kw = -1, heat_f = -1, cool_f = -1, t_pack_c = -999;
                     double pin_c = -999, lim_kw = -1, ac_kw = -1;      // charges: the inlet's pin temperature (DC pins on DC, the AC coupler on AC), the kW the pack allowed (48FB)
-                    double lv_v = -1; };                                // charges: the 12 V battery's voltage at the point (V; -1 unknown)
+                    double lv_v = -1; };                                // the 12 V battery's voltage at the point (V; -1 unknown; drives from 2026-12-31 on)
 
 enum Flag : unsigned { F_SIGN_SUSPECT = 1, F_POWER_LOSS = 2, F_DIST_MISMATCH = 4, F_TRACK_CUT = 8, F_LOW_COVERAGE = 16,
                       F_FILLED = 32 };   // a charge the truck went quiet on: its end (or the energy over the quiet stretch) comes from the truck's readings when it next answered

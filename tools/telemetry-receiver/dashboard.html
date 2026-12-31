@@ -551,6 +551,7 @@ function idlePanel(el,p){const D=p.detail||{},S=D.series||[],te=t=>t==null?null:
      tip:q=>[q[5]!=null&&(hH||q[5]>0)?'heater '+fmt(q[5],1)+' kW':'',q[12]!=null&&(hA||q[12]>0)?'A/C \u2248 '+fmt(q[12],1)+' kW':''].filter(Boolean).join(' \u00b7 ')})}}
   if(has(8))P.push({get:q=>q[8],name:'Battery',u:'%',c:'var(--series-1)',pct:true,tip:q=>'battery '+fmt(q[8],0)+'%'});
   if(has(9))P.push({get:q=>q[9]==null?null:F(q[9]),name:'Pack temperature',u:DEG,c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[9]),0)+' '+DEG});
+  if(S.filter(q=>q[13]!=null).length>2)P.push({get:q=>q[13],name:'12 V battery',u:'V',c:'var(--series-2)',range:[12,15],tip:q=>'12 V battery '+fmt(q[13],2)+' V'});   // (drives recorded from 2026-12-31 on)
   el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>While parked</h3><div class="sub">${S.length>2?'One time axis for all the readings; hover for the values at a moment.':''}</div><div class="cser"></div></div></div>`;
   if(S.length>2)timeChart(el.querySelector('.cser'),S,p.start,P,q=>q[10]);else el.querySelector('.cser').innerHTML='<div class="sub">Too short for a profile.</div>'}
 // ---- one leg, opened: the drive over time (power, speed, elevation, heater with the battery's mode shaded, battery %, pack and outside temperature) and its readings
@@ -597,6 +598,7 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
   if(has(8))P.push({get:q=>q[8],name:'Battery',u:'%',c:'var(--series-1)',pct:true,tip:q=>'battery '+fmt(q[8],0)+'%'});
   if(has(9))P.push({get:q=>q[9]==null?null:F(q[9]),name:'Pack temperature',u:DEG,c:'var(--series-3)',tip:q=>'pack '+fmt(F(q[9]),0)+' '+DEG});
   if(has(4)&&span(4,F)>=2)P.push({get:q=>q[4]==null?null:F(q[4]),name:'Outside',u:DEG,c:'var(--series-4)',tip:q=>fmt(F(q[4]),0)+' '+DEG+' outside'});
+  if(S.filter(q=>q[13]!=null).length>2)P.push({get:q=>q[13],name:'12 V battery',u:'V',c:'var(--series-2)',range:[12,15],tip:q=>'12 V battery '+fmt(q[13],2)+' V'});   // (drives recorded from 2026-12-31 on)
   el.innerHTML=`<div class="cgrid"><div class="facts">${F_.join('')}</div><div><h3>Over the leg</h3><div class="sub">${S.length>2?'One time axis for all the readings; hover for the values at a moment.':''}</div><div class="cser"></div></div></div><div class="cmp"></div>`;
   if(S.length>2){timeChart(el.querySelector('.cser'),S,l.start,P,q=>q[10]);driveCompare(el.querySelector('.cmp'),[l],'drive',null)}else el.querySelector('.cser').innerHTML='<div class="sub">No profile for this leg: recorded before the bridge kept one.</div>'}
 // Small multiples on one time axis (seconds into the record), one panel per reading, with one crosshair and tooltip across them. P: {get, name, u, c (colour),

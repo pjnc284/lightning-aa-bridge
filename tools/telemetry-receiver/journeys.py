@@ -219,7 +219,7 @@ def thin(pts, n):
 
 def leg_detail(d, x):
     """What a leg's panel shows beyond its row: the drive over time (seconds in, kW (+ drawn, - regen), km/h, altitude m, outside C, heater kW, the share of
-    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated, kWh used so far, A/C compressor kW) and its other readings; unknown values
+    the step the battery's mode was HEAT / cooling, battery %, pack C, estimated, kWh used so far, A/C compressor kW, the 12 V battery V) and its other readings; unknown values
     are None."""
     pts = []
     for p in columns(x.get("curve")):
@@ -228,7 +228,7 @@ def leg_detail(d, x):
             continue
         pts.append([t, round(kw, 2), known(p.get("kph"), -0.5), known(p.get("alt_m"), -900), known(p.get("t_ext_c"), -900), known(p.get("heater_kw"), -0.5),
                     known(p.get("heat_f"), -0.5), known(p.get("cool_f"), -0.5), known(p.get("soc"), -0.5), known(p.get("t_pack_c"), -900), 1 if p.get("est") else 0,
-                    num(p.get("kwh")), known(p.get("ac_kw"), -0.5)])
+                    num(p.get("kwh")), known(p.get("ac_kw"), -0.5), known(p.get("lv_v"), 5)])
     out = {"series": thin(pts, 500), "wall_est": bool(d.get("wall_est")), "end_reason": d.get("end_reason")}
     for k, none in (("moving_s", -0.5), ("fast_s", -0.5), ("kwh_out", -0.5), ("kwh_stopped", -0.5), ("peak_kw", -1e9), ("peak_regen_kw", -1e9),
                     ("descent_m", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_end_c", -900),
@@ -775,7 +775,7 @@ def _sample_drive(G, t0, soc0, tp0, rnd, precond):
             kw = acc_kw / acc_n; acc_kw, acc_n = 0.0, 0
             net = used - regen
             cur.append([t, round(kw, 2), round(soc0 - net / SAMPLE_USABLE * 100, 1), round(net, 3), 0, round(v * 3.6, 1), round(alt, 1), round(out_c, 1),
-                        round(heater, 2), heat_f, cool_f, round(tp, 1), round(cool, 2)])
+                        round(heater, 2), heat_f, cool_f, round(tp, 1), round(cool, 2), round(15.08 - 0.05 * (heater > 0) - 0.03 * (cool > 1) + rnd.uniform(-0.03, 0.03), 2)])   # the 12 V: the DC/DC holds ~15 V
         if t % 20 == 0:
             j = min(k + 1, len(G) - 1)
             hd = (math.degrees(math.atan2(G[j][1] - G[k][1], G[j][0] - G[k][0])) + 360) % 360
@@ -856,7 +856,7 @@ def make_sample(now_s):
                 "heat_s": r["heat_s"], "cool_s": r["cool_s"], "precond_s": r["pre_s"], "max_kph": round(r["max_kph"], 1), "climb_m": round(r["climb"]),
                 "descent_m": round(r["desc"]), "from_name": name_of(a, route), "to_name": name_of(b, route),
                 "track": {"columns": ["t_s", "lat", "lon", "alt_m", "kph", "heading"], "points": r["pts"]},
-                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw"], "points": r["cur"]}})))
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw", "lv_v"], "points": r["cur"]}})))
             if warm:
                 out[-1]["data"].update(warm)
             soc, tp, t = r["soc"], r["tp"], t + r["t"]
@@ -870,13 +870,13 @@ def make_sample(now_s):
                 ac_kw = round(2.6 + 0.5 * math.sin(k / 400.0), 2) if k else 0.0
                 kw = round(ac_kw + 0.55, 2) if k else 0.0
                 e += kw / 60.0
-                cur.append([k, kw, round(soc - e / SAMPLE_USABLE * 100, 1), round(e, 3), 0, 0.0, 2.0, round(out_c, 1), 0.0, 0, 0, round(tp, 1), ac_kw])
+                cur.append([k, kw, round(soc - e / SAMPLE_USABLE * 100, 1), round(e, 3), 0, 0.0, 2.0, round(out_c, 1), 0.0, 0, 0, round(tp, 1), ac_kw, round(15.02 - 0.04 * (ac_kw > 1) + 0.01 * (k % 7 - 3), 2)])
             soc -= e / SAMPLE_USABLE * 100
             out.append(doc("trip", t, dur, "off", {"session": 1, "distance_km": 0.0, "kwh_out": round(e, 3), "kwh_regen": 0.0, "soc_start": round(s0, 1),
                 "soc_end": round(soc, 1), "moving_s": 0, "t_ext_start_c": round(out_c, 1), "t_ext_end_c": round(out_c, 1), "t_ext_avg_c": round(out_c, 1),
                 "t_pack_start_c": round(tp, 1), "t_pack_end_c": round(tp, 1), "kwh_heater": 0.0, "kwh_cool": round(sum(p[12] for p in cur) / 60.0, 3),
                 "heat_s": 0, "cool_s": 0, "lat": last_pos[0], "lon": last_pos[1],
-                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw"], "points": cur}}))
+                "curve": {"columns": ["t_s", "kw", "soc", "kwh", "est", "kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "ac_kw", "lv_v"], "points": cur}}))
             t += dur
             last_end = t
         elif step[0] == "dc":

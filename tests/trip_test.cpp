@@ -1459,6 +1459,8 @@ int main() {
             CHECK(r.kind == Record::TRIP && r.session == 0 && near(r.warmup_s, 600, 4) && near(r.kwh_warmup, 6.0 * 600 / 3600, 0.05) && near(r.warmup_heater_kwh, 4.0 * 600 / 3600, 0.05));
             CHECK(r.warmup_cool_kwh < 0);                                          // the compressor never read: unknown
             CHECK(near(r.kwh_out, 18.0 * 600 / 3600, 0.1));                         // the drive's own energy leaves the warm-up out
+            CHECK(r.curve.size() > 10 && near(r.curve[2].lv_v, 14.6, 1e-9));       // the 12 V at each point of a drive too
+            { Record b; CHECK(parseRecord(serializeRecord(r), b) && near(b.curve[2].lv_v, 14.6, 0.005)); }
             Record back; CHECK(parseRecord(serializeRecord(r), back) && near(back.kwh_warmup, r.kwh_warmup, 1e-3) && near(back.warmup_s, r.warmup_s, 1e-3) && near(back.warmup_heater_kwh, r.warmup_heater_kwh, 1e-3));
             Record b2 = r; b2.start_wall_s = r.end_wall_s + 60; b2.kwh_warmup = 0.5; b2.warmup_s = 100;
             const Record m = mergeRecords(r, b2); CHECK(near(m.kwh_warmup, r.kwh_warmup + 0.5, 1e-9) && near(m.warmup_s, r.warmup_s + 100, 1e-9));
@@ -1477,7 +1479,7 @@ int main() {
             const Record& r = s.done[0];
             CHECK(r.kind == Record::TRIP && r.session == 1 && r.end_reason == "off" && r.id.find("-w") != std::string::npos);
             CHECK(near(r.duration_s(), 900, 3) && r.dist_km == 0 && near(r.kwh_out, 3.0 * 900 / 3600, 0.05) && r.kwh_warmup < 0);
-            CHECK(!r.curve.empty());
+            CHECK(!r.curve.empty() && near(r.curve[0].lv_v, 14.6, 1e-9));
             TripCounters c; CHECK(!c.add(r));                                     // Trip A / B count drives only
             Record b = r; b.start_wall_s = r.end_wall_s + 60; CHECK(!canMerge(r, b, 14400));   // never merged into a neighbour
             Record d = r; d.session = 0; d.start_wall_s = r.end_wall_s + 60; CHECK(!canMerge(r, d, 14400));

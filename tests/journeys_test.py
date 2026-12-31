@@ -277,8 +277,9 @@ class Sample(unittest.TestCase):
         j = next(x for x in J if x["kind"] == "trip")
         L = j["legs"][0]
         D = L["detail"]
-        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est, kWh, A/C kW]
-        self.assertTrue(all(len(p) == 13 for p in D["series"]))
+        self.assertGreater(len(D["series"]), 100)                          # [t, kW, km/h, alt m, outside C, heater kW, heat share, cool share, %, pack C, est, kWh, A/C kW, 12 V]
+        self.assertTrue(all(len(p) == 14 for p in D["series"]))
+        self.assertTrue(all(14.8 < p[13] < 15.3 for p in D["series"]))       # the DC/DC holds the 12 V at ~15 V while driving
         self.assertAlmostEqual(D["series"][-1][11], L["kwh_net"], delta=0.5)
         self.assertTrue(any(p[1] < 0 for p in D["series"]) and any((p[5] or 0) > 0 for p in D["series"]))   # regen, and the heater on a December morning in NC
         self.assertTrue(105 < max(p[2] for p in D["series"]) < 130)        # 65-80 mph on I-95
