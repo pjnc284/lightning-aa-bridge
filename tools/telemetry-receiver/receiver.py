@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference receiver for the aa-bridge telemetry upload (protocol v1). Standard library only.
 
-  POST /v1/ingest   body: one JSON document produced by the bridge (kind: trip | charge)
+  POST /v1/ingest   body: one JSON document produced by the bridge (kind: trip | charge | lv)
                     headers: Authorization: Bearer <token>, Idempotency-Key: <the document's id>
                     200 {"status":"stored"}     the document was written
                     409 {"status":"duplicate"}  that id is already stored (the bridge then deletes its copy)
@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 8 * 1024 * 1024
 SAFE = re.compile(r"[^A-Za-z0-9._-]")
-KINDS = {"trip", "charge"}
+KINDS = {"trip", "charge", "lv"}          # lv: the 12 V history, batches of timestamped readings
 MAX_SHOT = 32 * 1024 * 1024
 SHOT_NAME = re.compile(r"^shot-\d{8}-\d{6}(-\d{1,2})?\.png$")
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -94,7 +94,7 @@ def make_handler(token: bytes, data_dir: str):
             except ValueError:
                 return self._send(400, {"error": "invalid json"})
             if not isinstance(doc, dict) or not all(k in doc for k in ("id", "kind", "v")) or doc["kind"] not in KINDS or not isinstance(doc["id"], str) or not doc["id"]:
-                return self._send(400, {"error": "need id, kind (trip|charge) and v"})
+                return self._send(400, {"error": "need id, kind (trip|charge|lv) and v"})
             key = self.headers.get("Idempotency-Key")
             if key is not None and key != doc["id"]:
                 return self._send(400, {"error": "Idempotency-Key does not match the document id"})

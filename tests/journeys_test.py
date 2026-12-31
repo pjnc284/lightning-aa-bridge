@@ -317,7 +317,7 @@ class Sample(unittest.TestCase):
             mine = os.path.join(d, "trip", "abc-1.json")
             open(mine, "w").write("{}")
             journeys.add_sample(d, T0)
-            N = len(journeys.make_sample(T0))
+            N = len(journeys.make_sample(T0)) + 1                           # and its 12 V history (sample-lv.json)
             self.assertEqual(len(os.listdir(journeys.sample_path(d))), N)
             other = os.path.join(journeys.sample_path(d), "notes.txt")     # something else put in the folder stays
             open(other, "w").write("x")
@@ -363,6 +363,40 @@ class Sample(unittest.TestCase):
                 self.assertEqual(post("remove"), 200)
                 self.assertEqual(json.load(urllib.request.urlopen(url + "/api/records", timeout=10)), [])
                 self.assertEqual(post("nonsense"), 400)
+            finally:
+                srv.shutdown()
+
+    def test_the_12v_history(self):
+        import json, threading, urllib.request, urllib.error
+        from http.server import ThreadingHTTPServer
+        import dashboard
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "lv"))
+            day = 86400
+            b1 = {"v": 1, "id": "lv-a", "kind": "lv", "columns": ["wall_s", "v", "a", "soc", "src"],
+                  "points": [[T0, 15.05, 20.0, 88.0, 0], [T0 + 300, 14.5, None, None, 1], [T0 + 600, 99, None, None, 0], ["x", 12.6, None, None, 0]]}
+            b2 = {"v": 1, "id": "lv-b", "kind": "lv", "columns": ["wall_s", "v", "src"], "points": [[T0 + 300, 14.5, 1], [T0 + 10 * day, 12.61, 0]]}   # a batch sent twice overlaps; columns may differ
+            for b in (b1, b2, {"v": 1, "id": "x", "kind": "trip", "points": [[T0, 13.0]]}):
+                with open(os.path.join(d, "lv", b["id"] + ".json"), "w") as f:
+                    json.dump(b, f)
+            with open(os.path.join(d, "lv", "broken.json"), "w") as f:
+                f.write("{")
+            L = dashboard.lv_history(d, 0)
+            self.assertEqual(L, [[T0, 15.05, 20.0, 88.0, 0, False], [T0 + 300, 14.5, None, None, 1, False], [T0 + 10 * day, 12.61, None, None, 0, False]])
+            self.assertEqual([p[0] for p in dashboard.lv_history(d, 7)], [T0 + 10 * day])          # the last 7 days before the newest reading
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(d))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            url = "http://127.0.0.1:%d" % srv.server_port
+            try:
+                self.assertEqual(len(json.load(urllib.request.urlopen(url + "/api/lv?days=0", timeout=10))), 3)
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(url + "/api/lv?days=x", timeout=10)
+                self.assertEqual(e.exception.code, 400)
+                journeys.add_sample(d, T0)                                                        # the sample brings its own, marked
+                S = [p for p in dashboard.lv_history(d, 0) if p[5]]
+                self.assertTrue(len(S) > 200 and all(11 < p[1] < 16 for p in S) and {p[4] for p in S} == {0, 1})
+                self.assertEqual(journeys.remove_sample(d), len(journeys.make_sample(T0)) + 1)
+                self.assertFalse(any(p[5] for p in dashboard.lv_history(d, 0)))
             finally:
                 srv.shutdown()
 

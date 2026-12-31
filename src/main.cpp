@@ -414,6 +414,21 @@ int main(int argc, char* argv[]) {
                     if (ms.energy_kwh.fresh(n, 20000)) lp.kwh = ms.energy_kwh.v;
                     trip::TripStore* st = tstore.get(); const std::string bid = boot_id; writer.post([st, bid, lp] { st->appendPoint(bid, lp); });
                 }
+                if (tstore) {   // the 12 V history: a row every 5 min, and at once on a 0.3 V move (switched on or off, a charge's start or end)
+                    static int64_t next_lv_ms = 0; static double last_lv = -1;
+                    trip::LvPoint lv; lv.mono_ms = n; lv.wall_s = wall; lv.src = -1;
+                    if (ms.lv_v.fresh(n, 15000) && ms.lv_v.v > 5) {                          // the truck's own reading
+                        lv.v = ms.lv_v.v; lv.src = 0;
+                        if (ms.lv_a.fresh(n, 30000)) lv.a = ms.lv_a.v;
+                        if (ms.lv_soc.fresh(n, 60000)) lv.soc = ms.lv_soc.v;
+                    } else if (ms.port_v.fresh(n, 90000) && ms.port_v.v > 5) {               // the truck silent: the adapter's, once a minute
+                        lv.v = ms.port_v.v; lv.src = 1;
+                    }
+                    if (lv.src >= 0 && (n >= next_lv_ms || std::fabs(lv.v - last_lv) >= 0.3)) {
+                        next_lv_ms = n + 300000; last_lv = lv.v;
+                        trip::TripStore* st = tstore.get(); const std::string bid = boot_id; writer.post([st, bid, lv] { st->appendLv(bid, lv); });
+                    }
+                }
             }
             if (tlog) {
                 const vehicle::Snapshot vs = veh_latest->get(); const bool have_v = veh_latest->have();

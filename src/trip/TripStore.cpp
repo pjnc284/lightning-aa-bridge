@@ -33,6 +33,7 @@ const DCol DCOLS[] = {
     {"kwh_req", &Record::kwh_req, -0.5}, {"kwh_dcdc", &Record::kwh_dcdc, -0.5}, {"kwh_cool", &Record::kwh_cool, -0.5}, {"pin_max_c", &Record::pin_max_c, -900},   // a charge: energy asked of the charger, the DC/DC's 12 V output
     {"kwh_warmup", &Record::kwh_warmup, -0.5}, {"warmup_s", &Record::warmup_s, -0.5}, {"warmup_heater_kwh", &Record::warmup_heater_kwh, -0.5}, {"warmup_cool_kwh", &Record::warmup_cool_kwh, -0.5},   // a drive's warm-up (parked with the truck on just before)
 };
+constexpr int MAX_LV_POINTS = 150000;                          // the 12 V history: over a year at a row per 5 min while the Pi is up
 constexpr int MAX_LIVE_POINTS = 100000;                        // ~6 days at one point per 5 s; the oldest are dropped past this
 const char* const CURVE_EXTRA[] = {"kph", "alt_m", "t_ext_c", "heater_kw", "heat_f", "cool_f", "t_pack_c", "pin_c", "lim_kw", "ac_kw", "lv_v"};   // NULL = not measured (and in every row from before them)
 constexpr int MAX_CURVE_POINTS = 300000;                       // charge curves and trip profiles (no location: kept like the record): ~300 long charges or ~800 h of driving; past this the oldest go first
@@ -83,6 +84,7 @@ bool TripStore::open() {
               "CREATE TABLE IF NOT EXISTS track(seq INTEGER NOT NULL, i INTEGER NOT NULL, t_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, heading REAL, PRIMARY KEY(seq, i)) WITHOUT ROWID;"
               "CREATE TABLE IF NOT EXISTS curve(seq INTEGER NOT NULL, i INTEGER NOT NULL, t_s INTEGER, kw REAL, soc REAL, kwh REAL, est INTEGER, PRIMARY KEY(seq, i)) WITHOUT ROWID;"   // charges' curves and trips' profiles
               "CREATE TABLE IF NOT EXISTS points(seq INTEGER PRIMARY KEY AUTOINCREMENT, boot_id TEXT, mono_ms INTEGER, wall_s INTEGER, lat REAL, lon REAL, alt_m REAL, kph REAL, bearing REAL, soc REAL, kwh REAL);"
+              "CREATE TABLE IF NOT EXISTS lv(seq INTEGER PRIMARY KEY AUTOINCREMENT, boot_id TEXT, mono_ms INTEGER, wall_s INTEGER, v REAL, a REAL, soc REAL, src INTEGER, up INTEGER DEFAULT 0);"   // the 12 V history (up: 0 waiting, 1 sent)
               "CREATE TABLE IF NOT EXISTS ckpt(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"
               "CREATE TABLE IF NOT EXISTS counters(id INTEGER PRIMARY KEY CHECK(id = 1), text TEXT);"   // Trip A / Trip B (TripCounters::serialize)
               "CREATE TABLE IF NOT EXISTS clock_anchors("
@@ -144,6 +146,20 @@ bool TripStore::appendPoint(const std::string& boot_id, const LivePoint& p) {
     exec(("DELETE FROM points WHERE seq <= " + std::to_string(sqlite3_last_insert_rowid(db_) - MAX_LIVE_POINTS)).c_str());
     return true;
 }
+bool TripStore::appendLv(const std::string& boot_id, const LvPoint& p) {
+    std::lock_guard<std::mutex> l(m_);
+    if (!db_ || std::isnan(p.v)) return false;
+    Stmt st(db_, "INSERT INTO lv(boot_id,mono_ms,wall_s,v,a,soc,src) VALUES(?,?,?,?,?,?,?)");
+    if (!st) return false;
+    auto num = [&](int i, double v) { if (std::isnan(v)) sqlite3_bind_null(st, i); else sqlite3_bind_double(st, i, v); };
+    sqlite3_bind_text(st, 1, boot_id.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_int64(st, 2, p.mono_ms);
+    if (p.wall_s > 0) sqlite3_bind_int64(st, 3, p.wall_s); else sqlite3_bind_null(st, 3);
+    num(4, p.v); num(5, p.a); num(6, p.soc); sqlite3_bind_int(st, 7, p.src);
+    if (sqlite3_step(st) != SQLITE_DONE) return false;
+    exec(("DELETE FROM lv WHERE seq <= " + std::to_string(sqlite3_last_insert_rowid(db_) - MAX_LV_POINTS)).c_str());
+    return true;
+}
+
 bool TripStore::setClockAnchor(const std::string& boot_id, int64_t mono_ms, int64_t wall_s) {
     // Never create an anchor without a valid boot ID and synchronized wall clock.
     if (boot_id.empty() || mono_ms <= 0 || wall_s <= 0) return false;
@@ -241,6 +257,18 @@ bool TripStore::setClockAnchor(const std::string& boot_id, int64_t mono_ms, int6
             exec("ROLLBACK");
             return false;
         }
+    }
+
+    {   // ... and the 12 V history's
+        Stmt u(db_,
+            "UPDATE lv SET wall_s=? + CASE "
+            "WHEN mono_ms >= ? THEN (mono_ms-?)/1000 "
+            "ELSE -((?-mono_ms+999)/1000) END "
+            "WHERE boot_id=? AND wall_s IS NULL AND mono_ms IS NOT NULL");
+        if (!u) { exec("ROLLBACK"); return false; }
+        sqlite3_bind_int64(u, 1, anchor_wall); sqlite3_bind_int64(u, 2, anchor_mono); sqlite3_bind_int64(u, 3, anchor_mono); sqlite3_bind_int64(u, 4, anchor_mono);
+        sqlite3_bind_text(u, 5, boot_id.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(u) != SQLITE_DONE) { exec("ROLLBACK"); return false; }
     }
 
     // Commit the anchor and both backfills together. The uploader cannot see

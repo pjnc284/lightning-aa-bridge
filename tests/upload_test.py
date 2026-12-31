@@ -22,10 +22,14 @@ SCHEMA = ("CREATE TABLE records(seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT U
 
 
 class Stub(BaseHTTPRequestHandler):
-    answers, seen = [], []                                    # class-level: one stub server per test
+    answers, seen, bodies = [], [], []                        # class-level: one stub server per test
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        try:
+            self.bodies.append(json.loads(raw))
+        except ValueError:
+            self.bodies.append(None)
         self.seen.append((self.path, self.headers.get("Authorization"), self.headers.get("Idempotency-Key")))
         code = self.answers.pop(0) if self.answers else 200
         self.send_response(code)
@@ -55,7 +59,7 @@ class Base(unittest.TestCase):
             f.write('#!/bin/sh\ncase "$*" in\n *"DEVICE,STATE,CONNECTION"*) cat "%s/nm.line";;\n *802-11-wireless.ssid*) cat "%s/nm.ssid";;\nesac\n' % (self.d, self.d))
         os.chmod(nmcli, 0o755)
         self.net("wlan1:connected:home", "uno")
-        Stub.answers, Stub.seen = [], []
+        Stub.answers, Stub.seen, Stub.bodies = [], [], []
         self.stub = serve(Stub)
         self.url = "http://127.0.0.1:%d" % self.stub.server_port
         self.conf()
@@ -145,6 +149,28 @@ class Upload(Base):
         self.assertIn("sent 3", log)
         self.run_up()
         self.assertEqual(len(Stub.seen), 3)                      # nothing queued: no request
+
+    def test_the_12v_history(self):                             # dated rows only, after the records, in batches; marked sent; a receiver that refuses the kind keeps them queued
+        c = sqlite3.connect(self.db)
+        c.execute("CREATE TABLE lv(seq INTEGER PRIMARY KEY AUTOINCREMENT, boot_id TEXT, mono_ms INTEGER, wall_s INTEGER, v REAL, a REAL, soc REAL, src INTEGER, up INTEGER DEFAULT 0)")
+        c.executemany("INSERT INTO lv(boot_id, mono_ms, wall_s, v, a, soc, src) VALUES('b', ?, ?, ?, ?, ?, ?)",
+                      [(1000, 1700000000, 15.05, 20.0, 88.0, 0), (301000, 1700000300, 14.5, None, None, 1), (5000, None, 12.6, -1.0, 87.0, 0)])
+        c.commit(); c.close()
+        self.mk("t1")
+        Stub.answers = [200, 400]
+        self.assertIn("rejected lv-", self.run_up())
+        q = lambda: sqlite3.connect(self.db).execute("SELECT group_concat(up) FROM (SELECT up FROM lv ORDER BY seq)").fetchone()[0]
+        self.assertEqual(q(), "0,0,0")                             # refused: still queued
+        self.assertEqual(self.pending(), [])
+        log = self.run_up()
+        self.assertIn("12 V history: sent 2 readings", log)
+        self.assertEqual(q(), "1,1,0")                             # the undated one waits for the bridge to date it
+        d = Stub.bodies[-1]
+        self.assertEqual((d["kind"], d["id"], d["wall_start"], d["wall_end"], d["columns"]), ("lv", "lv-1700000000-1-2", 1700000000, 1700000300, ["wall_s", "v", "a", "soc", "src"]))
+        self.assertEqual(d["points"], [[1700000000, 15.05, 20.0, 88.0, 0], [1700000300, 14.5, None, None, 1]])
+        n = len(Stub.seen)
+        self.run_up()
+        self.assertEqual(len(Stub.seen), n)                        # nothing new: no request
 
     def test_the_newest_record_is_held_until_it_cannot_merge_any_more(self):
         now = 1800000000

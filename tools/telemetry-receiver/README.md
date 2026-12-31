@@ -39,6 +39,19 @@ in the same second), body = the PNG. The receiver stores it as `<data>/screensho
 panels on it, taken in the Pi's local time. The uploader sends them after the records, under the same rules (allowed Wi-Fi only, not during a phone session), and
 then moves each one into `uploaded/` on the Pi (the newest 50 stay there). `screenshots=0` in telemetry.conf keeps them on the Pi.
 
+### The 12 V history
+
+The bridge stores the 12 V battery in trips.db (table `lv`), whether or not telemetry is on: a reading every 5 minutes while the Pi is up, and at once when
+the voltage moves 0.3 V (the truck switched on or off, a charge starting or ending). While the truck answers it is the truck's own reading (402A: volts; 402B:
+amps, + = charging; 4028: the 12 V battery's charge %); while it is silent (asleep, or locked during a charge or a remote start) it is the OBD adapter's
+reading at the port (ATRV, volts only), once a minute. 13.5 V or more means the truck is on, its DC/DC charging the battery. A reading taken before the Pi's
+clock was set gets its time from the boot's clock anchor. The newest 150,000 rows are kept.
+
+The uploader sends them after the records as documents of kind `lv`: `id` = `lv-<first wall_s>-<first row>-<last row>`, `wall_start`, `wall_end`, `columns` =
+`wall_s, v, a, soc, src` (`src` 0 = the truck's reading, 1 = the adapter's; null = not read) and `points`, up to 2000 readings each. An older receiver
+answers 400 for the kind: the readings stay queued on the Pi until it takes them. The dashboard's **12 V** page (`?lv`) draws them over the last 24 h, 7, 30 or
+90 days, or all: the voltage (colored by where the reading came from), the current and the charge on one time axis, with the readings in a table below.
+
 The receiver never logs request bodies or the Authorization header (locations and the token stay out of its log).
 
 ## Dashboard

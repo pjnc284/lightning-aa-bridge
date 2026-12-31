@@ -20,6 +20,9 @@ namespace trip {
 
 struct TelemetryFlags { bool enabled = false, paused = false, include_track = true, live = false; };   // live: live_url= is set (the position sender is configured)
 struct LivePoint { int64_t mono_ms = 0, wall_s = 0; double lat = 0, lon = 0, alt_m = NAN, kph = NAN, bearing = NAN, soc = NAN, kwh = NAN; };   // NAN = unknown; wall_s 0 = the clock was not set
+// The 12 V history: src 0 = the truck's own reading (402A, with its current 402B and charge % 4028), 1 = the OBD adapter's reading at the port (ATRV) while
+// the truck is silent (voltage only). NAN = unknown; wall_s 0 = the clock was not set yet (filled in from the boot's clock anchor).
+struct LvPoint { int64_t mono_ms = 0, wall_s = 0; double v = NAN, a = NAN, soc = NAN; int src = 0; };
 TelemetryFlags readTelemetryFlags(const std::string& conf_path);   // enabled = the file exists; only pause=, include_track= and whether live_url= is set are read (never the token or the URLs)
 
 class TripStore {
@@ -36,6 +39,7 @@ public:
     bool track(const std::string& id, std::vector<Point>& out) const;       // the GPS track of a record: from memory, else from the queue in the database
     bool curve(const std::string& id, std::vector<CurvePoint>& out) const;  // a charge's curve: from memory, else from the database (kept whether or not it was uploaded)
     bool appendPoint(const std::string& boot_id, const LivePoint& p);      // a position for scripts/aa-bridge-live.py; only while telemetry is on, not paused, include_track is on and live_url is set (the sender deletes rows it delivered)
+    bool appendLv(const std::string& boot_id, const LvPoint& p);           // the 12 V history (table lv): kept whether or not telemetry is on; the uploader sends it when it is
     // Save the first trustworthy wall-clock reading for this boot and use it
     // to reconstruct timestamps for previously recorded trips and GPS points.
     bool setClockAnchor(const std::string& boot_id, int64_t mono_ms, int64_t wall_s);

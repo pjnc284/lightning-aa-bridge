@@ -82,6 +82,42 @@ def load(data_dir):
     return out
 
 
+def lv_history(data_dir, days=7.0, now=None):
+    """The 12 V history (the uploader's "lv" batches, and the sample's when it is added), oldest first, one reading per second at most:
+    [wall_s, volts, amps or None, 12 V battery % or None, source (0 = the truck's reading, 1 = the OBD adapter's at the port while the truck was silent), sample].
+    days: the last so many days before the newest reading (0 = all)."""
+    pts = {}
+    files = [(f, False) for f in glob.glob(os.path.join(data_dir, "lv", "*.json"))] + [(os.path.join(journeys.sample_path(data_dir), "sample-lv.json"), True)]
+    for f, sample in files:
+        try:
+            with open(f, "rb") as fh:
+                d = json.load(fh)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as e:
+            sys.stderr.write("skipping %s: %s\n" % (f, e))
+            continue
+        if not isinstance(d, dict) or d.get("kind") != "lv" or not isinstance(d.get("points"), list):
+            continue
+        cols = d.get("columns") or ["wall_s", "v", "a", "soc", "src"]
+        ix = {c: cols.index(c) for c in ("wall_s", "v", "a", "soc", "src") if c in cols}
+        if "wall_s" not in ix or "v" not in ix:
+            continue
+        for p in d["points"]:
+            try:
+                w, v = int(p[ix["wall_s"]]), float(p[ix["v"]])
+            except (TypeError, ValueError, IndexError):
+                continue
+            g = lambda k: p[ix[k]] if k in ix and ix[k] < len(p) and isinstance(p[ix[k]], (int, float)) else None
+            if 5 < v < 20:
+                pts[(w, sample)] = [w, round(v, 2), g("a"), g("soc"), int(g("src") or 0), sample]
+    out = sorted(pts.values())
+    if out and days and days > 0:
+        cut = (now if now is not None else out[-1][0]) - days * 86400
+        out = [p for p in out if p[0] >= cut]
+    return out
+
+
 SHOT_NAME = re.compile(r"^shot-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)(-\d{1,2})?\.png$")
 
 
@@ -210,6 +246,15 @@ def make_handler(data_dir, places=None, tiles=None):
                     self._send(404, "text/plain", b"no such screenshot\n")
                     return
                 self._send(200, "image/png", body)
+            elif path == "/api/lv":                      # ?days=7 (0 = all): the 12 V history
+                try:
+                    days = float((parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}).get("days", ["7"])[0])
+                except ValueError:
+                    days = -1
+                if not 0 <= days <= 3660:
+                    self._send(400, "text/plain", b"days: 0 (all) to 3660\n")
+                    return
+                self._send(200, "application/json", json.dumps(lv_history(data_dir, days)).encode())
             elif path == "/api/records":
                 self._send(200, "application/json", json.dumps(load(data_dir)).encode())
             elif path == "/api/settings":

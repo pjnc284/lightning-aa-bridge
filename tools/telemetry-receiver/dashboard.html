@@ -206,6 +206,7 @@ h3.day button{font-size:12px;font-weight:400;padding:1px 8px}
 <a class="tab" id="triplink" href="./" title="Trips from home and back, and the charges"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="5" r="2.2"/><path d="M8.2 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.8"/></svg><span class="tlab">Trips</span></a>
 <a class="tab" id="shotlink" href="?shots" title="Pictures of the truck's screen, from the camera button on the bridge's menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5h3.5l2-3h6l2 3h3.5v11h-17z"/><circle cx="12" cy="13.5" r="3.3"/></svg><span class="tlab">Screenshots</span><span class="count" id="shotn" hidden></span></a>
 <a class="tab" id="predlink" href="?predict" title="How long a DC fast charge takes: power, battery %, temperatures, from a model of the 2022–23 Lightning ER"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13.5" r="1.3" fill="currentColor"/></svg><span class="tlab">Charge predictor</span></a>
+<a class="tab" id="lvlink" href="?lv" title="The 12 V battery over time: its voltage, current and charge, from the truck while it answers and the OBD adapter while it is silent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V5h3v2M14 7V5h3v2M6.5 13h3M14.5 13h3M16 11.5v3"/></svg><span class="tlab">12 V</span></a>
 </div><span class="sp"></span>
 <span class="units"><select id="effu" aria-label="Efficiency unit" title="Efficiency in miles per kWh or watt-hours per mile (kept in this browser)"><option value="mpk">mi/kWh</option><option value="wh">Wh/mi</option></select><select id="tempu" aria-label="Temperature unit" title="Temperatures in °F or °C (kept in this browser)"><option value="F">°F</option><option value="C">°C</option></select></span>
 <button id="theme" class="icon" type="button" title="Light / dark" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
@@ -250,7 +251,7 @@ $('#effu').onchange=e=>{localStorage.setItem('effUnit',e.target.value);location.
 $('#tempu').onchange=e=>{localStorage.setItem('tempUnit',e.target.value);location.reload()};
 $('#theme').onclick=()=>{const r=document.documentElement,c=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=c==='dark'?'light':'dark';localStorage.setItem('theme',r.dataset.theme)};
 function nav(page,trip){   // the tab shown as current; the toolbar (range, homes, prices, sample) only with the trips; the range only on the list
-  for(const [id,p] of [['#triplink','trips'],['#shotlink','shots'],['#predlink','predict']]){const a=$(id);if(p===page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+  for(const [id,p] of [['#triplink','trips'],['#shotlink','shots'],['#predlink','predict'],['#lvlink','lv']]){const a=$(id);if(p===page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
   $('#tools').hidden=page!=='trips';$('#range').hidden=!!trip;$('#back').hidden=!trip}
 const eff=(km,kwh)=>km>0&&kwh>0?km*KM/kwh:null;
 const stat=(v,u,k)=>`<div class="st"><div class="v">${v}${u?`<span class="u">${u}</span>`:''}</div><div class="k">${k}</div></div>`;
@@ -934,6 +935,71 @@ async function predictRun(o){const out=$('#pout');if(!out)return;
     {get:q=>F(q[5]),name:'Charge-port pins',u:DEG,c:'var(--series-4)',tip:q=>'pins '+fmt(F(q[5]),0)+' '+DEG}],()=>0);
   chargeCurves(out.querySelector('.pc'),[{curve:P.map(p=>[p[2],p[1]]),name:'Predicted'}],260,'var(--series-2)')}
 
+// ---- the 12 V battery (?lv): its history, as the bridge recorded it (a reading every 5 min while the Pi is up, and at once on a 0.3 V move) ----
+const LV_RANGES=[[1,'24 h'],[7,'7 days'],[30,'30 days'],[90,'90 days'],[0,'All']],LV_ON=13.5,LV_GAP=900;
+const LV_SRC=['var(--series-1)','var(--series-4)'],LV_SRCN=["the truck's reading","the OBD adapter's, at the port (truck silent)"];
+async function lvView(){
+  document.title='12 V battery';$('#title').textContent='12 V battery';nav('lv');shotCount();
+  let days=+(localStorage.getItem('lvdays')??7);if(!LV_RANGES.some(r=>r[0]===days))days=7;
+  const main=$('#main');
+  let L;try{const r=await fetch('api/lv?days='+days,{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);L=await r.json()}
+  catch(e){main.innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`;return}
+  const seg=`<span class="seg" id="lvr">${LV_RANGES.map(([d,t])=>`<button type="button" data-d="${d}" aria-pressed="${d===days}">${t}</button>`).join('')}</span>`;
+  if(!L.length){$('#subtitle').textContent='';main.innerHTML=`<div class="cbar" style="margin-bottom:12px">${seg}</div><div class="card empty">No 12 V readings ${days?'in this range':'yet'}. The bridge stores one every 5 minutes while the Pi is up (and at once when the voltage moves 0.3 V); the uploader sends them with the trips the next time the Pi is on your home Wi-Fi.</div>`;lvRange();return}
+  const last=L[L.length-1],t0=L[0][0],t1=last[0],span=Math.max(3600,t1-t0);
+  let on=0,low=null,rest=null;for(let i=0;i<L.length;i++){const p=L[i];if(!low||p[1]<low[1])low=p;if(p[1]<LV_ON&&(!rest||p[1]<rest[1]))rest=p;
+    if(i&&L[i-1][1]>=LV_ON&&p[1]>=LV_ON&&p[0]-L[i-1][0]<=LV_GAP)on+=p[0]-L[i-1][0]}
+  const sample=L.some(p=>p[5]);
+  $('#subtitle').textContent=`${plural(L.length,'reading')} \u00b7 ${dstr(t0)} to ${dstr(t1)}${sample?' \u00b7 includes the sample\'s (simulated)':''}`;
+  const tile=(v,u,k,n)=>`<div class="tile"><div class="v">${v}${u?`<span class="u">${u}</span>`:''}</div><div class="k">${k}</div>${n?`<div class="n">${n}</div>`:''}</div>`;
+  main.innerHTML=`<div class="cbar" style="margin-bottom:12px">${seg}</div><div class="tiles">
+    ${tile(fmt(last[1],2),'V','Latest',`${tstr(last[0])} \u00b7 ${last[4]?'adapter':'truck'}`)}
+    ${tile(low?fmt(low[1],2):'\u2014','V','Lowest',low?tstr(low[0]):'')}
+    ${tile(rest?fmt(rest[1],2):'\u2014','V','Lowest with the truck off',rest?tstr(rest[0])+' \u00b7 under 13.5 V':'no reading under 13.5 V')}
+    ${tile(hm(on),'','Truck on','the DC/DC charging the 12 V (13.5 V or more)')}
+    ${last[3]!=null?tile(fmt(last[3],0),'%','12 V battery charge','the truck\'s estimate, '+tstr(last[0])):''}</div>
+    <div class="card" style="margin-bottom:16px"><h2>Over time</h2><div class="sub">One time axis: the voltage (13.5 V or more = the truck on, its DC/DC charging the battery), and while the truck answers its current (+ = charging) and charge. A gap = no readings (the Pi off). Hover for the values at a moment.</div><div class="lvc"></div></div>
+    <div class="card" style="margin-bottom:16px"><details><summary>The readings (newest first${L.length>500?', the last 500':''})</summary><table><thead><tr><th>Time</th><th>Volts</th><th>Amps</th><th>Charge</th><th>From</th></tr></thead><tbody>
+    ${L.slice(-500).reverse().map(p=>`<tr><td>${tstr(p[0])}</td><td>${fmt(p[1],2)} V</td><td>${p[2]==null?'\u2014':(p[2]>0?'+':'')+fmt(p[2],0)+' A'}</td><td>${p[3]==null?'\u2014':fmt(p[3],0)+' %'}</td><td>${p[4]?'adapter':'truck'}${p[5]?' (sample)':''}</td></tr>`).join('')}</tbody></table></details></div>`;
+  lvRange();
+  lvChart(main.querySelector('.lvc'),L,t0,t1)}
+function lvRange(){document.querySelectorAll('#lvr button').forEach(b=>b.onclick=()=>{localStorage.setItem('lvdays',b.dataset.d);lvView()})}
+function lvChart(el,L,t0,t1){
+  const W=el.clientWidth||900,m={l:46,r:14},pw=W-m.l-m.r,PH=120,GAP=34,span=Math.max(3600,t1-t0),X=t=>m.l+(t-t0)/span*pw;
+  const vs=L.map(p=>p[1]),A=L.filter(p=>p[2]!=null),S=L.filter(p=>p[3]!=null);
+  const P=[{name:'Voltage',u:'V',get:p=>p[1],lo:Math.min(11.5,Math.floor(Math.min(...vs)*2)/2),hi:Math.max(15.5,Math.ceil(Math.max(...vs)*2)/2),refs:[[LV_ON,'truck on'],[12.0,'low']],by:true}];
+  if(A.length)P.push({name:'Current',u:'A, + = charging',get:p=>p[2],signed:true,lo:-niceMax(Math.max(5,...A.map(p=>-p[2]))),hi:niceMax(Math.max(5,...A.map(p=>p[2])))});
+  if(S.length)P.push({name:'Charge',u:'%, the truck\u2019s estimate',get:p=>p[3],lo:Math.max(0,Math.floor((Math.min(...S.map(p=>p[3]))-5)/10)*10),hi:100});
+  const H=P.length*(PH+GAP)+26;let s='';
+  P.forEach((p,k)=>{const top=k*(PH+GAP)+18,Y=v=>top+(p.hi-v)/(p.hi-p.lo||1)*PH;Object.assign(p,{top,Y});
+    ticks(p.lo,p.hi,3).forEach(t=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(t)+4}" text-anchor="end">${fmt(t,t%1?1:0)}</text>`});
+    s+=`<text x="${m.l}" y="${top-6}" style="fill:var(--text-primary);font-weight:600">${p.name}<tspan style="fill:var(--text-secondary);font-weight:400"> ${p.u}</tspan>${p.by?LV_SRCN.map((n,i)=>`<tspan dx="14" style="fill:${LV_SRC[i]}">\u25a0</tspan><tspan style="fill:var(--text-secondary);font-weight:400"> ${n}</tspan>`).join(''):''}</text>`;
+    (p.refs||[]).forEach(([v,l])=>{if(v>=p.lo&&v<=p.hi)s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--text-secondary)" stroke-dasharray="5 4"/><text x="${W-m.r}" y="${Y(v)-4}" text-anchor="end">${fmt(v,1)} V ${l}</text>`});
+    if(p.signed)s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--text-secondary)"/>`;
+    const Q=L.filter(q=>p.get(q)!=null),paths=['',''],lone=[];
+    for(let n=0;n<Q.length;n++){const a=Q[n-1],b=Q[n],src=p.by?b[4]:0,ok=a&&b[0]-a[0]<=LV_GAP&&(!p.by||a[4]===b[4]);
+      if(ok)paths[src]+=`M${X(a[0]).toFixed(1)},${Y(p.get(a)).toFixed(1)}L${X(b[0]).toFixed(1)},${Y(p.get(b)).toFixed(1)}`;
+      else{const c=Q[n+1];if(!(c&&c[0]-b[0]<=LV_GAP&&(!p.by||c[4]===b[4])))lone.push(b)}}
+    paths.forEach((d,i)=>{if(d)s+=`<path d="${d}" fill="none" stroke="${p.by?LV_SRC[i]:'var(--series-1)'}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`});
+    lone.forEach(q=>{s+=`<circle cx="${X(q[0]).toFixed(1)}" cy="${Y(p.get(q)).toFixed(1)}" r="2.5" fill="${p.by?LV_SRC[q[4]]:'var(--series-1)'}"/>`});
+    s+=`<circle class="dot" data-k="${k}" r="4.5" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`});
+  // the time axis: hours over a day or two, else days (at most ~8 labels)
+  const hr=3600,steps=[3*hr,6*hr,12*hr,86400,2*86400,7*86400,14*86400,30*86400],step=steps.find(x=>span/x<=8)||30*86400;
+  const st=new Date(t0*1000);st.setMinutes(0,0,0);if(step>=86400)st.setHours(0);let t=st.getTime()/1000;while(t<t0)t+=step<86400?step:86400;
+  for(let n=0;t<=t1&&n<40;n++){const d=new Date(t*1000),lab=step<86400?(d.getHours()===0?d.toLocaleDateString(undefined,{month:'short',day:'numeric'}):d.toLocaleTimeString(undefined,{hour:'numeric'})):d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
+    s+=`<line x1="${X(t)}" x2="${X(t)}" y1="12" y2="${H-22}" stroke="var(--grid)"/><text x="${X(t)}" y="${H-6}" text-anchor="middle">${lab}</text>`;
+    if(step<86400)t+=step;else{d.setDate(d.getDate()+Math.round(step/86400));t=d.getTime()/1000}}
+  el.innerHTML=`<div style="position:relative"><svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The 12 V battery's voltage, current and charge over time">${s}<line class="xh" y1="12" y2="${H-22}" stroke="var(--text-secondary)" visibility="hidden"/><rect class="hit" x="${m.l}" y="0" width="${pw}" height="${H-20}" fill="transparent"/></svg><div class="lvtip" hidden style="position:absolute;top:4px;pointer-events:none;background:var(--surface-1);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12.5px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.15)"></div></div>`;
+  const svg=el.querySelector('svg'),xh=svg.querySelector('.xh'),dots=[...svg.querySelectorAll('.dot')],tip=el.querySelector('.lvtip');
+  svg.querySelector('.hit').onmousemove=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,tt=t0+(x-m.l)/pw*span;
+    let lo=0,hi=L.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(L[mid][0]<tt)lo=mid;else hi=mid}const b=Math.abs(L[lo][0]-tt)<Math.abs(L[hi][0]-tt)?L[lo]:L[hi];
+    if(Math.abs(b[0]-tt)>Math.max(LV_GAP,span/pw*12)){xh.setAttribute('visibility','hidden');dots.forEach(d=>d.setAttribute('visibility','hidden'));tip.hidden=true;return}
+    xh.setAttribute('x1',X(b[0]));xh.setAttribute('x2',X(b[0]));xh.setAttribute('visibility','visible');
+    dots.forEach(d=>{const p=P[+d.dataset.k],v=p.get(b);if(v==null){d.setAttribute('visibility','hidden');return}d.setAttribute('cx',X(b[0]));d.setAttribute('cy',p.Y(v));d.setAttribute('fill',p.by?LV_SRC[b[4]]:'var(--series-1)');d.setAttribute('visibility','visible')});
+    tip.innerHTML=`<b>${tstr(b[0])}</b><br>${fmt(b[1],2)} V${b[2]!=null?` \u00b7 ${b[2]>0?'+':''}${fmt(b[2],0)} A`:''}${b[3]!=null?` \u00b7 ${fmt(b[3],0)} %`:''}<br><span class="muted">${b[4]?'the adapter, at the port':'the truck'}${b[1]>=LV_ON?' \u00b7 truck on':''}${b[5]?' \u00b7 sample':''}</span>`;
+    tip.hidden=false;const px=X(b[0])/W*r.width;tip.style.left=(px>r.width*.6?px-tip.offsetWidth-12:px+12)+'px'};
+  svg.querySelector('.hit').onmouseleave=()=>{xh.setAttribute('visibility','hidden');dots.forEach(d=>d.setAttribute('visibility','hidden'));tip.hidden=true}}
+
 // ---- loading ---------------------------------------------------------------------------------------------------------------------------------------------
 let VIEW=null;   // the trip shown (its page), or null: the list
 function sampleButton(){const has=DATA.some(i=>i.sample),b=$('#sample');
@@ -941,9 +1007,10 @@ function sampleButton(){const has=DATA.some(i=>i.sample),b=$('#sample');
   b.onclick=async()=>{if(has&&!confirm('Delete the sample trip? Only its simulated records go; your own are not touched.'))return;
     await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:has?'remove':'add'})});
     if(has&&VIEW&&VIEW.sample)location.search='';else load()}}
-function redraw(){if(VIEW&&(VIEW.shots||VIEW.predict))return;if(VIEW)detail(VIEW);else if(DATA)list()}
+function redraw(){if(VIEW&&VIEW.lv){lvView();return}if(VIEW&&(VIEW.shots||VIEW.predict))return;if(VIEW)detail(VIEW);else if(DATA)list()}
 async function load(){const qs=new URLSearchParams(location.search),id=qs.get('trip');
   if(qs.has('predict')){VIEW={predict:true};predictView();return}
+  if(qs.has('lv')){VIEW={lv:true};lvView();return}
   if(qs.has('shots')){VIEW={shots:true};nav('shots');try{const r=await fetch('api/shots',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);shotsView(await r.json())}
     catch(e){$('#main').innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`}return}
   shotCount();

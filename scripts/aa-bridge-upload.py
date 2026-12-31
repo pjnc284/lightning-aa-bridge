@@ -142,6 +142,23 @@ def document(db, r, device, with_track):
             "sign_suspect": bool(r["flags"] & 1), "flags": r["flags"], "end_reason": r["end_reason"], "data": data}
 
 
+LV_BATCH = 2000                    # 12 V history rows per document (about a week of the Pi being up)
+
+
+def lv_batches(db, device):
+    """The 12 V history not yet sent, dated rows only (a boot whose clock was never set stays queued), as documents of kind "lv": (doc, [seq, ...])."""
+    if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lv'").fetchone():
+        return []
+    rows = db.execute("SELECT seq, wall_s, v, a, soc, src FROM lv WHERE up = 0 AND wall_s IS NOT NULL ORDER BY seq LIMIT ?", (LV_BATCH * 20,)).fetchall()
+    out = []
+    for i in range(0, len(rows), LV_BATCH):
+        b = rows[i:i + LV_BATCH]
+        out.append(({"v": 1, "id": "lv-%d-%d-%d" % (b[0]["wall_s"], b[0]["seq"], b[-1]["seq"]), "kind": "lv", "device": device, "units": "si",
+                     "wall_start": b[0]["wall_s"], "wall_end": b[-1]["wall_s"], "columns": ["wall_s", "v", "a", "soc", "src"],
+                     "points": [[r["wall_s"], r["v"], r["a"], r["soc"], r["src"]] for r in b]}, [r["seq"] for r in b]))
+    return out
+
+
 def send(opener, url, token, doc):
     """Returns the HTTP status, or None when there was no answer (network, TLS, timeout)."""
     req = urllib.request.Request(url + "/v1/ingest", data=json.dumps(doc).encode(), method="POST", headers={
@@ -407,7 +424,8 @@ def main():
         "ORDER BY seq",
         (hold, int(wall_clock()))
     ).fetchall()
-    if not rows and not shots:
+    lvs = lv_batches(db, c.get("device", "aa-bridge"))
+    if not rows and not shots and not lvs:
         return
 
     ssid = current_ssid(c.get("iface", "wlan1"))
@@ -437,6 +455,21 @@ def main():
         sent, bad = sent + (up == 1), bad + (up == 2)
     if rows:
         log("sent %d, rejected %d%s" % (sent, bad, ", stopped: " + stopped if stopped else ""))
+    n_lv = 0
+    for doc, seqs in ([] if stopped else lvs):                    # the 12 V history, after the records
+        code = send(opener, url, token, doc)
+        if code is None or not (200 <= code < 300 or code in (409, 400, 422)):
+            stopped = "HTTP %d on %s" % (code, doc["id"]) if code else "no answer"
+            log("12 V history: stopped: " + stopped)
+            break
+        if code in (400, 422):
+            log("HTTP %d: rejected %s (an older receiver without the 12 V history?)" % (code, doc["id"]))
+            break                                                   # left queued: sent once the receiver takes it
+        with db:
+            db.executemany("UPDATE lv SET up = 1 WHERE seq = ?", [(q,) for q in seqs])
+        n_lv += len(seqs)
+    if n_lv:
+        log("12 V history: sent %d readings" % n_lv)
     if shots and not stopped:                                       # the server did not answer the records: it will not answer these either
         upload_shots(opener, url, token, shots)
 

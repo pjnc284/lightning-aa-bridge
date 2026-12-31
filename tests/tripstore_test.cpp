@@ -112,6 +112,18 @@ int main(int argc, char** argv) {
         p.wall_s = 0; CHECK(s.appendPoint("bootA", p) && q(d + "/trips.db", "SELECT count(*) FROM points WHERE wall_s IS NULL") == "1");   // clock not set: NULL
         std::remove(conf.c_str());                                                                                          // the next block starts without a telemetry.conf
     }
+    {   // ---- the 12 V history: kept whether or not telemetry is on; unknown amps / % stay NULL; a row stored before the clock was set is dated by the boot's anchor
+        const std::string d = base + "/lv"; TripStore s(d, conf, 40); CHECK(s.init());
+        auto Q = [&](const char* sql) { return q(d + "/trips.db", sql); };
+        LvPoint p; p.mono_ms = 10000; p.wall_s = 1800000000; p.v = 14.95; p.a = 21; p.soc = 88; p.src = 0; CHECK(s.appendLv("bootA", p));
+        LvPoint u; u.mono_ms = 70000; u.v = 12.6; u.src = 1; CHECK(s.appendLv("bootB", u));
+        LvPoint none; none.mono_ms = 1; CHECK(!s.appendLv("bootA", none));                                                   // no voltage: nothing stored
+        CHECK(Q("SELECT count(*) FROM lv") == "2");
+        CHECK(Q("SELECT v||'|'||a||'|'||soc||'|'||src||'|'||up FROM lv WHERE boot_id='bootA'") == "14.95|21.0|88.0|0|0");
+        CHECK(Q("SELECT (wall_s IS NULL)||(a IS NULL)||(soc IS NULL)||src FROM lv WHERE boot_id='bootB'") == "1111");
+        CHECK(s.setClockAnchor("bootB", 10000, 1800001000) && Q("SELECT wall_s FROM lv WHERE boot_id='bootB'") == "1800001060");
+        CHECK(Q("SELECT wall_s FROM lv WHERE boot_id='bootA'") == "1800000000");                                           // another boot's: untouched
+    }
     {   // ---- telemetry gates and tracks
         const std::string d = base + "/b"; TripStore s(d, conf, 40); CHECK(s.init());
         s.append(mkTrip(1, 10));                                                                                               // no telemetry.conf

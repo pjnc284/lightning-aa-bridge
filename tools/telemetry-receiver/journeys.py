@@ -947,10 +947,30 @@ def sample_path(data_dir):
     return os.path.join(data_dir, SAMPLE_DIR)
 
 
+def sample_lv(recs):
+    """The sample's 12 V history (a document of kind "lv"): the Pi up only while the truck is on (its own supply, cut when the truck switches off). Driving
+    and parked on: the DC/DC at ~15 V; charging: ~14.1 V, and once the truck goes quiet (locked, ~15 min in) the adapter's reading at the port; a few
+    minutes after each: the battery resting at ~12.6 V."""
+    import random
+    rnd, pts = random.Random(12), []
+    for r in sorted(recs, key=lambda r: r["wall_start"]):
+        a, b, chg = r["wall_start"], r["wall_end"], r["kind"] == "charge"
+        for t in range(a, b, 300):
+            if chg and t - a > 900:
+                pts.append([t, round(14.5 + rnd.uniform(-0.1, 0.1), 2), None, None, 1])
+            elif chg:
+                pts.append([t, round(14.15 + rnd.uniform(-0.08, 0.08), 2), round(rnd.uniform(8, 14), 0), 86, 0])
+            else:
+                pts.append([t, round(15.05 + rnd.uniform(-0.06, 0.06), 2), round(rnd.uniform(12, 26), 0), 88, 0])
+        pts += [[b + 30, 12.85, -6.0, 87, 0], [b + 150, round(12.62 + rnd.uniform(-0.04, 0.04), 2), -2.0, 87, 0]]
+    return {"v": 1, "id": "sample-lv", "kind": "lv", "sample": True, "device": "sample", "units": "si", "columns": ["wall_s", "v", "a", "soc", "src"], "points": pts}
+
+
 def add_sample(data_dir, now_s):
     d = sample_path(data_dir)
     os.makedirs(d, exist_ok=True)
-    for r in make_sample(now_s):
+    recs = make_sample(now_s)
+    for r in recs + [sample_lv(recs)]:
         with open(os.path.join(d, r["id"] + ".json"), "w", encoding="utf-8") as f:
             json.dump(r, f)
 
