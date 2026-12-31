@@ -25,6 +25,7 @@
 #include "trip/TripView.h"
 #include "trip/AsyncWriter.h"
 #include "ExitHook.h"
+#include "LogStamp.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -73,6 +74,8 @@ static void crashhandler(int s) {
     sync(); _exit(128 + s);
 }
 int main(int argc, char* argv[]) {
+    // the time at the start of every line of the log (LogStamp.h): set up before anything is written
+    std::cout.rdbuf(new LogStamp(std::cout.rdbuf())); std::cerr.rdbuf(new LogStamp(std::cerr.rdbuf()));   // never freed: the streams flush at exit, after main's statics are gone
     signal(SIGSEGV, crashhandler); signal(SIGABRT, crashhandler); signal(SIGBUS, crashhandler);
     std::thread([]{ for (;;) { sleep(1); sync(); } }).detach();
     // Power timeline. The Pi's firmware reports "undervoltage now" through the rpi_volt hwmon (in0_lcrit_alarm, 1 while the rail is below 4.63 V). Polled once a second;
