@@ -333,16 +333,19 @@ void UiController::fillEnergyLocked(Model& m) const {
             const int pct = (int)std::lround(std::min(cc.ratio, 1.0) * 100);
             m.charge_status = shortLong ? 2 : 1;
             m.charge_status_ok = !shortNow;
+            // what caps it from outside: AC, the station's pilot offer as wall-side kW (its amps are at ~240 V, the request's at the ~370 V battery); DC, what the pack allows
+            std::string limitText;
+            const double offer = cc.dc ? 0 : s.evse_offer_a();
+            if (offer > 0 && s.evse_v.fresh(now, 30000) && s.evse_v.v > 90) limitText = "  \xc2\xb7  station allows " + f1(offer * s.evse_v.v / 1000.0) + " kW";
+            else if (offer > 0) limitText = "  \xc2\xb7  station allows " + f0(offer) + " A (AC)";
+            else if (cc.dc && s.chg_power_limit_kw.fresh(now, 30000)) limitText = "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW";
             if (shortLong) {
                 m.charge_status_title = "Charger-limited: " + f0(cc.got_kw) + " of " + f0(cc.ask_kw) + " kW";
-                m.charge_status_sub = f0(cc.got_a) + " A of " + f0(cc.ask_a) + " A asked for" + (cc.dc && s.chg_power_limit_kw.fresh(now, 30000) ? "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW" : "");
+                m.charge_status_sub = (cc.ask_a >= 100 ? f0(cc.got_a) : f1(cc.got_a)) + " of " + (cc.ask_a >= 100 ? f0(cc.ask_a) : f1(cc.ask_a)) + " A at the battery" + limitText;
             } else {
                 const bool both = !cc.dc && s.evse_a.fresh(now, 30000) && s.evse_a2.fresh(now, 30000) && s.evse_a.v > 1 && s.evse_a2.v > 1;   // both onboard chargers drawing
                 m.charge_status_title = std::string(cc.dc ? "Charger" : both ? "Onboard chargers" : "Onboard charger") + " delivering " + std::to_string(pct) + "% of request";
-                m.charge_status_sub = (cc.ask_a >= 100 ? f0(cc.got_a) : f1(cc.got_a)) + " A of " + (cc.ask_a >= 100 ? f0(cc.ask_a) : f1(cc.ask_a)) + " A asked for";
-                const double offer = s.evse_offer_a();
-                if (!cc.dc && offer > 0) m.charge_status_sub += "  \xc2\xb7  station offers " + f0(offer) + " A";
-                else if (cc.dc && s.chg_power_limit_kw.fresh(now, 30000)) m.charge_status_sub += "  \xc2\xb7  pack allows " + f0(s.chg_power_limit_kw.v) + " kW";
+                m.charge_status_sub = f1(cc.got_kw) + " of " + f1(cc.ask_kw) + " kW asked for" + limitText;   // kW on both sides: the battery-side amps and the station's wall-side amps are not comparable
             }
             Model::EnergyRow r; r.label = "Charger"; r.slot = Model::SLOT_CHG_STATUS; r.value = std::to_string(pct) + "%"; r.unit = "of request"; r.level = shortLong ? 2 : 0; m.energy_rows.push_back(r);
         }
@@ -847,7 +850,10 @@ void UiController::fillTripsLocked(Model& m) const {
                 row("Duration", durText(r.charge_s));
                 row("Avg / peak power", fmtd("%.1f", r.avg_kw) + " / " + fmtd("%.1f", r.peak_kw), "kW");
                 if (r.soc_target > 0) row("Target", fmtd("%.0f", r.soc_target), "%");
-                row("By pack counter", fmtd("%.1f", r.kwh_by_soc), "kWh");
+                {   // the truck's own kWh-remaining figure: it also rises as a cold pack warms (more of it becomes usable), so it can be well above what went in
+                    const bool warmed = r.t_pack_start_c > -900 && r.t_pack_end_c - r.t_pack_start_c >= 8 && r.kwh_by_soc > r.kwh_pack * 1.15;
+                    row(warmed ? "Estimate (warmer pack)" : "Truck's estimate", (r.kwh_by_soc >= 0 ? "+" : "") + fmtd("%.1f", r.kwh_by_soc), "kWh");
+                }
                 if (r.evse_v_avg > 0) row("Charger", fmtd("%.0f", r.evse_v_avg) + " V, up to " + fmtd("%.0f", r.evse_a_max) + " A");
                 if (r.t_pack_start_c > -900) row("Pack temp", fmtd("%.0f", tconv(r.t_pack_start_c, tc)) + " \xe2\x86\x92 " + fmtd("%.0f", tconv(r.t_pack_end_c, tc)), degU);
                 if (r.precond_s > 30) row("Preconditioning", durText(r.precond_s));

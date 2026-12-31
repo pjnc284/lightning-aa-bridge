@@ -87,6 +87,13 @@ struct Config {
     std::string obd_keep_session;         // EXPERIMENT, empty = off: modules (hex, comma separated, e.g. 7E4,7E2 or 7E4,7E2,716) held in a UDS extended session from the truck's first answer while it is not moving (10 03, then 3E 00 every obd_keep_session_s)
     int  obd_keep_session_s    = 2;
     bool truck_clock           = true;    // with obd_enable=1: set the Pi's clock from the truck (Ford DD00, see obd/TruckClock.h) when NTP has not, so trips get real times without internet
+    // The comma link (obd/CommaLink.h): battery readings from a comma 3X on the Pi's Wi-Fi, which sees CAN broadcasts the OBD port's gateway hides. The bridge
+    // runs scripts/comma-link.py on the comma over SSH as comma_user with the key comma_key (its public half must be in the GitHub account the comma's SSH
+    // Keys setting names); the comma side only listens. For now the readings are only logged next to the OBD ones, once a minute.
+    bool comma_link            = false;
+    std::string comma_host;               // the comma's address on the Pi's Wi-Fi (e.g. 192.168.50.32); comma_link=1 does nothing without it
+    std::string comma_user     = "comma";
+    std::string comma_key      = "/etc/aa-bridge/comma_ed25519";
     // ---- Energy insights: event toasts, trip/charge log, telemetry queue. Fixed values (re-arm levels, hold times, trip/track intervals, ...) are constants in the code. ----
     bool toast_enable          = true;    // event toasts on the Android Auto screen (charge started/complete/fault, plugged, high pack temp, low 12 V, low battery, preconditioning)
     int  toast_ms              = 6000;    // how long a toast stays up
@@ -313,6 +320,10 @@ struct Config {
             else if (key == "obd_keep_session") c.obd_keep_session = val;
             else if (key == "obd_keep_session_s") c.obd_keep_session_s = std::clamp(std::atoi(val.c_str()), 1, 4);
             else if (key == "truck_clock") c.truck_clock = (val == "1" || val == "true");
+            else if (key == "comma_link") c.comma_link = (val == "1" || val == "true");
+            else if (key == "comma_host") c.comma_host = val;
+            else if (key == "comma_user") c.comma_user = val;
+            else if (key == "comma_key") c.comma_key = val;
             else if (key == "toast_enable") c.toast_enable = (val == "1" || val == "true");
             else if (key == "toast_ms") c.toast_ms = std::stoi(val);
             else if (key == "ev_pack_temp_hi_c") c.ev_pack_temp_hi_c = std::stod(val);

@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
         CHECK(m.trip_detail && row(m, "Notes") && row(m, "Notes")->level == 2 && row(m, "Notes")->value.find("energy sign unverified") != std::string::npos && row(m, "Ended")->level == 2);                  // coverage < 50% (the flagged fixture has gaps) is highlighted
         tap(*ui, ID_TRIP_BACK);
         tap(*ui, ID_TRIP_ROW0 + 1); m = ui->modelSnapshot();                                                // the live charge
-        CHECK(m.trip_detail && m.energy_big_a.find("+31.2 kWh") == 0 && row(m, "Avg / peak power") && row(m, "Avg / peak power")->value == "30.5 / 48.2" && row(m, "By pack counter") && row(m, "Target") && row(m, "Charger") && row(m, "Charger")->value == "241 V, up to 48 A");
+        CHECK(m.trip_detail && m.energy_big_a.find("+31.2 kWh") == 0 && row(m, "Avg / peak power") && row(m, "Avg / peak power")->value == "30.5 / 48.2" && row(m, "Truck's estimate") && row(m, "Target") && row(m, "Charger") && row(m, "Charger")->value == "241 V, up to 48 A");
         CHECK(row(m, "Ended") && row(m, "Ended")->value.find("in progress") == 0 && m.trip_track.empty());
         CHECK(m.charge_curve.size() >= 100 && m.charge_curve.size() <= 300 && std::fabs(m.charge_curve_avg - 30.5) < 1e-9 && std::fabs(m.charge_curve_kwh - 31.2) < 1e-9);   // the curve in the map's place
         if (shots) { Model sm = m; sm.build = "aa-bridge test"; Menu mn(1280, 720); Canvas c(1280, 720); mn.render(c, sm, 5000); dump(std::string(shots) + "/charge-detail-1280-dark.ppm", c); }

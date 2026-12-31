@@ -170,6 +170,9 @@ int main(int argc, char** argv) {
         {   // delivered vs requested. AC: the onboard charger's output against the pack's request
             obd::Snapshot q = snap(true); q.chg_a_req = q.chg_out_a; q.chg_a_req.v = 59.0; ui->setEnergy(q); wait(200); Model a = ui->modelSnapshot();
             CHECK(a.charge_status == 1 && a.charge_status_title.find("98% of request") != std::string::npos && row(a, "Charger") && row(a, "Charger")->value == "98%");
+            CHECK(a.charge_status_sub.find(" kW asked for") != std::string::npos && a.charge_status_sub.find(" A ") == std::string::npos);   // kW, not battery-side amps next to the station's wall-side amps
+            q.pilot_duty = q.chg_a_req; q.pilot_duty.v = 80; ui->setEnergy(q); wait(200); a = ui->modelSnapshot();         // the station offers 48 A at 240 V
+            CHECK(a.charge_status_sub.find("station allows 11.5 kW") != std::string::npos);
             // DC: the pack's own current; short of the request, but not for 30 s yet: still blue, the row says how much
             q.dc_status = q.chg_a_req; q.dc_status.v = 1; q.pack_a.v = -150; q.pack_kw.v = -59.3; q.chg_a_req.v = 375; ui->setEnergy(q); wait(200); a = ui->modelSnapshot();
             CHECK(a.energy_big_a_label == "Charging (DC)" && a.charge_status == 1 && row(a, "Charger")->value == "40%" && row(a, "Into the pack") && row(a, "Into the pack")->value == "150 A @ 395 V");

@@ -107,6 +107,7 @@ if data.startswith(b"\xef\xbb\xbf"):
     p.write_bytes(data[3:])
     print("Removed UTF-8 BOM from installed uploader.")
 PY
+inst "$HERE/scripts/comma-link.py" /usr/local/share/aa-bridge/comma-link.py 644   # the comma link: the bridge sends it to the comma over SSH (comma_link=1); never run on the Pi
 inst "$HERE/scripts/aa-bridge-close.sh" /usr/local/bin/aa-bridge-close 755   # sudo aa-bridge-close: finish the open trip and charge now and upload without the hold
 inst "$HERE/systemd/aa-bridge-upload.service" /etc/systemd/system/aa-bridge-upload.service 644
 inst "$HERE/systemd/aa-bridge-upload.timer" /etc/systemd/system/aa-bridge-upload.timer 644

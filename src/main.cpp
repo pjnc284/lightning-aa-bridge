@@ -50,6 +50,7 @@
 #include "compositor/Compositor.h"
 #include "ui/UiController.h"
 #include "obd/Obd.h"
+#include "obd/CommaLink.h"
 #include "obd/TruckClock.h"
 #include "obd/SelfPower.h"
 #include "Config.h"
@@ -213,6 +214,13 @@ int main(int argc, char* argv[]) {
         uictl->setObdAdapterHandler([obdp](const std::string& port) { obdp->setPort(port); });      // the saved choice now, and whenever it changes
         std::cout << "[aa-bridge] OBD-II poller started (port " << (config.obd_port.empty() ? "auto" : config.obd_port) << ", raw log " << (config.obd_log_raw ? "on" : "off") << ")" << std::endl;
     }
+    std::unique_ptr<comma::Link> commal;                       // battery readings from the comma 3X over SSH (logged next to the OBD ones; nothing uses them yet)
+    if (config.comma_link && config.comma_host.empty()) std::cout << "[Comma] comma_link=1 needs comma_host (the comma's address on the Pi's Wi-Fi): link off" << std::endl;
+    else if (config.comma_link) {
+        comma::Link::Options co; co.host = config.comma_host; co.user = config.comma_user; co.key = config.comma_key;
+        commal = std::make_unique<comma::Link>(co); commal->start();
+        std::cout << "[Comma] comma link on: " << co.user << "@" << co.host << ", side-by-side log once a minute" << std::endl;
+    }
     if (config.power_self) {                                   // the Pi on its own 12 V supply: stay up when Sync's USB port goes off, power off on a low 12 V
         if (obdp) device->setTruckUse([obdp] { return power::truckUse(obdp->snapshot()); });
         std::cout << "[Power] own supply (power_self): staying up while the truck is off; " << (!obdp ? std::string("no OBD, so no 12 V reading: never powering off and restarting as before when Sync goes away")
@@ -333,6 +341,16 @@ int main(int argc, char* argv[]) {
             trip::TripStore* st = tstore.get(); const std::string ck = tlog->checkpoint();
             if (!ck.empty()) std::cout << "[Trip] saving the open " << (tlog->tripOpen() ? "trip" : "charge") << " before the restart" << std::endl;
             writer.post([st, ck, &ckpt_m, &ckpt_cv, &ckpt_done] { st->writeCheckpoint(ck); { std::lock_guard<std::mutex> l(ckpt_m); ckpt_done = true; } ckpt_cv.notify_all(); });
+        }
+        if (commal) {                                                           // the comma's readings next to the bridge's own, once a minute while it is connected
+            static int64_t next_cl_ms = 0;
+            const int64_t n = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            const comma::Values cv = commal->latest();
+            if (cv.fresh(n) && n >= next_cl_ms) {
+                next_cl_ms = n + 60000;
+                if (obdp) { const obd::Snapshot os = obdp->snapshot(); std::cout << "[Comma] " << comma::sideBySide(cv, &os, n) << std::endl; }
+                else std::cout << "[Comma] " << comma::sideBySide(cv, nullptr, n) << std::endl;
+            }
         }
         if (obdp && ++tick % 10 == 0) {                                          // 1 Hz: ONE snapshot feeds the Energy page and the event detector
             const obd::Snapshot snap = obdp->snapshot();
@@ -486,6 +504,7 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "[aa-bridge] Shutting down..." << std::endl;
+    if (commal) commal->stop();
     if (obdp) obdp->stop();
     device->stop();
     headunit->stop();
