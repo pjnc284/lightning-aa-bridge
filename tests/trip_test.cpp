@@ -1500,6 +1500,54 @@ int main() {
         CHECK(!s.log.idleOpen() && s.done.size() == 1 && s.done[0].session == 1 && s.done[0].end_reason == "plugged");
     }
     {
+        // A remote start, locked: the truck stops answering after a few minutes while the port still reads ~14.6 V. Held open; when it answers
+        // again the silent stretch's energy is the drop in its kWh-remaining reading
+        Sim s; In on; on.lv = 14.6; on.kw = 3.0; on.kwh = 64.6;
+        s.go(on, 400);
+        In quiet = sleeping(); quiet.port_v = 14.6; quiet.kwh = 64.6; s.go(quiet, 900);
+        CHECK(s.log.idleOpen() && s.done.empty());                                // not "asleep": still on
+        In back = on; back.kwh = 63.1; s.go(back, 5);                              // unlocked and got in: 1.5 kWh less
+        CHECK(s.log.idleOpen() && s.done.empty());
+        In off = In(); off.lv = 12.1; off.kwh = 63.1; s.go(off, 31);
+        CHECK(s.done.size() == 1);
+        if (s.done.size() == 1) {
+            const Record& r = s.done[0];
+            CHECK(r.session == 1 && r.end_reason == "off" && (r.flags & F_FILLED) && near(r.duration_s(), 1305, 3));
+            CHECK(near(r.kwh_out, 3.0 * 405 / 3600 + 1.5, 0.05));
+        }
+    }
+    {
+        // ... the remote start times out while silent (the port falls under 13.5 V): it ends then, once the truck next answers with its reading
+        Sim s; In on; on.lv = 14.6; on.kw = 3.0; on.kwh = 64.6;
+        s.go(on, 400);
+        In quiet = sleeping(); quiet.port_v = 14.6; quiet.kwh = 64.6; s.go(quiet, 300);
+        quiet.port_v = 12.4; s.go(quiet, 3600);
+        CHECK(s.log.idleOpen() && s.done.empty());                                // waiting for the truck's reading
+        In wake = In(); wake.lv = 12.3; wake.kwh = 64.0; s.go(wake, 3);
+        CHECK(s.done.size() == 1 && !s.log.idleOpen());
+        if (s.done.size() == 1) {
+            const Record& r = s.done[0];
+            CHECK(r.end_reason == "off" && (r.flags & F_FILLED) && near(r.duration_s(), 700, 3) && near(r.kwh_out, 3.0 * 400 / 3600 + 0.6, 0.05));
+        }
+    }
+    {
+        // ... and driven off after it: the whole of it, the silent stretch too, is the drive's warm-up
+        Sim s; In on; on.lv = 14.6; on.kw = 3.0; on.kwh = 64.6;
+        s.go(on, 400);
+        In quiet = sleeping(); quiet.port_v = 14.6; quiet.kwh = 64.6; s.go(quiet, 600);
+        In d = driving(72, 18.0); d.lv = 14.6; d.kwh = 63.6; s.go(d, 300);
+        In off = In(); off.lv = 12.1; s.go(off, 30); s.go(sleeping(), 61);
+        CHECK(s.done.size() == 1);
+        if (s.done.size() == 1) CHECK(s.done[0].session == 0 && near(s.done[0].kwh_warmup, 3.0 * 400 / 3600 + 1.0, 0.05) && near(s.done[0].warmup_s, 1000, 4));
+    }
+    {
+        // Silent and the port at 12 V: asleep, as before
+        Sim s; In on; on.lv = 14.6; on.kw = 3.0;
+        s.go(on, 400);
+        In quiet = sleeping(); quiet.port_v = 12.4; s.go(quiet, 61);
+        CHECK(s.done.size() == 1 && s.done[0].end_reason == "asleep" && !(s.done[0].flags & F_FILLED));
+    }
+    {
         // A power cut while parked on: restored as a finished parked record ("power-off", not a power loss); a service restart carries on with it
         Sim s; In on; on.lv = 14.6; on.kw = 3.0;
         s.go(on, 400);

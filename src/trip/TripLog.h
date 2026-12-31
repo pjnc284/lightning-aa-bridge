@@ -168,9 +168,11 @@ private:
     };
     Cfg cfg_;
     Open trip_, charge_, cond_, idle_;
-    int64_t idle_off_since_ = 0, idle_plug_since_ = 0, idle_asleep_since_ = 0;   // parked with the truck on: switched off, plugged in, asleep
+    int64_t idle_off_since_ = 0, idle_plug_since_ = 0, idle_asleep_since_ = 0;
+    double idle_held_kwh_ = -1;                                              // a held parked record: the truck's kWh-remaining reading when it went silent   // parked with the truck on: switched off, plugged in, asleep
     static bool truckOn(const obd::Snapshot& s);                 // the 12 V says the DC/DC runs (above 13.5 V): the truck is on (or charging)
     void startIdle(const obd::Snapshot& s, int64_t wall_s);
+    bool idleFill(const obd::Snapshot& s);
     void idleTick(const obd::Snapshot& s, const vehicle::Snapshot* v, int64_t wall_s, int64_t dt, bool awake, bool plugged);
     std::vector<Record> done_;
     int64_t last_now_ = 0, wall_valid_start_ = 0;

@@ -67,6 +67,7 @@ void TripLog::startTrip(const obd::Snapshot& s, int64_t wall_s) {
     o.curve_at_ms = now; o.curve_every_s = cfg_.trip_curve_interval_s;
     o.dist_m = 3.0 * (s.speed_mps.fresh(now, 5000) ? s.speed_mps.v : 0.0);
     if (idle_.active) {                                                  // the truck was on and parked before it moved: that is this drive's warm-up, not a record of its own
+        if (idle_.held) { if (!idle_.wake_since_ms) idle_.wake_since_ms = s.now_ms - 60000; idleFill(s); idle_.held = false; }
         const Record w = live(idle_, false);
         r.kwh_warmup = std::max(0.0, w.net_kwh()); r.warmup_s = std::max<int64_t>(0, r.start_mono_ms - w.start_mono_ms) / 1000.0;
         r.warmup_heater_kwh = w.kwh_heater; r.warmup_cool_kwh = w.kwh_cool;   // -1 when never read
@@ -105,13 +106,44 @@ void TripLog::idleTick(const obd::Snapshot& s, const vehicle::Snapshot* v, int64
     if (dt > 0 && dt <= cfg_.max_gap_ms && s.preconditioning()) o.pre_ms += dt;
     curveTick(o, s, v);
     o.r.end_mono_ms = now; if (wall_s > 0) o.r.end_wall_s = wall_s;
+    // Silent but still on: a remote start, locked, stops answering after a few minutes while the adapter still reads the DC/DC's ~14.5 V at the port.
+    // Held open: the stretch's energy comes from the truck's own kWh-remaining reading when it next answers (F_FILLED); switched off meanwhile
+    // (the port under 13.5 V), it ends then, once that reading is in.
+    const bool pv = s.port_v.fresh(now, 150000), pv_on = pv && s.port_v.v >= 13.5;
+    idle_asleep_since_ = awake ? 0 : (idle_asleep_since_ ? idle_asleep_since_ : now);
+    if (!awake) {
+        if (!o.held && pv_on) { o.held = true; o.held_mark_ms = idle_asleep_since_; o.pv_lo_ms = 0; o.wake_since_ms = 0; idle_held_kwh_ = o.r.kwh_rem_end; }
+        if (o.held) {
+            if (pv && !pv_on && !o.pv_lo_ms) o.pv_lo_ms = now;
+            if (pv_on) o.pv_lo_ms = 0;                                       // (a dip that came back)
+            o.wake_since_ms = 0;
+            if (now - o.held_mark_ms >= 12LL * 3600 * 1000) finish(o, nullptr, wall_s, o.pv_lo_ms ? "off" : "asleep", o.pv_lo_ms ? o.pv_lo_ms : o.held_mark_ms);   // never heard again: no fill
+            else if (!o.pv_lo_ms) o.r.end_mono_ms = now;
+            return;
+        }
+    } else if (o.held) {
+        if (!o.wake_since_ms) o.wake_since_ms = now;
+        if (!idleFill(s) && now - o.wake_since_ms < 60000) return;         // waiting for its energy reading
+        o.held = false;
+        if (o.pv_lo_ms) { const int64_t at = o.pv_lo_ms; o.pv_lo_ms = 0; finish(o, &s, wall_s, "off", at); return; }
+        idle_off_since_ = 0;
+    }
     const bool off = awake && s.lv_v.fresh(now, 15000) && s.lv_v.v < 13.5;   // switched off: the DC/DC stopped (the 12 V falls to ~12 V at once)
     idle_off_since_ = off ? (idle_off_since_ ? idle_off_since_ : now) : 0;
     idle_plug_since_ = plugged ? (idle_plug_since_ ? idle_plug_since_ : now) : 0;
-    idle_asleep_since_ = awake ? 0 : (idle_asleep_since_ ? idle_asleep_since_ : now);
     if (idle_plug_since_ && now - idle_plug_since_ >= 5000) finish(o, &s, wall_s, "plugged", idle_plug_since_);
     else if (idle_off_since_ && now - idle_off_since_ >= 30000) finish(o, &s, wall_s, "off", idle_off_since_);
     else if (idle_asleep_since_ && now - idle_asleep_since_ >= 60000) finish(o, nullptr, wall_s, "asleep", idle_asleep_since_);
+}
+
+// A held parked record, the truck answering again: the silent stretch's energy is the drop in the truck's kWh-remaining reading (a reading taken
+// since it woke). False while there is none yet.
+bool TripLog::idleFill(const obd::Snapshot& s) {
+    Open& o = idle_;
+    if (!o.held || !s.energy_kwh.fresh(s.now_ms, 60000) || s.energy_kwh.at_ms < o.wake_since_ms) return false;
+    if (idle_held_kwh_ >= 0) { const double d = idle_held_kwh_ - s.energy_kwh.v; if (d > 0) { o.r.kwh_out += d; o.r.kwh_stopped += d; } o.r.flags |= F_FILLED; }
+    o.r.kwh_rem_end = s.energy_kwh.v; idle_held_kwh_ = -1;
+    return true;
 }
 
 void TripLog::startCharge(const obd::Snapshot& s, int64_t wall_s) {
@@ -522,7 +554,10 @@ void TripLog::tick(const obd::Snapshot& obd_s, const vehicle::Snapshot* v, int64
 
     // ---- parked with the truck on (no trip, charge or conditioning open)
     if (!trip_.active && !charge_.active && !cond_.active) idleTick(s, v, wall_s, dt, awake, plugged);
-    else if (idle_.active && !trip_.active) finish(idle_, &s, wall_s, "plugged", now);   // a charge or conditioning took over (plugged in)
+    else if (idle_.active && !trip_.active) {
+        if (idle_.held) { if (!idle_.wake_since_ms) idle_.wake_since_ms = now - 60000; idleFill(s); idle_.held = false; }
+        finish(idle_, &s, wall_s, idle_.pv_lo_ms ? "off" : "plugged", idle_.pv_lo_ms ? idle_.pv_lo_ms : now);
+    }   // a charge or conditioning took over (plugged in)
 
     // ---- an open trip
     if (trip_.active) {

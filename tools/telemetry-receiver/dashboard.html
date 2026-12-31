@@ -447,6 +447,8 @@ function detail(j){
   for(const [kind,id] of j.order){const e=byId[id];if(!e)continue;
     if(e[0]==='leg'){const l=e[1],i=e[2],e2=eff(l.km,l.kwh_net),clim=l.kwh_heater!=null&&l.kwh_net>0?l.kwh_heater/l.kwh_net*100:null,
         mph=l.drive_s>0?l.km*KM/(l.drive_s/3600):null,t=l.t_ext_avg_c??l.t_ext_start_c;
+      const w=l.warmup;if(w)rows+=`<button type="button" class="stop" data-open="L${i}" title="The truck on and parked before this drive: open the leg for its details"><span class="caret" style="visibility:hidden">\u25b6</span><span class="dot" style="background:var(--heater)"></span><span class="who">Warm-up <span class="muted">then drove off</span></span>
+        <span class="nums">${l.start&&w.s?`<span class="muted">${tstr(l.start-w.s)}</span>`:''}<span>${hm(w.s)}</span><span>${fmt(w.kwh,1)} kWh</span>${w.heater?`<span>heater ${fmt(w.heater,1)} kWh</span>`:''}${w.ac?`<span>A/C ${fmt(w.ac,1)} kWh</span>`:''}</span></button>`;
       rows+=`<div class="leg open-able" data-key="L${i}" role="button" tabindex="0" aria-expanded="false" title="Show this leg over time and its details"><div><div class="nm"><span class="caret">\u25b6</span>${esc(legName(l,i))}</div><div class="sub">${l.start?tstr(l.start)+' \u00b7 ':''}${fmt(l.km*KM,0)} mi \u00b7 ${hm(l.drive_s)}</div></div>
         <div class="spark" data-leg="${i}"></div>${stat(efs(e2),'',EU)}${stat(fmt(mph,0),'mph','Average')}
         ${stat(l.soc_start!=null&&l.soc_end!=null?`${fmt(l.soc_start,0)} \u2192 ${fmt(l.soc_end,0)}`:'\u2014','%','Battery')}
@@ -478,7 +480,7 @@ function detail(j){
     if(want&&scroll)document.querySelector(`[data-key="${key}"][aria-expanded]`)?.scrollIntoView({behavior:'smooth',block:'start'});
     const u=new URL(location.href);Object.values(par).forEach(n=>u.searchParams.delete(n));if(want)u.searchParams.set(par[key[0]],item(key).id);history.replaceState(null,'',u)};
   document.querySelectorAll('[data-key][aria-expanded]').forEach(b=>{b.onclick=()=>open(b.dataset.key,false);if(b.tagName!=='BUTTON')b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(b.dataset.key,false)}}});
-  document.querySelectorAll('.ccard[data-open]').forEach(cd=>cd.onclick=()=>open(cd.dataset.open,true));
+  document.querySelectorAll('.ccard[data-open],.stop[data-open]').forEach(cd=>cd.onclick=()=>open(cd.dataset.open,true));
   const q=new URLSearchParams(location.search),wl=legs.findIndex(l=>l.id===q.get('leg')),wc=j.charges.findIndex(c=>c.id===q.get('charge')),wp=idles.findIndex(p=>p.id===q.get('parked'));
   if(wl>=0)open('L'+wl,false);else if(wc>=0)open('C'+wc,false);else if(wp>=0)open('P'+wp,false);
 }
