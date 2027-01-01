@@ -278,7 +278,7 @@ int main(int argc, char* argv[]) {
     ThreadCpuReporter cpu_report; cpu_report.start(5);
     std::cout << "[aa-bridge] Running. Ctrl+C to stop." << std::endl;
 
-    int tick = 0, ckpt_tick = 0;
+    int tick = 0, ckpt_tick = 0; bool chg_was_ended = false;
     power::LowVoltageOff low_v_off(config.power_self ? config.power_off_below_v : 0, config.power_off_after_s);
     trip::Consumption cons;
     int64_t next_point_ms = 0;
@@ -481,7 +481,8 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 if (counters_changed) { trip::TripStore* st = tstore.get(); const std::string ct = counters.serialize(); writer.post([st, ct] { st->writeCounters(ct); }); }   // queued before the checkpoint below
-                if (!fin.empty() || ++ckpt_tick >= (tlog->tripStanding() ? 5 : 30)) { ckpt_tick = 0; trip::TripStore* st = tstore.get(); const std::string ck = tlog->checkpoint(); writer.post([st, ck] { st->writeCheckpoint(ck); }); }   // every 30 s (5 s while a trip is open and the truck stands: switching off cuts the Pi's power) and after each record
+                const bool chg_ended = tlog->chargeEnded(), ckpt_now = chg_ended && !chg_was_ended; chg_was_ended = chg_ended;   // the truck just said the charge is done: save it at once (the relay cuts the Pi within seconds)
+                if (!fin.empty() || ckpt_now || ++ckpt_tick >= ((tlog->tripStanding() || tlog->chargeNearEnd()) ? 5 : 30)) { ckpt_tick = 0; trip::TripStore* st = tstore.get(); const std::string ck = tlog->checkpoint(); writer.post([st, ck] { st->writeCheckpoint(ck); }); }   // every 30 s (5 s while a trip is open and the truck stands, or a charge is near its end: switching off, or the charge stopping, cuts the Pi's power) and after each record
                 trip::TripView tv; tv.have = true; tv.trip_open = tlog->tripOpen(); tv.charge_open = tlog->chargeOpen();
                 if (tv.trip_open) tv.cur_trip = tlog->currentTrip();
                 if (tv.charge_open) tv.cur_charge = tlog->currentCharge();

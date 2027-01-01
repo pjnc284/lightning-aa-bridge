@@ -1353,6 +1353,39 @@ int main() {
             n.go(w, 59); CHECK(n.done.empty());
             n.go(w, 3); CHECK(n.done.size() == 1 && n.done[0].end_reason == "power-loss" && (n.done[0].flags & F_POWER_LOSS));
         }
+        {   // the truck says done and the relay cuts the Pi within seconds (the DC/DC stops with the charge): the checkpoint says "ended", the next boot finishes it
+            // as complete at that moment, without waiting for the truck
+            Sim f; f.go(charging(70), 60); CHECK(!f.log.chargeNearEnd());                  // 60 % of 80 %: the usual 30 s checkpoint
+            Sim s; In c = charging(70); c.soc_target = 70; c.soc = 69; s.go(c, 120);
+            CHECK(s.log.chargeNearEnd() && !s.log.chargeEnded());                           // within 1.5 % of the target: every 5 s
+            In d; d.chg = obd::CHG_DONE; d.kw = 0; d.soc = 70; d.soc_target = 70; d.kwh = 71; d.evse_a = 0;
+            const int64_t done_wall = s.wall + 1; s.go(d, 3);
+            CHECK(s.done.empty() && s.log.chargeEnded() && s.log.chargeNearEnd());           // not yet confirmed (20 s), but marked
+            const std::string ck = s.log.checkpoint(); CHECK(ck.find("\nended=") != std::string::npos);
+            TripLog::Cfg c2; c2.boot_id = "fedcba9876543210"; Sim n(c2); n.wall = s.wall + 36000; n.t = 20000;
+            int k = 0; CHECK(n.log.restore(ck, n.t, 300000, &k) && k == 0 && !n.log.chargeOpen());
+            auto rec = n.log.drain();
+            CHECK(rec.size() == 1 && rec[0].end_reason == "complete" && std::llabs(rec[0].end_wall_s - done_wall) <= 1 && !(rec[0].flags & F_POWER_LOSS) && rec[0].soc_end == 70);
+            // a quick restart of the service in the same boot carries on with it as before (the 20 s confirmation then finishes it)
+            Sim q; q.t = s.t + 3000; q.wall = s.wall + 3; int k2 = 0; q.log.restore(ck, q.t, 300000, &k2);
+            CHECK(k2 == 1 && q.log.chargeOpen() && !q.log.chargeHeld());
+            q.go(d, 25); CHECK(q.done.size() == 1 && q.done[0].end_reason == "complete");
+        }
+        {   // cut before the truck said done (69.5 % of 70 %, still charging at the last checkpoint): held; when the truck answers (the next morning) at its target
+            // and done, it ends at the last reading before the cut, not at the answer (2026-12-31: the end came out as the next day's noon)
+            Sim s; In c = charging(70); c.soc_target = 70; c.soc = 69.5; s.go(c, 120);
+            const std::string ck = s.log.checkpoint(); const int64_t cut_wall = s.log.currentCharge().end_wall_s;
+            CHECK(ck.find("\nended=") == std::string::npos);
+            TripLog::Cfg c2; c2.boot_id = "fedcba9876543210"; Sim n(c2); n.wall = s.wall + 60000; n.t = 20000;
+            int k = 0; CHECK(!n.log.restore(ck, n.t, 300000, &k) && k == 1 && n.log.chargeHeld());
+            In d; d.chg = obd::CHG_DONE; d.kw = 0; d.soc = 70; d.soc_target = 70; d.kwh = 70.6; d.evse_a = 0; n.go(d, 3);
+            CHECK(n.done.size() == 1);
+            if (n.done.size() == 1) {
+                const Record& r = n.done[0];
+                CHECK(r.end_reason == "complete" && r.end_wall_s == cut_wall && r.soc_end == 70 && (r.flags & F_FILLED) && !(r.flags & F_POWER_LOSS));
+                CHECK(near(r.kwh_pack, 10.0 * 120 / 3600.0 + 0.6, 0.15));                   // the last bit from the rise of the energy reading
+            }
+        }
         {   // the port voltage while silent says how long it went on charging: the gap is filled at the rate before the silence (the energy reading did not rise)
             Sim s; s.go(charging(70), 120);
             const double before = s.log.currentCharge().kwh_pack, chg_before = s.log.currentCharge().charge_s;

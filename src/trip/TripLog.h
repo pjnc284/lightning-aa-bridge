@@ -145,6 +145,10 @@ public:
     bool tripStanding() const { return (trip_.active && trip_.standing) || idle_.active; }   // a trip is open and the truck is stopped, or parked with the truck on: checkpoint more often (the relay cuts the Pi's power at switch-off)
     bool idleOpen() const { return idle_.active; }   // parked with the truck on (a warm-up that may still become a drive's)
     bool chargeHeld() const { return charge_.active && charge_.held; }      // a charge waits for the truck's next answer (it went quiet, or the Pi rebooted or lost power)
+    // A charge near its end: within 1.5 % of its target, or it stopped charging, or the truck says it is done. The DC/DC stops with the charge and the relay then
+    // cuts the Pi within seconds, so the checkpoint is written every 5 s from here on, and at once when chargeEnded() first turns true.
+    bool chargeNearEnd() const;
+    bool chargeEnded() const { return charge_.active && !charge_.held && (done_since_ || target_since_); }   // the truck says done, or it reached its target and stopped: the checkpoint marks it "ended"
 
 private:
     struct Open {

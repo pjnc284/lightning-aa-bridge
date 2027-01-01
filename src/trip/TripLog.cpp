@@ -376,6 +376,7 @@ void TripLog::chargeDetail(Open& o, const obd::Snapshot& s, const vehicle::Snaps
 // A held charge, once a second. Waits for the truck's first readings of this wake (a reading newer than the silence), then carries on or finishes.
 int TripLog::wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awake, bool plugged, bool charging, bool moving, bool state_ok) {
     const int64_t now = s.now_ms; Record& r = o.r;
+    const double soc_cut = r.soc_end;                                    // the battery % at the last reading before the silence (feed() below moves it on)
     if (!awake) { o.wake_since_ms = 0; o.wake_move_ticks = 0; return 0; }
     if (!o.wake_since_ms) o.wake_since_ms = now;
     o.wake_move_ticks = moving ? o.wake_move_ticks + 1 : 0;
@@ -421,7 +422,11 @@ int TripLog::wakeHeld(Open& o, const obd::Snapshot& s, int64_t wall_s, bool awak
     const char* why = !plugged ? "unplugged" : done ? "complete" : fault ? "fault" : charging ? "power-loss" : "stopped";
     if (!filled && !soc_new) why = o.held_other_boot ? "power-loss" : "asleep";   // nothing new was read: the old end, as before
     if (o.held_other_boot) {                                             // another boot's steady clock: the end is the wall time now, the duration follows from the wall times
-        if (wall_s > 0 && r.start_wall_s > 0 && wall_s >= r.start_wall_s) { r.end_wall_s = wall_s; r.end_mono_ms = r.start_mono_ms + (wall_s - r.start_wall_s) * 1000; }
+        // ...unless it was about to reach its target when the power went and now has: the charge stopped there, and the DC/DC stopping with it cut the Pi (the
+        // relay), so it ended at the last reading before the cut, not when the truck next answered (the next morning, 2026-12-31).
+        const bool at_cut = !charging && r.soc_target > 0 && soc_cut >= r.soc_target - 1.5 && (done || (s.soc.fresh(now, 10000) && s.soc.v >= r.soc_target - 0.5));
+        if (at_cut) why = "complete";
+        else if (wall_s > 0 && r.start_wall_s > 0 && wall_s >= r.start_wall_s) { r.end_wall_s = wall_s; r.end_mono_ms = r.start_mono_ms + (wall_s - r.start_wall_s) * 1000; }
         if (!strcmp(why, "power-loss")) r.flags |= F_POWER_LOSS;
         finish(o, nullptr, 0, why, r.end_mono_ms);
     } else finish(o, &s, wall_s, why, (filled || soc_new) ? now : o.held_mark_ms);
@@ -802,10 +807,22 @@ bool parseRecord(const std::string& text, Record& r) {
     return true;
 }
 
+bool TripLog::chargeNearEnd() const {
+    if (!charge_.active || charge_.held) return false;
+    if (chargeEnded()) return true;
+    if (charge_.last_chg_ms > 0 && last_now_ - charge_.last_chg_ms >= 2000) return true;            // it stopped charging (a pause, the end, the app's stop)
+    const Record& r = charge_.r;
+    return r.soc_target > 0 && r.soc_end >= 0 && r.soc_end >= r.soc_target - 1.5;
+}
+
 std::string TripLog::checkpoint() const {
     std::string o;
     if (trip_.active) o += "[record]\n" + serializeRecord(live(trip_, true)) + (trip_.standing ? "stopped=1\n" : "") + "[end]\n";   // stopped: read by restore() only
-    if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + (charge_.held ? "held=" + std::to_string(charge_.held_other_boot ? 0 : charge_.held_mark_ms) + "\nheld_kw=" + g(charge_.last_kw) + "\nheld_wall_kw=" + g(charge_.last_wall_kw) + "\nheld_pv_hi=" + std::to_string(charge_.pv_hi_ms) + "\n" : "") + "[end]\n";   // held: read by restore() only
+    // ended: the truck said done (or the charge reached its target and stopped), with the end as finish() would place it. The relay cuts the Pi within seconds of
+    // a charge's end (the DC/DC stops with it), before the 20 s / 60 s confirmation: the next boot finishes it as "complete" at once instead of holding it.
+    std::string ended;
+    if (chargeEnded()) ended = "ended=" + std::to_string(done_since_ ? done_since_ : std::max(charge_.last_chg_ms, charge_.r.start_mono_ms)) + "\n";
+    if (charge_.active) o += "[record]\n" + serializeRecord(live(charge_, true)) + ended + (charge_.held ? "held=" + std::to_string(charge_.held_other_boot ? 0 : charge_.held_mark_ms) + "\nheld_kw=" + g(charge_.last_kw) + "\nheld_wall_kw=" + g(charge_.last_wall_kw) + "\nheld_pv_hi=" + std::to_string(charge_.pv_hi_ms) + "\n" : "") + "[end]\n";   // held, ended: read by restore() only
     if (cond_.active) o += "[record]\n" + serializeRecord(live(cond_, true)) + "[end]\n";
     if (idle_.active) o += "[record]\n" + serializeRecord(live(idle_, true)) + "[end]\n";
     if (park_lat_ > -900) { char b[96]; std::snprintf(b, sizeof b, "lastpos=%.6f,%.6f,%.2f\n", park_lat_, park_lon_, park_odo_); o += b; }   // read by restore(): outside the records
@@ -852,6 +869,15 @@ bool TripLog::restore(const std::string& text, int64_t now_ms, int64_t resume_ms
             Open& slot = idle ? idle_ : r.kind == Record::TRIP ? trip_ : cond ? cond_ : charge_;
             const size_t hp = ("\n" + block).find("\nheld=");
             const bool resumable = resume_ms > 0 && now_ms > 0 && r.boot_id == cfg_.boot_id && now_ms >= r.end_mono_ms && now_ms - r.end_mono_ms <= resume_ms;
+            const size_t ep = ("\n" + block).find("\nended=");
+            if (r.kind == Record::CHARGE && !cond && hp == std::string::npos && ep != std::string::npos && !resumable) {
+                // the truck had said done (or it reached its target and stopped) and the power went before the confirmation: it is complete, at that moment
+                const int64_t em = std::strtoll(block.c_str() + ep + 6, nullptr, 10);
+                if (em > r.start_mono_ms && em < r.end_mono_ms) { if (r.end_wall_s > 0) r.end_wall_s -= (r.end_mono_ms - em) / 1000; r.end_mono_ms = em; }
+                r.end_reason = "complete";
+                if (r.charge_s >= 60) { done_.push_back(std::move(r)); any = true; }
+                pos = end + 6; continue;
+            }
             if (r.kind == Record::CHARGE && !cond && !charge_.active && (hp != std::string::npos || !resumable)) {
                 // a charge the truck had gone quiet on, or one cut by a reboot or a power loss: it waits for the truck's next answer, which carries it on or finishes it
                 const int64_t mark = hp != std::string::npos ? std::strtoll(block.c_str() + hp + 5, nullptr, 10) : (r.boot_id == cfg_.boot_id ? r.end_mono_ms : 0);
