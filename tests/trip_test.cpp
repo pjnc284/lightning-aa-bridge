@@ -23,7 +23,7 @@ struct In {
     double tpack = 25, text = 15, soc_target = 80, evse_v = 240, evse_a = 32;
     int chg = obd::CHG_NOT_READY, thermal = 0;
     bool awake = true, pack_fresh = true, new_pack = true, cable = false;
-    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN, a_req = NAN, pack_v = NAN, dcdc_a = NAN, comp = NAN, pin1 = NAN, pin3 = NAN, pin_ac = NAN, lim = NAN;   // the detail inputs: unset (NaN) = not answered
+    double cell_min = NAN, cell_avg = NAN, spread = NAN, lv = NAN, evse_a2 = NAN, pilot = NAN, dc = NAN, port_v = NAN, heater = NAN, a_req = NAN, pack_v = NAN, dcdc_a = NAN, comp = NAN, pin1 = NAN, pin3 = NAN, pin_ac = NAN, lim = NAN, cap = NAN, cap_spread = NAN, thr = NAN, bal = NAN;   // the detail inputs: unset (NaN) = not answered
 };
 
 struct Sim {
@@ -79,6 +79,7 @@ struct Sim {
         opt(s.evse_a2, in.evse_a2); opt(s.pilot_duty, in.pilot); opt(s.dc_status, in.dc); opt(s.port_v, in.port_v); opt(s.heater_kw, in.heater);
         opt(s.chg_a_req, in.a_req); opt(s.pack_v, in.pack_v); opt(s.dcdc_out_a, in.dcdc_a); opt(s.comp_a, in.comp);
         opt(s.coupler_dc1_c, in.pin1); opt(s.coupler_dc3_c, in.pin3); opt(s.coupler_ac_c, in.pin_ac); opt(s.chg_power_limit_kw, in.lim);
+        opt(s.cap_ah, in.cap); opt(s.cap_spread_ah, in.cap_spread); opt(s.throughput_ah, in.thr); opt(s.bal_state, in.bal);
 
         if (in.new_pack) last_pack = t;
 
@@ -1429,6 +1430,18 @@ int main() {
     {   // ---- merging two charges keeps the charger count and adds the energy from the wall
         Record a, b; a.kind = b.kind = Record::CHARGE; a.chargers = 2; b.chargers = 1; a.kwh_wall = 3; b.kwh_wall = 4;
         const Record m = mergeRecords(a, b); CHECK(m.chargers == 2 && near(m.kwh_wall, 7, 1e-9));
+        {   // a charge reads them: the latest kept, 5 min of balancing counted (4818 = 1), the rest not
+            Sim s; In c; c.chg = obd::CHG_CHARGING; c.kw = -10; c.cap = 399.3; c.cap_spread = 2.0; c.thr = 52870; c.bal = 0; s.go(c, 120);
+            c.bal = 1; s.go(c, 300); c.bal = 2; s.go(c, 60);
+            const Record r = s.log.currentCharge(); CHECK(near(r.cap_ah, 399.3, 1e-9) && near(r.cap_spread_ah, 2.0, 1e-9) && near(r.throughput_ah, 52870, 1e-9) && near(r.bal_s, 300, 2));
+            Sim u; In d = c; d.bal = NAN; d.cap = NAN; u.go(d, 120); CHECK(u.log.currentCharge().bal_s == -1 && u.log.currentCharge().cap_ah == -1);
+        }
+        {   // the pack's health readings: the later part's (or the one known), the balancing time added; through the checkpoint text too
+            Record p = a, q = b; p.cap_ah = 399.5; p.cap_spread_ah = 1.9; p.throughput_ah = 52860; p.bal_s = 300; q.cap_ah = 399.3; q.bal_s = 600;
+            const Record pm = mergeRecords(p, q); CHECK(near(pm.cap_ah, 399.3, 1e-9) && near(pm.cap_spread_ah, 1.9, 1e-9) && near(pm.throughput_ah, 52860, 1e-9) && near(pm.bal_s, 900, 1e-9));
+            Record back; CHECK(parseRecord(serializeRecord(pm), back) && near(back.cap_ah, 399.3, 1e-9) && near(back.bal_s, 900, 1e-9) && near(back.throughput_ah, 52860, 1e-9));
+            Record none = a; CHECK(none.cap_ah == -1 && none.bal_s == -1);                   // never read: unknown (null in the upload)
+        }
         // the curves: b's after a's on the wall clock, its energy counted on from a's
         Record c = a, d = b; c.start_wall_s = 1000; d.start_wall_s = 4600; c.kwh_pack = 5;
         CurvePoint p; p.t_s = 30; p.kw = 7; p.kwh = 0.06; c.curve = {p}; p.kwh = 5; p.t_s = 2400; c.curve.push_back(p);

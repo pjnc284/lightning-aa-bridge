@@ -91,7 +91,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 COMMON = ["coverage", "soc_start", "soc_end", "kwh_remaining_start", "kwh_remaining_end", "odo_start_km", "odo_end_km", "t_ext_start_c", "t_ext_end_c"]
 HEALTH = ["t_pack_min_c", "t_ext_avg_c", "cell_v_min", "cell_delta_max_mv", "soc_spread_end", "lv_v_min",
-          "t_max_start_c", "t_max_end_c", "kwh_heater", "heat_s", "cool_s", "kwh_cool"]   # added later: older rows hold null; kwh_cool: the A/C compressor (estimated)
+          "t_max_start_c", "t_max_end_c", "kwh_heater", "heat_s", "cool_s", "kwh_cool",
+          "cap_ah", "cap_spread_ah", "throughput_ah", "bal_s"]   # added later: older rows hold null; kwh_cool: the A/C compressor (estimated)
 FIELDS = {"trip": COMMON + ["distance_km", "kwh_out", "kwh_regen", "max_kph", "t_pack_max_c", "track_points",
                             "t_pack_start_c", "t_pack_end_c", "moving_s", "fast_s", "kwh_stopped", "peak_kw", "peak_regen_kw",
                             "range_start_km", "range_end_km", "climb_m", "descent_m", "precond_s",

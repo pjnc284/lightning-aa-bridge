@@ -386,6 +386,10 @@ void UiController::fillEnergyLocked(Model& m) const {
     const bool kwh_ok = s.energy_kwh.fresh(now, 20000);
     m.energy_big_a_label = "Battery"; m.energy_big_a = s.soc.fresh(now, 5000) ? f1(s.soc.v) + "%" : dash;
     m.energy_sub_a = kwh_ok ? f1(s.energy_kwh.v) + " kWh remaining" : "";
+    if (tab != 3 && lowBattery(s, now)) {                                // near empty: the reading still shows kWh the truck cannot deliver (the Battery tab says it itself)
+        m.energy_sub_a = lowBatteryText(s);
+        Model::EnergyRow r; r.label = "LOW BATTERY"; r.value = "may stop with 2\xe2\x80\x93" "5 kWh showing"; r.level = 2; m.energy_rows.push_back(r);
+    }
     bool trip_live = false; const double trip_mpk = tripAvgLocked(&trip_live);
     const bool have15 = !std::isnan(cons_.avg15) && cons_.avg15 > 50;
     m.energy_big_b_label = "Range";
@@ -398,6 +402,8 @@ void UiController::fillEnergyLocked(Model& m) const {
     const bool truck_range = veh_have_ && veh_.range_m.fresh(nowMs(), 60000) && veh_.range_m.v > 0;
     if (!pane && tab == 0) {                                             // the full Drive tab: the pack and the truck's own estimate as small second lines in the tiles
         if (pv) m.energy_sub_a2 = f0(s.pack_v.v) + " V" + (cells ? " \xc2\xb7 " + f2(s.mod_v_avg.v) + " V \xce\x94 " + f0(dmv) + " mV" : std::string());
+        // the battery's actual SOC (4801, the pack's own scale: 67.9 % when the dash showed 69.5 %, 5.1 % at 2 %), at the tile's top right
+        if (s.soc_hvb.fresh(now, 20000)) m.energy_corner_a = "actual " + f1(s.soc_hvb.v) + "%";
         if (truck_range) m.energy_sub_b2 = "Truck's estimate " + f0(veh_.range_m.v / 1609.344) + " mi";
     }
     if (!pane && tab == 3) { batteryTabLocked(m, s, now, pre); return; }
@@ -503,6 +509,10 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     m.energy_big_a_label = "Battery"; m.energy_big_a = s.soc.fresh(now, 5000) ? f1(s.soc.v) + "%" : dash;
     m.energy_sub_a = s.energy_kwh.fresh(now, 20000) ? f1(s.energy_kwh.v) + " kWh remaining" : "";
     if (s.soc_hvb.fresh(now, 20000)) m.energy_sub_a2 = "pack's own SOC " + f1(s.soc_hvb.v) + "%";
+    if (lowBattery(s, now)) {
+        m.energy_sub_a = lowBatteryText(s);
+        Model::EnergyRow r; r.label = "LOW BATTERY"; r.value = "may stop with 2\xe2\x80\x93" "5 kWh showing"; r.level = 2; m.energy_rows.push_back(r);
+    }
     const bool cells = s.mod_v_min.fresh(now, 40000) && s.mod_v_avg.fresh(now, 40000);
     m.energy_big_b_label = "Pack"; m.energy_big_b = s.pack_v.fresh(now, 5000) ? f0(s.pack_v.v) + " V" : dash;
     auto sgn = [](double out, std::string v) { return out <= -0.5 ? "+" + v : v; };   // "+" = into the pack (charging, regen), as the Power reading says it
@@ -518,6 +528,12 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
     row("Coolant inlet", s.t_coolant_in, 40000, f0(degF(s.t_coolant_in.v)), degU);
     row("Battery health", s.soh, 7200000, f1(s.soh.v), "%", s.soh.fresh(now, 7200000) && s.soh.v < 90 ? 2 : 0);
     row("Capacity", s.cap_ah, 7200000, f1(s.cap_ah.v), "Ah");
+    row("Capacity spread", s.cap_spread_ah, 7200000, f1(s.cap_spread_ah.v), "Ah   between modules");
+    {   // equivalent full cycles: lifetime throughput over the capacity (132 on 2027-01-01 at 34,400 mi, about 260 mi a cycle)
+        const bool ok = s.throughput_ah.fresh(now, 7200000) && s.cap_ah.fresh(now, 7200000) && s.cap_ah.v > 50;
+        Model::EnergyRow r; r.label = "Full cycles"; r.unit = "equivalent"; r.level = ok ? 0 : -1; r.value = ok ? f0(s.throughput_ah.v / s.cap_ah.v) : ""; m.energy_rows.push_back(r);
+    }
+    row("Cell balancing", s.bal_state, 240000, obd::balanceName((int)s.bal_state.v), "", s.bal_state.fresh(now, 240000) && (int)s.bal_state.v == 1 ? 1 : 0);
     row("12 V battery", s.lv_v, 5000, f2(s.lv_v.v) + " V  " + (s.lv_a.v > 0 ? "+" : "") + f0(s.lv_a.v) + " A", "", s.lv_v.fresh(now, 5000) && s.lv_v.v < 12.0 ? 2 : 0);
     row("12 V charge", s.lv_soc, 20000, f0(s.lv_soc.v), "%", s.lv_soc.fresh(now, 20000) && s.lv_soc.v < 60 ? 2 : 0);
     row("Motor / inverter", s.motor_coil_c, 40000, f0(degF(s.motor_coil_c.v)) + " / " + f0(degF(s.inverter_c.v)), degU);
@@ -531,6 +547,14 @@ void UiController::batteryTabLocked(Model& m, const obd::Snapshot& s, int64_t no
 // The heater (the coolant heater: it warms the battery and the cabin) is running: it draws power, or the truck says it is on.
 bool UiController::heaterOn(const obd::Snapshot& s, int64_t now) {
     return s.heater_kw.fresh(now, 20000) && (s.heater_kw.v > 0.05 || (s.heater_mode.fresh(now, 20000) && (int)s.heater_mode.v == 1));
+}
+bool UiController::lowBattery(const obd::Snapshot& s, int64_t now) {
+    if (s.plugged() || !s.soc.fresh(now, 10000) || !s.energy_kwh.fresh(now, 20000)) return false;
+    return s.soc.v <= 5.0 || (s.soc.v <= 10.0 && s.mod_v_min.fresh(now, 40000) && s.mod_v_min.v < 3.3);
+}
+std::string UiController::lowBatteryText(const obd::Snapshot& s) {
+    const double e = s.energy_kwh.v, lo = std::max(0.0, e - 5.0), hi = std::max(0.0, e - 2.0);
+    char b[64]; std::snprintf(b, sizeof b, "~%.0f\xe2\x80\x93%.0f kWh to cut-off", lo, hi); return b;
 }
 // The A/C compressor is running (cabin or battery cooling): its reading says so.
 bool UiController::acOn(const obd::Snapshot& s, int64_t now) { return s.comp_a.fresh(now, 15000) && s.comp_a.v >= 0.5; }
@@ -1291,7 +1315,7 @@ void UiController::renderCalibLocked() {
 uint64_t UiController::liveSigLocked() const {
     const Model m = modelLocked(); std::string k; auto add = [&](const std::string& v) { k += v; k += '\x1f'; };
     add(m.energy_big_a_label); add(m.energy_big_a); add(m.energy_big_b_label); add(m.energy_big_b); add(m.energy_link);
-    add(m.energy_sub_a); add(m.energy_sub_b); add(m.energy_sub_a2); add(m.energy_sub_b2); add(m.thermal_name); add(m.energy_gear + (m.energy_brake ? "B" : "")); add(std::to_string(m.charge_status * 2 + m.charge_status_ok) + m.charge_status_title + m.charge_status_sub);
+    add(m.energy_sub_a); add(m.energy_sub_b); add(m.energy_sub_a2); add(m.energy_sub_b2); add(m.energy_corner_a); add(m.thermal_name); add(m.energy_gear + (m.energy_brake ? "B" : "")); add(std::to_string(m.charge_status * 2 + m.charge_status_ok) + m.charge_status_title + m.charge_status_sub);
     for (const auto& r : m.energy_rows) { add(r.label); add(r.value); add(r.unit); add(std::to_string(r.level * 10 + r.badge)); add(r.extra); }
     add(std::to_string(m.energy_tab) + "," + std::to_string(m.energy_dot_tab) + "," + std::to_string(m.truck_on) + "," + std::to_string(m.truck_gear) + "," + std::to_string(m.truck_brake) +  + "," + std::to_string(m.truck_port) + "," + std::to_string((int)m.mode) + "," + std::to_string(m.light));
     k.append((const char*)m.efficiency_bars.data(), m.efficiency_bars.size() * sizeof(float)); add(std::to_string(m.efficiency_avg));

@@ -27,6 +27,7 @@ enum ThermalMode { THM_OFF = 0, THM_EQUALIZE = 1, THM_COOLANT_FLOW = 2, THM_COOL
 const char* chargingStateName(int v);
 const char* thermalModeName(int v);
 const char* heaterModeName(int v);
+const char* balanceName(int v);   // 4818: idle, balancing, done, or why it stopped or was refused
 
 struct Snapshot {
     int64_t now_ms = 0;
@@ -48,6 +49,8 @@ struct Snapshot {
     Field soh;           // %        490C
     Field cap_ah;        // Ah       485C
     Field throughput_ah; // Ah       485D lifetime charge throughput
+    Field cap_spread_ah; // Ah       486E capacity between the strongest and weakest module (0.1 Ah). 2.0 Ah on 2027-01-01 (about 0.5 % of 485C)
+    Field bal_state;     // enum     4818 cell balancing (balanceName). 1 (active) on 2027-01-01, at 69.5 %, the day after a charge
     Field mod_v_min;     // V        4840
     Field mod_v_avg;     // V        4841
     Field soc_spread;    // %        483E

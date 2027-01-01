@@ -93,7 +93,10 @@ struct Record {
     double session = 0;                                // a charge record: 0 charging, 1 conditioning while plugged in (not charging: keeping the pack warm, departure warming);
                                                        // a trip record: 0 a drive, 1 parked with the truck on and never driven (a warm-up or remote start on its own)
     // A drive's warm-up: the truck on and parked (unplugged) just before it moved. Not part of the trip's energy or efficiency. -1 = none, or not read.
-    double kwh_warmup = -1, warmup_s = -1, warmup_heater_kwh = -1, warmup_cool_kwh = -1;   // net kWh drawn, seconds, the coolant heater's and the A/C compressor's kWh
+    double kwh_warmup = -1, warmup_s = -1, warmup_heater_kwh = -1, warmup_cool_kwh = -1;
+    // The pack's slow health readings, the latest during the record (read hourly; -1 = not read): capacity (485C), the capacity spread between modules (486E),
+    // lifetime throughput (485D). bal_s: time the BMS reported cell balancing (4818 = 1), -1 = never read.
+    double cap_ah = -1, cap_spread_ah = -1, throughput_ah = -1, bal_s = -1;   // net kWh drawn, seconds, the coolant heater's and the A/C compressor's kWh
     double place_n = -1;                          // which home or work: 1 = the first of that kind in the config, 2 = the second ...; -1 when place is not home or work
     double coverage = 0;                          // fraction of the time with fresh pack power (a charge: of the time until it last charged)
     unsigned flags = 0;

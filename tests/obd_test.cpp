@@ -30,6 +30,8 @@ static void decodeTests() {
     CHK(decode(0x7E4, 0x4848, {0x27, 0x10}, s, t) && std::abs(s.energy_kwh.v - 20.0) < 1e-6, "4848 energy_kwh 0x2710(10000)/500 -> 20.0 kWh");
     CHK(decode(0x7E4, 0x490C, {0xC7}, s, t) && std::abs(s.soh.v - 99.5) < 1e-6, "490C soh 0xC7(199)/2 -> 99.5 %");
     CHK(decode(0x7E4, 0x485C, {0x03, 0xE8}, s, t) && std::abs(s.cap_ah.v - 100.0) < 1e-6, "485C cap_ah 0x03E8(1000)/10 -> 100.0 Ah");
+    CHK(decode(0x7E4, 0x486E, {0x00, 0x14}, s, t) && std::abs(s.cap_spread_ah.v - 2.0) < 1e-6, "486E cap_spread_ah 0x0014/10 -> 2.0 Ah (the truck, 2027-01-01)");
+    CHK(decode(0x7E4, 0x4818, {0x01}, s, t) && s.bal_state.v == 1 && std::string(obd::balanceName(1)) == "balancing" && std::string(obd::balanceName(99)) == "unknown", "4818 bal_state 1 -> balancing");
     CHK(decode(0x7E4, 0x485D, {0x00, 0x05}, s, t) && std::abs(s.throughput_ah.v - 50.0) < 1e-6, "485D throughput_ah 0x0005(5)*10 -> 50.0 Ah");
     CHK(decode(0x7E4, 0x4840, {0x0F, 0xA0}, s, t) && std::abs(s.mod_v_min.v - 4.00) < 1e-6, "4840 mod_v_min 0x0FA0(4000)/1000 -> 4.00 V");
     CHK(decode(0x7E4, 0x4841, {0x0F, 0xA0}, s, t) && std::abs(s.mod_v_avg.v - 4.00) < 1e-6, "4841 mod_v_avg -> 4.00 V");

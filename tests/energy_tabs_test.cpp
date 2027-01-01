@@ -137,6 +137,26 @@ int main(int argc, char** argv) {
         tap(*ui, ID_ETAB0 + 3); CHECK(ui->energyTab() == 3);
         Model b = ui->modelSnapshot();                                                        // the Battery tab: the pack's and the 12 V battery's readings
         CHECK(b.energy_big_a_label == "Battery" && b.energy_big_b_label == "Pack" && row(b, "Cells min / avg") && row(b, "12 V battery") && row(b, "Battery health") && !row(b, "Speed"));
+        {   // the capacity spread, full cycles and cell balancing; the low-battery band near empty (2 % showing 5.96 kWh, cells 3.2 V: a real reading)
+            obd::Snapshot x = snap(false); auto set = [&](obd::Field& f, double val) { f.v = val; f.at_ms = x.now_ms; f.ok = true; };
+            set(x.cap_ah, 399.3); set(x.throughput_ah, 52870); set(x.cap_spread_ah, 2.0); set(x.bal_state, 1);
+            auto shot = [&](const char* name) { if (!shots) return; Menu mn(1042, 720); Canvas c(1042, 720); Model sm = ui->modelSnapshot(); mn.render(c, sm, 1000); mn.render(c, sm, 1100); dump(std::string(shots) + "/" + name, c); };
+            ui->setEnergy(x); wait(300); Model bn = ui->modelSnapshot(); shot("battery-health.ppm");
+            const Model::EnergyRow *fc = row(bn, "Full cycles"), *cs = row(bn, "Capacity spread"), *cb = row(bn, "Cell balancing");
+            CHECK(fc && fc->value == "132" && cs && cs->value == "2.0" && cb && cb->value == "balancing" && cb->level == 1 && !row(bn, "LOW BATTERY"));
+            set(x.soc, 2.0); set(x.energy_kwh, 5.96); set(x.mod_v_min, 3.2); ui->setEnergy(x); wait(300); Model lo = ui->modelSnapshot();
+            const Model::EnergyRow* lw = row(lo, "LOW BATTERY");
+            CHECK(lw && lw->level == 2 && lo.energy_sub_a == "~1\xe2\x80\x93" "4 kWh to cut-off"); shot("battery-low.ppm");
+            int n = 0; for (const auto& r : lo.energy_rows) n += r.label == "LOW BATTERY"; CHECK(n == 1);
+            tap(*ui, ID_ETAB0); Model ld = ui->modelSnapshot(); CHECK(row(ld, "LOW BATTERY") && ld.energy_sub_a == lo.energy_sub_a); shot("drive-low.ppm");
+            set(x.soc, 8.0); set(x.energy_kwh, 11.0); set(x.mod_v_min, 3.45); ui->setEnergy(x); wait(300); CHECK(!row(ui->modelSnapshot(), "LOW BATTERY"));   // 8 %, cells fine
+            set(x.mod_v_min, 3.25); ui->setEnergy(x); wait(300); CHECK(row(ui->modelSnapshot(), "LOW BATTERY"));                                            // 8 %, weak cells
+            // the Drive tab's Battery tile: the actual SOC (4801) beside the displayed one, then the pack voltage
+            set(x.soc, 69.5); set(x.soc_hvb, 67.88); set(x.energy_kwh, 84.5); set(x.mod_v_min, 3.7); set(x.mod_v_avg, 3.71); ui->setEnergy(x); wait(300);
+            Model da = ui->modelSnapshot(); CHECK(da.energy_tab == 0 && da.energy_corner_a == "actual 67.9%" && da.energy_sub_a2 == "395 V \xc2\xb7 3.71 V \xce\x94 10 mV" && da.energy_sub_a == "84.5 kWh remaining" && !row(da, "LOW BATTERY")); shot("drive-actual-soc.ppm");
+            if (shots) { Menu mn(700, 720); Canvas c(700, 720); Model sm = ui->modelSnapshot(); mn.render(c, sm, 1000); mn.render(c, sm, 1100); dump(std::string(shots) + "/drive-actual-soc-narrow.ppm", c); }   // the Sync 4's narrow window: the line must fit its tile
+            ui->setEnergy(snap(false)); wait(300); tap(*ui, ID_ETAB0 + 3);
+        }
         {   // Settings > Temperature and Efficiency: the units follow the choice and are saved
             const Model::EnergyRow* pt = row(b, "Pack temperature");
             CHECK(pt && pt->unit == "\xc2\xb0" "F");

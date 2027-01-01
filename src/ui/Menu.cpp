@@ -674,10 +674,12 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
     // two big tiles (a Trips detail uses shorter ones: its statistics need the room)
     const bool det = m.trip_detail, compact = det || m.energy_tab == 2;       // the Trips tab (list and detail alike) has the same shorter tiles: the same numbers look the same in both
     const int th = compact ? S(kTripTileH) : S(150), tw = (cw - S(16)) / 2;
-    auto tile = [&](int x, const std::string& big, const std::string& label, const std::string& sub, const std::string& sub2, bool accent) {
+    auto tile = [&](int x, const std::string& big, const std::string& label, const std::string& sub, const std::string& sub2, bool accent, const std::string& corner = std::string()) {
         c.fillRoundRect({x, y, tw, th}, S(18), kPaneBg);
         c.strokeRoundRect({x, y, tw, th}, S(18), std::max(1, S(2)), kPillBorder);
-        c.text(x + S(20), y + S(26), clipText(c, label, S(22), tw - S(40), Font::Regular), S(22), kDim, Font::Regular);
+        int cw2 = 0;                                                                                              // the corner text, right-aligned on the label's line ("actual 67.9%")
+        if (!corner.empty()) { const std::string ct = clipText(c, corner, S(20), tw / 2, Font::Regular); cw2 = c.textWidth(ct, S(20), Font::Regular) + S(12); c.text(x + tw - S(20) - cw2 + S(12), y + S(26), ct, S(20), kDim, Font::Regular); }
+        c.text(x + S(20), y + S(26), clipText(c, label, S(22), tw - S(40) - cw2, Font::Regular), S(22), kDim, Font::Regular);
         const bool hs = !sub.empty(), two = hs && !sub2.empty() && !compact;                                      // a smaller line under the number ("75.9 kWh remaining"): the number moves up and gets a little smaller
         int px = compact ? (hs ? S(46) : S(60)) : two ? S(54) : (hs ? S(70) : S(84)); while (px > S(18) && c.textWidth(big, px) > tw - S(40)) px -= S(2);   // "+12.3 kW" during regen ran off the tile at one fixed fallback size (ui62a)
         c.text(x + S(20), two ? y + S(64) : hs ? y + (compact ? S(62) : S(78)) : y + th - (compact ? S(40) : S(58)), big, px, accent ? kAccent : kText);
@@ -687,7 +689,7 @@ void Menu::drawEnergyPage(Canvas& c, const Model& m) {
             c.text(x + S(20), y + th - S(18), clipText(c, sub2, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular);
         } else if (hs) { const int spx = compact ? S(17) : S(20); c.text(x + S(20), y + th - (compact ? S(17) : S(24)), clipText(c, sub, spx, tw - S(40), Font::Regular), spx, kDim, Font::Regular); }
     };
-    tile(mg, m.energy_big_a, m.energy_big_a_label, m.energy_sub_a, m.energy_sub_a2, false);
+    tile(mg, m.energy_big_a, m.energy_big_a_label, m.energy_sub_a, m.energy_sub_a2, false, compact ? std::string() : m.energy_corner_a);
     tile(mg + tw + S(16), m.energy_big_b, m.energy_big_b_label, m.energy_sub_b, m.energy_sub_b2, m.energy_big_b == "regen");
     y += th + (compact ? S(kTripTileGap) : S(18));
     const bool banner = m.energy_tab == 1 && m.charge_status > 0 && !m.trip_detail;      // Charging tab: is the charger giving what the pack asks for

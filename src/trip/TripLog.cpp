@@ -238,6 +238,10 @@ void TripLog::feed(Open& o, const obd::Snapshot& s, bool charge, int64_t dt) {
         if (s.mod_v_avg.fresh(now, 40000) && s.mod_v_avg.v > 1) r.cell_delta_max_mv = std::max(r.cell_delta_max_mv, (s.mod_v_avg.v - s.mod_v_min.v) * 1000.0);
     }
     if (s.soc_spread.fresh(now, 240000)) r.soc_spread_end = s.soc_spread.v;
+    if (s.cap_ah.fresh(now, 7200000) && s.cap_ah.v > 0) r.cap_ah = s.cap_ah.v;
+    if (s.cap_spread_ah.fresh(now, 7200000)) r.cap_spread_ah = s.cap_spread_ah.v;
+    if (s.throughput_ah.fresh(now, 7200000) && s.throughput_ah.v > 0) r.throughput_ah = s.throughput_ah.v;
+    if (s.bal_state.fresh(now, 120000)) r.bal_s = std::max(0.0, r.bal_s) + (step && (int)s.bal_state.v == 1 ? dt / 1000.0 : 0.0);
     if (s.lv_v.fresh(now, 30000) && s.lv_v.v > 5) r.lv_v_min = r.lv_v_min > 0 ? std::min(r.lv_v_min, s.lv_v.v) : s.lv_v.v;
     if (s.odo_km.fresh(now, 60000)) r.odo_end_km = s.odo_km.v;
     if (charge && s.soc_target.fresh(now, 120000)) r.soc_target = s.soc_target.v;
@@ -694,6 +698,7 @@ Record mergeRecords(const Record& a, const Record& b) {
     m.range_start_km = known(a.range_start_km, b.range_start_km, -0.5); m.range_end_km = known(b.range_end_km, a.range_end_km, -0.5);
     if (m.lat < -900) { m.lat = b.lat; m.lon = b.lon; }
     m.place_n = a.place > -0.5 ? a.place_n : b.place_n; m.place = known(a.place, b.place, -0.5);
+    m.cap_ah = known(b.cap_ah, a.cap_ah, -0.5); m.cap_spread_ah = known(b.cap_spread_ah, a.cap_spread_ah, -0.5); m.throughput_ah = known(b.throughput_ah, a.throughput_ah, -0.5); m.bal_s = sum(a.bal_s, b.bal_s);
     m.kwh_heater = sum(a.kwh_heater, b.kwh_heater); m.kwh_cool = sum(a.kwh_cool, b.kwh_cool); m.pin_max_c = std::max(a.pin_max_c, b.pin_max_c); m.heat_s = sum(a.heat_s, b.heat_s); m.cool_s = sum(a.cool_s, b.cool_s);
     if (a.kind == Record::TRIP) {
         m.dist_km = a.dist_km + b.dist_km; m.kwh_out = a.kwh_out + b.kwh_out; m.kwh_regen = a.kwh_regen + b.kwh_regen;
@@ -748,6 +753,7 @@ static const XField XFIELDS[] = {
     {"heat_s", &Record::heat_s}, {"cool_s", &Record::cool_s}, {"session", &Record::session}, {"lat", &Record::lat}, {"lon", &Record::lon},
     {"kwh_req", &Record::kwh_req}, {"kwh_dcdc", &Record::kwh_dcdc}, {"kwh_cool", &Record::kwh_cool}, {"pin_max_c", &Record::pin_max_c},
     {"kwh_warmup", &Record::kwh_warmup}, {"warmup_s", &Record::warmup_s}, {"warmup_heater_kwh", &Record::warmup_heater_kwh}, {"warmup_cool_kwh", &Record::warmup_cool_kwh},
+    {"cap_ah", &Record::cap_ah}, {"cap_spread_ah", &Record::cap_spread_ah}, {"throughput_ah", &Record::throughput_ah}, {"bal_s", &Record::bal_s},
 };
 static std::string g(double x) { char b[40]; std::snprintf(b, sizeof b, "%.9g", x); return b; }
 

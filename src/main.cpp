@@ -355,6 +355,13 @@ int main(int argc, char* argv[]) {
         if (obdp && ++tick % 10 == 0) {                                          // 1 Hz: ONE snapshot feeds the Energy page and the event detector
             const obd::Snapshot snap = obdp->snapshot();
             uictl->setEnergy(snap);
+            {   // cell balancing (4818, read every minute): log each change, to learn when the pack balances (after a charge? while parked?)
+                static int last_bal = -1;
+                if (snap.bal_state.fresh(snap.now_ms, 120000) && (int)snap.bal_state.v != last_bal) {
+                    last_bal = (int)snap.bal_state.v;
+                    std::cout << "[Battery] cell balancing: " << obd::balanceName(last_bal) << " (" << last_bal << "), battery " << snap.soc.v << " %" << std::endl;
+                }
+            }
             if (config.power_self) {                                             // own supply: power off once the 12 V says the truck is off and not charging
                 const double v = power::truckVolts(snap);
                 switch (low_v_off.tick(snap.now_ms, v, power::moving(snap))) {

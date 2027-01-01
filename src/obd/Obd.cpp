@@ -47,6 +47,12 @@ const char* heaterModeName(int v) {
         case 6: return "Unknown"; case 7: return "Stop"; default: return "Unknown";
     }
 }
+// 4818 (BECM): the codes from the F150L Torque list (2027-01), unverified beyond 1 = active
+const char* balanceName(int v) {
+    static const char* k[] = {"idle", "balancing", "done", "fault", "starting", "aborted", "stopped", "aborted (temperature)", "refused (fault)",
+                              "refused (truck awake)", "refused (temperature)", "suspended", "maintenance", "gave up (max tries)", "no tool"};
+    return v >= 0 && v < (int)(sizeof k / sizeof k[0]) ? k[v] : "unknown";
+}
 
 bool Snapshot::plugged() const {
     const int64_t n = now_ms ? now_ms : nowMs();
@@ -88,6 +94,8 @@ bool decode(uint16_t module, uint16_t did, const std::vector<uint8_t>& payload, 
             case 0x490C: if (payload.size() < 1) return false; set(s.soh, payload[0] / 2.0); return true;
             case 0x485C: if (payload.size() < 2) return false; set(s.cap_ah, u16(0) / 10.0); return true;
             case 0x485D: if (payload.size() < 2) return false; set(s.throughput_ah, u16(0) * 10.0); return true;
+            case 0x486E: if (payload.size() < 2) return false; set(s.cap_spread_ah, u16(0) / 10.0); return true;
+            case 0x4818: if (payload.size() < 1) return false; set(s.bal_state, payload[0]); return true;
             case 0x4840: if (payload.size() < 2) return false; set(s.mod_v_min, u16(0) / 1000.0); return true;
             case 0x4841: if (payload.size() < 2) return false; set(s.mod_v_avg, u16(0) / 1000.0); return true;
             case 0x483E: if (payload.size() < 2) return false; set(s.soc_spread, u16(0) / 1000.0); return true;
@@ -179,6 +187,7 @@ static const ReqDef kTable[] = {
     {0x7E4, 0x490C, 3600}, {0x7E4, 0x485C, 3600}, {0x7E4, 0x485D, 3600}, {0x7E4, 0x4840, 10},   {0x7E4, 0x4841, 10},
     {0x7E4, 0x483E, 60},   {0x7E4, 0x4800, 10},   {0x7E4, 0x4808, 10},   {0x7E4, 0x4846, 10},   {0x7E4, 0x484F, 5},
     {0x7E4, 0x484D, 5},
+    {0x7E4, 0x486E, 3600}, {0x7E4, 0x4818, 60},   // module capacity spread, cell balancing (both tested 2027-01-01)
     {0x7E6, 0x48E0, 5},    {0x7E6, 0x48DF, 5},    {0x7E6, 0x48DE, 5},    {0x7E6, 0x481F, 10},   {0x7E6, 0x4824, 10},
     {0x726, 0x402A, 1},    {0x726, 0x402B, 5},    {0x726, 0x4028, 5},    {0x726, 0x4027, 3600}, {0x726, 0x4025, 60},
     {0x726, 0x420A, 60},

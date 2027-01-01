@@ -234,7 +234,8 @@ def leg_detail(d, x):
                     ("descent_m", -0.5), ("t_pack_start_c", -900), ("t_pack_end_c", -900), ("t_pack_max_c", -900), ("t_ext_end_c", -900),
                     ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5), ("odo_start_km", -0.5), ("odo_end_km", -0.5),
                     ("range_start_km", -0.5), ("range_end_km", -0.5), ("heat_s", -0.5), ("cool_s", -0.5), ("precond_s", -0.5),
-                    ("t_pack_min_c", -900), ("cell_v_min", 0), ("cell_delta_max_mv", -0.5), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5)):
+                    ("t_pack_min_c", -900), ("cell_v_min", 0), ("cell_delta_max_mv", -0.5), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5),
+                    ("cap_ah", -0.5), ("cap_spread_ah", -0.5), ("throughput_ah", -0.5), ("bal_s", -0.5)):
         out[k] = known(x.get(k), none)
     return out
 
@@ -257,7 +258,7 @@ def charge_detail(d, x, info):
                     ("heat_s", -0.5), ("cool_s", -0.5), ("place", -0.5), ("place_n", -0.5), ("kwh_remaining_start", -0.5), ("kwh_remaining_end", -0.5),
                     ("soc_target", 0), ("target_reached_s", -0.5), ("precond_s", -0.5), ("evse_offer_a", 0), ("kwh_by_counter", -1e9),
                     ("cell_v_min", 0), ("soc_spread_end", -0.5), ("lv_v_min", 0), ("coverage", -0.5), ("kwh_billed", -0.5), ("price_kwh", -0.5),
-                    ("odo_start_km", 0), ("session", -0.5)):
+                    ("odo_start_km", 0), ("session", -0.5), ("cap_ah", -0.5), ("cap_spread_ah", -0.5), ("throughput_ah", -0.5), ("bal_s", -0.5)):
         out[k] = known(x.get(k), none)
     for k in ("title", "address", "dc_plugs"):
         out[k] = info.get(k)
@@ -810,6 +811,9 @@ def make_sample(now_s):
     def doc(kind, start, dur, reason, data):
         nonlocal n
         n += 1
+        # the pack's health readings (read hourly by the bridge): capacity and its spread drift slowly, throughput follows the odometer; charges balance a while
+        data.setdefault("cap_ah", round(399.3 - 0.02 * n, 1)); data.setdefault("cap_spread_ah", round(1.9 + 0.01 * n, 1))
+        data.setdefault("throughput_ah", round(data.get("odo_start_km", odo[0]) * 0.6, -1)); data.setdefault("bal_s", 1200.0 if kind == "charge" else 0.0)
         return {"v": 1, "id": "sample-%s%d" % ("t" if kind == "trip" else "c", n), "kind": kind, "sample": True, "device": "sample", "boot_id": "sample", "units": "si",
                 "wall_start": int(start), "wall_end": int(start + dur), "duration_s": int(dur), "wall_est": False, "truncated": False, "sign_suspect": False,
                 "flags": 0, "end_reason": reason, "data": data}

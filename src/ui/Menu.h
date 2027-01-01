@@ -93,6 +93,7 @@ struct Model {
                  SLOT_HEATER = 15, SLOT_PACK_TRIP = 16, SLOT_AC = 17 };   // SLOT_AC: the A/C compressor's kW (only while it runs)   // the slim bar's Power cell: heater kW (only while it runs); the pack temperature since the trip began
     std::string energy_big_a, energy_big_b, energy_big_a_label, energy_big_b_label;   // the two large readouts (Drive: battery, range)
     std::string energy_sub_a, energy_sub_b;   // a smaller line under each large readout ("75.9 kWh remaining"); empty = none
+    std::string energy_corner_a;          // small text at the top right of the first tile, level with its label (Drive: the battery's actual SOC); empty = none
     std::string energy_sub_a2, energy_sub_b2; // a second small line under it (Drive: pack / cell voltage, the truck's own range); empty = none
     std::string energy_gear;              // Drive graph header: the gear letter (P R N D), empty = unknown
     bool energy_brake = false;            // ... and the parking brake is on

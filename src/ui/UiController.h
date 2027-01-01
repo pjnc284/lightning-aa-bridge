@@ -268,6 +268,11 @@ private:
     double tripAvgLocked(bool* live) const;
     static bool acOn(const obd::Snapshot& s, int64_t now);                                         // the A/C compressor is running (cabin or battery cooling)
     static bool heaterOn(const obd::Snapshot& s, int64_t now);                                     // the coolant heater is running (battery or cabin heat)
+    // Near empty (not plugged in): the displayed battery at 5 % or below, or at 10 % or below with the weakest cells under 3.3 V. The energy-remaining reading
+    // (4848) then still shows a few kWh the truck cannot deliver: at a displayed 2 % (warm pack, 2026) it read 5.96 kWh with the cells at 3.2 V, and trucks
+    // have stopped with 2 to 5 kWh still showing (the cut-off comes sooner cold or under load). lowBatteryText: "~A-B kWh to cut-off" (that reading less 5 / 2 kWh).
+    static bool lowBattery(const obd::Snapshot& s, int64_t now);
+    static std::string lowBatteryText(const obd::Snapshot& s);
     void thermalRowLocked(Model& m, const obd::Snapshot& s, int64_t now, bool with_heater) const;    // the full-page Thermal mode row: the heating / cooling pill, else the name                    // mi/kWh of the trip under way (or else the newest finished one, *live = false); 0 = none yet
     // Is the charger giving what the pack asks for? DC: the pack's own current; AC: the onboard charger's output. have = charging with a request to compare against.
     struct ChargeCheck { bool have = false, dc = false; double got_a = 0, ask_a = 0, got_kw = 0, ask_kw = 0, ratio = 0; };

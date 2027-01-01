@@ -207,6 +207,7 @@ h3.day button{font-size:12px;font-weight:400;padding:1px 8px}
 <a class="tab" id="shotlink" href="?shots" title="Pictures of the truck's screen, from the camera button on the bridge's menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5h3.5l2-3h6l2 3h3.5v11h-17z"/><circle cx="12" cy="13.5" r="3.3"/></svg><span class="tlab">Screenshots</span><span class="count" id="shotn" hidden></span></a>
 <a class="tab" id="predlink" href="?predict" title="How long a DC fast charge takes: power, battery %, temperatures, from a model of the 2022–23 Lightning ER"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13.5" r="1.3" fill="currentColor"/></svg><span class="tlab">Charge predictor</span></a>
 <a class="tab" id="lvlink" href="?lv" title="The 12 V battery over time: its voltage, current and charge, from the truck while it answers and the OBD adapter while it is silent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V5h3v2M14 7V5h3v2M6.5 13h3M14.5 13h3M16 11.5v3"/></svg><span class="tlab">12 V</span></a>
+<a class="tab" id="packlink" href="?pack" title="The high-voltage battery over the months: its capacity, the spread between its modules and the equivalent full cycles, as the bridge read them on each drive and charge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 10v4M6 11v2M10 11v2M14 11v2"/></svg><span class="tlab">Battery</span></a>
 </div><span class="sp"></span>
 <span class="units"><select id="effu" aria-label="Efficiency unit" title="Efficiency in miles per kWh or watt-hours per mile (kept in this browser)"><option value="mpk">mi/kWh</option><option value="wh">Wh/mi</option></select><select id="tempu" aria-label="Temperature unit" title="Temperatures in °F or °C (kept in this browser)"><option value="F">°F</option><option value="C">°C</option></select></span>
 <button id="theme" class="icon" type="button" title="Light / dark" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
@@ -251,11 +252,14 @@ $('#effu').onchange=e=>{localStorage.setItem('effUnit',e.target.value);location.
 $('#tempu').onchange=e=>{localStorage.setItem('tempUnit',e.target.value);location.reload()};
 $('#theme').onclick=()=>{const r=document.documentElement,c=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=c==='dark'?'light':'dark';localStorage.setItem('theme',r.dataset.theme)};
 function nav(page,trip){   // the tab shown as current; the toolbar (range, homes, prices, sample) only with the trips; the range only on the list
-  for(const [id,p] of [['#triplink','trips'],['#shotlink','shots'],['#predlink','predict'],['#lvlink','lv']]){const a=$(id);if(p===page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+  for(const [id,p] of [['#triplink','trips'],['#shotlink','shots'],['#predlink','predict'],['#lvlink','lv'],['#packlink','pack']]){const a=$(id);if(p===page)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
   $('#tools').hidden=page!=='trips';$('#range').hidden=!!trip;$('#back').hidden=!trip}
 const eff=(km,kwh)=>km>0&&kwh>0?km*KM/kwh:null;
 const stat=(v,u,k)=>`<div class="st"><div class="v">${v}${u?`<span class="u">${u}</span>`:''}</div><div class="k">${k}</div></div>`;
 const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+// the pack's health readings on a drive or charge (read hourly by the bridge, from 2027-01): capacity, the spread between modules, equivalent full cycles; time balancing cells
+const packTxt=D=>D.cap_ah!=null?`${fmt(D.cap_ah,1)} Ah`+(D.cap_spread_ah!=null?` \u00b7 spread ${fmt(D.cap_spread_ah,1)} Ah`:'')+(D.throughput_ah!=null&&D.cap_ah>50?` \u00b7 ${fmt(D.throughput_ah/D.cap_ah,0)} full cycles`:''):null;
+const balTxt=D=>D.bal_s==null?null:D.bal_s>=60?hm(D.bal_s):'<span class="muted">not seen</span>';
 
 // ---- rates and costs: a charge's cost is what is known (journeys.json, the charge log, the sample), else its kWh at the rate of its place ----------------
 const rate=k=>num(parseFloat(localStorage.getItem(k)));
@@ -516,6 +520,7 @@ function chargePanel(el,c,j){const D=c.detail||{},S=D.series||[],dc=c.dc===1,te=
   if(!c.cond)r('Cost',costRow(c));
   h('Checks');r('Truck energy counter',D.kwh_by_counter!=null?fmt(D.kwh_by_counter,1)+' kWh'+(kwh>0.5?` <span class="muted">(bridge ${fmt(kwh,1)} kWh into the pack)</span>`:''):null);
   r('Lowest module voltage',D.cell_v_min!=null?fmt(D.cell_v_min,3)+' V':null);r('Module SOC spread at end',D.soc_spread_end!=null?fmt(D.soc_spread_end,2)+'%':null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
+  r('Pack capacity',packTxt(D));r('Cell balancing',balTxt(D));
   {const f=flagList(c.flags,c.truncated,D.wall_est);r('Data',c.sample?'<span class="muted">simulated (sample)</span>':f.length?`<span class="flag warn"><i>!</i>${esc(f.join('; '))}</span>`:'<span class="flag ok"><i>\u2713</i>ok</span>'+(D.coverage!=null&&D.coverage<0.9?` <span class="muted">(readings ${fmt(D.coverage*100,0)}% of the time)</span>`:''))}
   const hH=S.some(q=>q[6]>0.05),hA=S.some(q=>q[9]>0.05),tc=[];   // heating and cooling: the coolant heater and the A/C compressor (when either ran), on one kW scale
   if(hH||hA){const H_={get:q=>q[6],c:'var(--heater)',t:'coolant heater'},A_={get:q=>q[9],c:'var(--cool)',t:'A/C compressor (est.)'},both=hH&&hA,M=hH?H_:A_;
@@ -580,6 +585,7 @@ function legPanel(el,l,i,j){const D=l.detail||{},S=D.series||[],te=t=>t==null?nu
   r('Outside',l.t_ext_start_c!=null?pair(te(l.t_ext_start_c),te(D.t_ext_end_c),' '+DEG)+(l.t_ext_avg_c!=null?` <span class="muted">(average ${fmt(F(l.t_ext_avg_c),0)})</span>`:''):null);
   r('Lowest module voltage',D.cell_v_min!=null?fmt(D.cell_v_min,3)+' V':null);r('Widest module gap',D.cell_delta_max_mv!=null?fmt(D.cell_delta_max_mv,0)+' mV':null);
   r('Module SOC spread at end',D.soc_spread_end!=null?fmt(D.soc_spread_end,2)+'%':null);r('Lowest 12 V',D.lv_v_min!=null?fmt(D.lv_v_min,1)+' V':null);
+  r('Pack capacity',packTxt(D));r('Cell balancing',balTxt(D));
   // the bridge's own measurements against the truck's: distance (speed x time) against the odometer, net kWh against the drop in "energy remaining"
   // (no yardstick when the pack warmed or cooled 14 F or more: the truck's reading rises as a cold pack warms)
   const odo=D.odo_start_km!=null&&D.odo_end_km!=null?(D.odo_end_km-D.odo_start_km)*KM:null,cnt=D.kwh_remaining_start!=null&&D.kwh_remaining_end!=null?D.kwh_remaining_start-D.kwh_remaining_end:null;
@@ -939,6 +945,41 @@ async function predictRun(o){const out=$('#pout');if(!out)return;
     {get:q=>F(q[5]),name:'Charge-port pins',u:DEG,c:'var(--series-4)',tip:q=>'pins '+fmt(F(q[5]),0)+' '+DEG}],()=>0);
   chargeCurves(out.querySelector('.pc'),[{curve:P.map(p=>[p[2],p[1]]),name:'Predicted'}],260,'var(--series-2)')}
 
+// ---- the high-voltage battery (?pack): capacity, the spread between modules and the full cycles over time, one point per drive or charge that read them ----
+async function packView(){
+  document.title='Battery';$('#title').textContent='High-voltage battery';nav('pack');shotCount();
+  const main=$('#main');let R;
+  try{const r=await fetch('api/records',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);R=await r.json()}
+  catch(e){main.innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`;return}
+  const P=R.filter(d=>d.data&&d.data.cap_ah!=null&&d.wall_end).map(d=>({t:d.wall_end,cap:d.data.cap_ah,spr:d.data.cap_spread_ah,cyc:d.data.throughput_ah!=null&&d.data.cap_ah>50?d.data.throughput_ah/d.data.cap_ah:null,
+    bal:d.kind==='charge'?d.data.bal_s:null,kind:d.kind,id:d.id,sample:!!d.sample})).sort((a,b)=>a.t-b.t);
+  if(!P.length){$('#subtitle').textContent='';main.innerHTML=`<div class="card empty">No battery readings yet. The bridge reads the pack's capacity, the spread between its modules and its lifetime throughput every hour while the truck is on, and stores the latest on each drive and charge (from January 2027).</div>`;return}
+  const last=P[P.length-1],first=P[0],sample=P.some(p=>p.sample),C=P.filter(p=>p.bal!=null),bal=C.filter(p=>p.bal>=60);
+  $('#subtitle').textContent=`${plural(P.length,'reading')} \u00b7 ${dstr(first.t)} to ${dstr(last.t)}${sample?' \u00b7 includes the sample\'s (simulated)':''}`;
+  const tile=(v,u,k,n)=>`<div class="tile"><div class="v">${v}${u?`<span class="u">${u}</span>`:''}</div><div class="k">${k}</div>${n?`<div class="n">${n}</div>`:''}</div>`;
+  const chg=(a,b,d,u)=>a!=null&&b!=null&&P.length>1?`${b-a>=0?'+':''}${fmt(b-a,d)}${u} since ${dstr(first.t)}`:'';
+  main.innerHTML=`<div class="tiles">
+    ${tile(fmt(last.cap,1),'Ah','Capacity',chg(first.cap,last.cap,1,' Ah')||'the BMS estimate, the whole pack')}
+    ${tile(last.spr!=null?fmt(last.spr,1):'\u2014','Ah','Spread between modules',chg(first.spr,last.spr,1,' Ah')||'strongest to weakest')}
+    ${tile(last.cyc!=null?fmt(last.cyc,0):'\u2014','','Full cycles','lifetime throughput \u00f7 capacity')}
+    ${C.length?tile(`${bal.length}`,`of ${C.length}`,'Charges with cell balancing',bal.length?'longest '+hm(Math.max(...bal.map(p=>p.bal))):'none seen yet'):''}</div>
+    <div class="card" style="margin-bottom:16px"><h2>Over time</h2><div class="sub">One point per drive or charge (its latest reading). Capacity is the battery module's own estimate of the whole pack (about 400 Ah new for the Extended Range); a growing spread means one module ageing faster than the rest. Hover a point for its values.</div><div class="pkc"></div></div>
+    <div class="card" style="margin-bottom:16px"><details><summary>The readings (newest first${P.length>500?', the last 500':''})</summary><table><thead><tr><th>Time</th><th>Record</th><th>Capacity</th><th>Spread</th><th>Full cycles</th><th>Balancing</th></tr></thead><tbody>
+    ${P.slice(-500).reverse().map(p=>`<tr><td>${tstr(p.t)}</td><td>${p.kind==='charge'?'charge':'drive'}${p.sample?' (sample)':''}</td><td>${fmt(p.cap,1)} Ah</td><td>${p.spr!=null?fmt(p.spr,1)+' Ah':'\u2014'}</td><td>${p.cyc!=null?fmt(p.cyc,1):'\u2014'}</td><td>${p.bal==null?'\u2014':p.bal>=60?hm(p.bal):'not seen'}</td></tr>`).join('')}</tbody></table></details></div>`;
+  packChart(main.querySelector('.pkc'),P)}
+function packChart(el,P){   // small multiples on one time axis: capacity, spread, full cycles (each its own scale: never two on one axis)
+  const W=el.clientWidth||900,m={l:52,r:14},pw=W-m.l-m.r,PH=110,GAP=34,t0=P[0].t,t1=P[P.length-1].t,span=Math.max(86400,t1-t0),X=t=>P.length>1?m.l+(t-t0)/span*pw:m.l+pw/2;
+  const S=[{k:'cap',name:'Capacity',u:'Ah',d:1},{k:'spr',name:'Spread between modules',u:'Ah',d:1},{k:'cyc',name:'Full cycles',u:'',d:0}].filter(p=>P.some(q=>q[p.k]!=null));
+  const H=S.length*(PH+GAP)+26;let s='';
+  S.forEach((p,k)=>{const v=P.filter(q=>q[p.k]!=null).map(q=>q[p.k]);let lo=Math.min(...v),hi=Math.max(...v);const pad=Math.max((hi-lo)*.15,p.k==='cap'?2:p.k==='spr'?.5:2);lo-=pad;hi+=pad;if(p.k!=='cap')lo=Math.max(0,lo);
+    const top=k*(PH+GAP)+18,Y=x=>top+(hi-x)/(hi-lo||1)*PH;
+    ticks(lo,hi,3).forEach(t=>{s+=`<line x1="${m.l}" x2="${W-m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${m.l-6}" y="${Y(t)+4}" text-anchor="end">${fmt(t,p.d&&t%1?1:0)}</text>`});
+    s+=`<text x="${m.l}" y="${top-6}" style="fill:var(--text-primary);font-weight:600">${p.name}<tspan style="fill:var(--text-secondary);font-weight:400"> ${p.u}</tspan></text>`;
+    const Q=P.filter(q=>q[p.k]!=null);if(Q.length>1)s+=`<path d="${Q.map((q,i)=>(i?'L':'M')+X(q.t).toFixed(1)+','+Y(q[p.k]).toFixed(1)).join('')}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+    Q.forEach(q=>{s+=`<circle cx="${X(q.t).toFixed(1)}" cy="${Y(q[p.k]).toFixed(1)}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"/><circle class="hit" cx="${X(q.t).toFixed(1)}" cy="${Y(q[p.k]).toFixed(1)}" r="10" fill="transparent"><title>${tstr(q.t)} \u00b7 ${q.kind==='charge'?'charge':'drive'}\n${p.name}: ${fmt(q[p.k],p.d)} ${p.u}</title></circle>`})});
+  const days=span/86400,step=days<=10?1:days<=70?7:30;
+  for(let t=Math.ceil(t0/86400)*86400,n=0;t<=t1&&n<12;t+=step*86400,n++)s+=`<line x1="${X(t)}" x2="${X(t)}" y1="12" y2="${H-22}" stroke="var(--grid)"/><text x="${X(t)}" y="${H-6}" text-anchor="middle">${new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</text>`;
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The battery's capacity, module spread and full cycles over time">${s}</svg>`}
 // ---- the 12 V battery (?lv): its history, as the bridge recorded it (a reading every 5 min while the Pi is up, and at once on a 0.3 V move) ----
 const LV_RANGES=[[1,'24 h'],[7,'7 days'],[30,'30 days'],[90,'90 days'],[0,'All']],LV_ON=13.5,LV_GAP=900;
 const LV_SRC=['var(--series-1)','var(--series-4)'],LV_SRCN=["the truck's reading","the OBD adapter's, at the port (truck silent)"];
@@ -1011,10 +1052,11 @@ function sampleButton(){const has=DATA.some(i=>i.sample),b=$('#sample');
   b.onclick=async()=>{if(has&&!confirm('Delete the sample trip? Only its simulated records go; your own are not touched.'))return;
     await fetch('api/sample',{method:'POST',headers:{'Content-Type':'application/json','X-Dashboard':'1'},body:JSON.stringify({action:has?'remove':'add'})});
     if(has&&VIEW&&VIEW.sample)location.search='';else load()}}
-function redraw(){if(VIEW&&VIEW.lv){lvView();return}if(VIEW&&(VIEW.shots||VIEW.predict))return;if(VIEW)detail(VIEW);else if(DATA)list()}
+function redraw(){if(VIEW&&VIEW.lv){lvView();return}if(VIEW&&VIEW.pack){packView();return}if(VIEW&&(VIEW.shots||VIEW.predict))return;if(VIEW)detail(VIEW);else if(DATA)list()}
 async function load(){const qs=new URLSearchParams(location.search),id=qs.get('trip');
   if(qs.has('predict')){VIEW={predict:true};predictView();return}
   if(qs.has('lv')){VIEW={lv:true};lvView();return}
+  if(qs.has('pack')){VIEW={pack:true};packView();return}
   if(qs.has('shots')){VIEW={shots:true};nav('shots');try{const r=await fetch('api/shots',{cache:'no-store'});if(!r.ok)throw new Error('the dashboard answered '+r.status);shotsView(await r.json())}
     catch(e){$('#main').innerHTML=`<div class="card"><div class="empty">Could not load: ${esc(e.message)}</div></div>`}return}
   shotCount();
